@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import time
 
-import pyqtgraph as pg
+from rapidpy_common.plots import pg
 from PySide6 import QtCore, QtGui, QtWidgets
 from serial.tools import list_ports
 

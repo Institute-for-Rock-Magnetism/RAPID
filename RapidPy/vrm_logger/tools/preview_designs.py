@@ -24,7 +24,7 @@ for _entry in (str(_VRM_LOGGER_ROOT), str(_RAPIDPY_ROOT)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
-import pyqtgraph as pg
+from rapidpy_common.plots import pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from vrm_logger.app import MainWindow

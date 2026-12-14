@@ -46,7 +46,7 @@ from rapidpy_common.glass import style_glass_plot
 
 try:
     import numpy as np
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
 except ImportError:  # pragma: no cover - optional fallback
     np = None
     pg = None

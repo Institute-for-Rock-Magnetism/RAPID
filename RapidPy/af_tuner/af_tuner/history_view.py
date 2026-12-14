@@ -21,7 +21,7 @@ import warnings
 from typing import Any, Callable, Sequence
 
 import numpy as np
-import pyqtgraph as pg
+from rapidpy_common.plots import pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 

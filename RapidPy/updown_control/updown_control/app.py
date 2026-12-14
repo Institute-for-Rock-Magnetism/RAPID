@@ -19,7 +19,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from serial.tools import list_ports
 
 try:
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
 except Exception:  # pragma: no cover - optional at runtime
     pg = None
 

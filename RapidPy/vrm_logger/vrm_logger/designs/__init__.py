@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Mapping
 
-import pyqtgraph as pg
+from rapidpy_common.plots import pg
 
 from . import long_core, night_console, operator_dashboard, plot_first, refined_maroon, umn_soft
 from .common import DesignHooks

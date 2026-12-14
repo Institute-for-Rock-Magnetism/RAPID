@@ -16,7 +16,7 @@ from rapid_main.quicklook import _atomic_write_text, build_quicklook_summary, wr
 from rapid_main.glass_theme import set_semantic_status
 
 try:
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
     _HAS_PG = True
 except ImportError:
     _HAS_PG = False

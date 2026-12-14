@@ -19,7 +19,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 try:
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
     _HAS_PG = True
 except ImportError:
     _HAS_PG = False

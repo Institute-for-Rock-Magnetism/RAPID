@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-import pyqtgraph as pg
+from rapidpy_common.plots import pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 if TYPE_CHECKING:

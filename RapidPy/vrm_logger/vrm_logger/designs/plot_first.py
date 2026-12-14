@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pyqtgraph as pg
+from rapidpy_common.plots import pg
 from PySide6 import QtCore, QtWidgets
 
 from .common import (

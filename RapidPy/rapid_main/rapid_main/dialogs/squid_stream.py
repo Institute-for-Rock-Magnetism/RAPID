@@ -45,7 +45,7 @@ from rapidpy_common.squid_stream import (
 
 try:
     import numpy as np
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
 except ImportError:  # pragma: no cover - packaged app ships both
     np = None  # type: ignore[assignment]
     pg = None  # type: ignore[assignment]

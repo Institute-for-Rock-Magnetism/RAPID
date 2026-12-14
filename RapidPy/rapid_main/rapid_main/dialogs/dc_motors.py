@@ -17,7 +17,7 @@ from rapid_main.glass_theme import set_semantic_status
 from rapidpy_common.hardware import MotorTelemetry
 
 try:
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
 except ImportError:  # pragma: no cover - optional dependency path
     pg = None
 

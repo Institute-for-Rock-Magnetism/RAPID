@@ -11,7 +11,7 @@ from typing import Any
 from PySide6 import QtCore, QtGui, QtWidgets
 
 try:
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
 except ImportError:  # pragma: no cover - operator-facing fallback
     pg = None
 

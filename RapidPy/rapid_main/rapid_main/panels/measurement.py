@@ -27,7 +27,7 @@ from rapid_main.printing import print_widget_snapshot
 from rapidpy_common.hardware_safety import HardwareSafetyError
 
 try:
-    import pyqtgraph as pg
+    from rapidpy_common.plots import pg
 except ImportError:  # pragma: no cover - optional dependency on operator environment
     pg = None
 

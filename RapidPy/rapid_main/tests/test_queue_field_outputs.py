@@ -44,7 +44,7 @@ class FieldOutputsFixture(QueueLiftFixture):
         self.dll.Set_Digout.side_effect = relays
         self.dll.Get_Digout.side_effect = lambda dev: self.relay_word
         self.af = object.__new__(AdwinAFController)
-        self.af.board = AdwinBoardConfig(wiring=self.wiring)
+        self.af.board = AdwinBoardConfig(wiring=getattr(self, "wiring", None))  # borrowed by other queue fixtures
         self.af.limits, self.af._dll = AdwinCoilLimits(), self.dll
         self.af._last_digout_bit = -1
         mcc = Mock()

@@ -57,7 +57,7 @@ The header keeps **Connect**, **Motion armed**, **STOP ALL**, the top switch, sl
 | **Overview** | Check actual counts, the preview or active target and reference state for all four axes. In **All motors**, choose a field to compare the four drives over the same time span. |
 | **XY stage** | Use the engraved tray, XY controls and separate X and Y telemetry cards. Choose X or Y for a jog or absolute count. |
 | **Z lift** | Use the cutaway, lift controls and Z telemetry. Select a saved landmark and choose **Preview landmark** to review its counts before **Move**. |
-| **Rotator** | Check the physical reference before confirming **Set turn zero**. Jog or go to a count and inspect Turn telemetry. |
+| **Rotator** | Verify the physical reference, then use **Turn angle** to preview a rotation. Review the target in **Turn controls** and watch **Turn telemetry**. |
 
 Every tab has a **Console** view of the same log, including lift torque at connection and the homing trace. **Clear** clears it everywhere. **Copy** copies the selection or the entire log. If the controls say **Not configured — set in Ports**, disconnect and check the bindings in **Ports**.
 
@@ -94,6 +94,22 @@ The engraved cup map uses a crosshair and maroon ring for the current position a
 | Jog or go to a count | Choose X, Y, Z or Turn. Enter a step and choose **Jog −** or **Jog +**, or enter an absolute count and choose **Go to**. These buttons commit directly. |
 
 Z is zero at the top and negative below it. **Console** identifies the source of each cutaway landmark. The display uses available RAPID geometry, imported INI values and saved Up/Down positions. Positions outside the saved Z limits are excluded from snapping. Without a lift scale, use the numeric controls. XYZ retains sample height without applying specimen-centering offsets. Numbered cups always use their saved controller counts.
+
+## Rotator
+
+If **Turn angle** reads **Not configured — set in Ports**, assign the turn axis while disconnected. After connecting, **Not zeroed** means only the raw counts are known. Verify the stationary axis is at physical zero, arm motion and confirm **Set turn zero**. The triangle at the top of the dial marks that reference. A disconnected dial greys out its last reading. Check the reference again after reconnecting.
+
+XYZ uses the [VB6 angle convention](../VB6/frmDCMotors.frm#L964). **Actual angle** is `(position / -TurningMotorFullRotation) × 360` degrees. The readout keeps complete turns and shows the same position as whole turns plus remaining degrees, fractional turns (angle divided by 360) and raw counts. Only the maroon needle wraps at 360°. Zero is at the top and angles increase clockwise. During motion, **Clockwise** or **Counterclockwise** follows changes in the encoder reading.
+
+With `TurningMotorFullRotation = -8000`, the display shows 90.0° at +2000 counts and −90.0° at −2000 counts. At −90.0° the needle points to 270°. A reading of 10000 counts gives 450.0° (1 turn + 90.0°, or +1.25 turns) with the needle at 90°.
+
+1. Click or drag the dial to preview an angle from 0° up to but excluding 360° in 1° steps. Hold **Shift** for 0.1° steps. For signed angles or a full turn, enter **Target angle** within the turn limits and choose **Preview**. With limits of −8000 to +8000 counts and the calibration above, the range is −360° to +360°.
+2. Check the gold ring, arrow and **Travel** value. CW means clockwise and CCW means counterclockwise on the dial. Each full circle represents another revolution. Check the signed **TURN** count beside **Move**. The route can exceed one revolution even when the headings are close.
+3. With **Motion armed** on, press **Move** in **Turn controls** to start. **Esc**, **Cancel** or a tab change clears the preview. Use **STOP ALL** for a move already underway. The count-based **Go to** and jog buttons still act directly.
+
+Like [VB6 TurningMotorRotate](../VB6/frmDCMotors.frm#L2096), XYZ uses an [absolute target](../VB6/frmDCMotors.frm#L920) of `floor(-TurningMotorFullRotation × angle / 360)`. This rounds toward negative infinity. Floating-point arithmetic can put a result just below a whole count, so check the previewed **TURN** count. **Travel** uses that count.
+
+Preview leaves the encoder reference unchanged. The current position determines travel only. For example, from −2000 counts, clicking 270° previews +6000 counts and a full clockwise turn. Entering −90° previews −2000 counts and zero travel. A target of 0° always means zero counts. XYZ refuses targets outside the soft limits, including 450° with the limits above.
 
 ## Interlocks and faults
 

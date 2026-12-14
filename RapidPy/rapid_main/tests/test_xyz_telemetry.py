@@ -206,7 +206,7 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
         self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())],
                          ["Overview", "XY stage", "Z lift", "Rotator"])
         keys = ({"axes", "console", "all"}, {"tray", "controls", "console", "x", "y"},
-                {"lift", "controls", "console", "z"}, {"controls", "console", "turn"})
+                {"lift", "controls", "console", "z"}, {"compass", "controls", "console", "turn"})
         w.home_trace.emit("Z COM33 lift torque 20%")
         w.home_trace.emit("X COM31 TX @16 135")
         self.app.processEvents()
@@ -235,6 +235,9 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
         w.reset_button.click()
         self.assertEqual(w.workspace.slots, w.workspace.default_slots)
         self.assertEqual(xy.snapshot(), original)
+        w.workspace.move_card("compass", "right", 0, True)
+        w.workspace.toggle("compass")
+        self.assertEqual(w.workspace.slots["right"][0], "compass")
         w.console.clear_button.click()
         self.assertTrue(all(not c.edit.toPlainText() for c in w.consoles.values()))
         states = {k: space.snapshot() for k, space in w.workspaces.items()}
@@ -242,6 +245,23 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
         second = self.window()
         self.assertEqual(second.tabs.currentIndex(), 3)
         self.assertEqual({k: space.snapshot() for k, space in second.workspaces.items()}, states)
+
+    def test_previous_rotator_layout_keeps_other_tabs(self):
+        w = self.window()
+        w.workspaces["xy"].set_split("columns", .52)
+        w.tabs.setCurrentIndex(3)
+        w.close()
+        path = self.root / "layout.json"
+        record = json.loads(path.read_text())["layout"]
+        old = record["workspaces"]["turn"]
+        old.update(slots=dict(left=["controls", "console"], right=["turn"]),
+                   splits=dict(columns=.38, left=.36, right=.64))
+        del old["collapsed"]["compass"]
+        layout_store.save_layout(path, record)
+        restored = self.window()
+        self.assertEqual(restored.tabs.currentIndex(), 3)
+        self.assertEqual(restored.workspace.slots, restored.workspace.default_slots)
+        self.assertEqual(restored.workspaces["xy"].splits["columns"], .52)
 
     def test_old_and_invalid_layout_and_disabled_tab(self):
         s = self.c.settings

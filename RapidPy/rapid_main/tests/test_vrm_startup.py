@@ -234,6 +234,14 @@ class VrmStartupTests(unittest.TestCase):
         self.assertTrue(w.connect_btn.isEnabled())
         self.assertIn("Cannot verify RAPID port assignments", w.console_output.toPlainText())
 
+    def test_step_scale_opens_linear_even_after_a_log_run(self):
+        config.save_config(config.AppConfig(output_file=str(self.root / "old.csv"), spacing_mode="Log"))
+        w = self.window()
+        self.wait(lambda: w._search_stop is None)
+        self.assertEqual(w.spacing_combo.currentText(), "Linear")
+        w.spacing_combo.setCurrentText("Log")
+        self.assertEqual(w.spacing_combo.currentText(), "Log")
+
     def test_csv_collisions_and_only_folder_remembered(self):
         for suffix in ("", "_2"):
             (self.root / f"VRM_2026-12-31{suffix}.csv").touch()

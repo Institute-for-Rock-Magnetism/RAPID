@@ -1172,7 +1172,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _load_into_widgets(self) -> None:
         self.interval_spin.setValue(self._config.interval_s)
         self.read_delay_spin.setValue(self._config.read_delay_s)
-        self.spacing_combo.setCurrentText(self._config.spacing_mode)
+        # Every launch starts with constant intervals. Log spacing is chosen per run.
+        self.spacing_combo.setCurrentText("Linear")
         self.unit_combo.setCurrentText(self._config.display_unit)
         self.cal_x.setValue(self._config.calibration_x)
         self.cal_y.setValue(self._config.calibration_y)

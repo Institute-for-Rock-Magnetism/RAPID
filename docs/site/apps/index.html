@@ -519,7 +519,7 @@
         statusClass: "ready",
         summary: "Three-axis SQUID live-view logger for viscous remanent magnetisation decay experiments.",
         icon: "https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/vrm_logger/assets/vrm_icon.png?v=20260522",
-        screenshot: "../images/vrm_logger_app.png",
+        screenshot: "../images/vrm_logger_app.png?v=20261214",
         screenshotAlt: "RapidPy VRM Decay Logger screenshot",
         placeholderIcon: "📉",
         facts: [
@@ -530,10 +530,14 @@
         description: [
           "Provides configurable log/linear time stepping, live axis monitoring, and INI-backed calibration loading.",
           "In the source version, hardware startup checks the saved VRM port, the RAPID SQUID port and then other available ports at 1200 baud, 8N1. It skips busy ports and ports assigned to other devices. The logger connects when both X-axis replies are numeric. Use Find SQUID to retry or select the port and click Connect.",
-          "The CSV field suggests VRM_YYYY-MM-DD.csv in the previous folder and adds _2, _3 and so on to avoid existing files. Type a name or use Choose CSV. After midnight, Start Logging refreshes an untouched suggestion."
+          "The CSV field suggests VRM_YYYY-MM-DD.csv in the previous folder and adds _2, _3 and so on to avoid existing files. Type a name or use Choose CSV. After midnight, Start Logging refreshes an untouched suggestion.",
+          "A Session history sidebar beside the live view lists every logged session, newest first and grouped by day, from the current CSV folder and up to 20 folders the logger has written to. Filter by file name or date, see the session being recorded, and click a session to open it in History while logging continues. Collapse the sidebar with its ‹ button, by dragging the divider to the edge, or with Ctrl+B. Click the Sessions strip to reopen it.",
+          "The Total |M| toggle adds the live vector sum √(X² + Y² + Z²) of the baseline-subtracted axes as a fourth readout and trace, in the selected units. History plots offer the same toggle. The CSV columns are unchanged.",
+          "Step Scale opens as Linear on every launch. Choose Log for a run when needed."
         ],
         launch: "conda activate paleomag\npython RapidPy/vrm_logger/main.py",
         notes: [
+          "<strong>History sidebar and Total |M| · tested with simulated hardware.</strong> Both are display features. Acquisition, timing and the CSV format are unchanged.",
           "<strong>Discovery and dated filenames · tested with simulated ports.</strong> Take Baseline and Start Logging remain manual. No-Communication practice skips discovery and saves each session under SIMULATED.",
           "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> The logger keeps no startup recovery record. Close stops the baseline or run, waits for it to finish, and checks SQUID serial port release. Select Retry or Cancel if the port remains open. After Close anyway, confirm the port is available before reconnecting.",
           "Uses the legacy Paleomag_v3.INI layout for calibration values.",

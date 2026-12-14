@@ -18,7 +18,7 @@ The ADwin Communication Tester is the low-risk bench-test utility for the RAPID 
 - the legacy ADwin sine process can run on the board at a meaningful hardware-timed I/O rate,
 - dense capture results can be saved as a plot image and as CSV data.
 
-This app is intended for communications testing and loopback verification before connecting the amplifier or AF coils.
+Use the jumpered loopback to verify communications before connecting the amplifier or AF coils. Section 9.4 covers a separate, bench-untested sine check with the station connected.
 
 It is not the AF tuning UI, and it does not perform a full demagnetization run by itself.
 
@@ -29,7 +29,7 @@ It is not the AF tuning UI, and it does not perform a full demagnetization run b
 Before using this tool:
 
 - Use **Amplifier connected** whenever the amplifier or AF coils are connected. Unplug the station cable for DAC → ADC loopback tests.
-- For analog testing, use only the DAC1 → ADC01 loopback jumpers (section 9.0).
+- For direct DAC → ADC testing, use only the loopback jumpers in section 9.0.
 - Treat the relay panel as a logic and wiring test, not as permission to energize the instrument rack.
 - Return relay outputs to OFF when done.
 - Return the DAC to 0 V when done with spot checks.
@@ -40,7 +40,7 @@ Recommended safe bench setup:
 - USB or Ethernet connected.
 - Relay box connected if digital-output verification is needed.
 - A DAC1 → ADC01 loopback jumper plug on the ADwin's 37-pin D-sub (see section 9.0).
-- No amplifier or coil chain connected during loopback work.
+- No amplifier or coil chain connected during jumpered loopback work.
 
 ---
 
@@ -392,6 +392,7 @@ Parameters:
 - IO Rate
 - DAC channel
 - ADC channel
+- **Coil** — **None (relays released)**, **Axial AF** or **Transverse AF**. The adjacent hex word shows the expected physical output, including active-low bits. The last relay readback selects a coil only if it matches the complete saved pattern for that coil. Otherwise the choice defaults to **None**. Changing the choice prepares the next run. It does not switch the relays immediately.
 
 The sampling hint displays the effective samples per cycle:
 
@@ -415,6 +416,7 @@ Status line examples:
 - `Idle`
 - `Running on ADwin… 55.0 Hz, 0.500 V, 0.2 s, 90.9 samples/cycle`
 - `Done.`
+- `Stopped.`
 - `Error.`
 
 ### Drive limit
@@ -423,7 +425,7 @@ The tester starts in **Amplifier connected** mode on every launch. In **Direct D
 
 **Write DAC** and the Self-Test DAC loopback steps can drive within the selected limit before relay wiring is confirmed when the board reads back all relays off. Zero both DACs before switching relays on.
 
-For a jumpered bench test with the station cable unplugged and the amplifier disconnected or switched off, select **Loopback only - full range (amplifier unplugged)** and confirm **Use full range**. This allows up to 9.999 V of sine amplitude and ±10 V on a direct DAC write. The mode stays visible above the controls. If a held DAC output exceeds a newly selected cap, the tester verifies the outputs off before applying the change.
+For a jumpered bench test with the station cable unplugged and the amplifier disconnected or switched off, select **Loopback only - full range (amplifier unplugged)** and confirm **Use full range**. The tester releases any held coil and verifies outputs off before unlocking full range. This mode locks **Coil** to **None** and allows up to 9.999 V of sine amplitude and ±10 V on a direct DAC write. The mode stays visible above the controls. If a held DAC output exceeds a newly selected cap, the tester verifies the outputs off before applying the change.
 
 ## 8.6 Loopback Signal Plot
 
@@ -517,6 +519,8 @@ The pin numbers are from ADwin's Pin Assignments document, pages 3–4, and the 
 
 ## 9.4 Dense sine loopback test
 
+### Jumpered DAC → ADC check
+
 Suggested first test:
 
 - Frequency: `55 Hz`
@@ -529,7 +533,7 @@ Suggested first test:
 Procedure:
 
 1. Fit the loopback jumpers (section 9.0).
-2. Enter the loopback parameters.
+2. Select **None (relays released)** and enter the loopback parameters.
 3. Click Run Sine Loopback.
 4. Wait for completion.
 5. Inspect the returned waveform shape.
@@ -540,6 +544,14 @@ Expected outcomes:
 - the DAC trace should show the commanded waveform,
 - the ADC trace should track it if the cable and channel selection are correct,
 - if the ADC trace stays near 0 V, the most likely problem is missing loopback jumpers or wrong ADC channel.
+
+### Station coil check (bench-untested)
+
+1. Use the station connection with **no loopback jumpers**. Keep the amplifier off and select **Amplifier connected**. Coil selection requires confirmed relay wiring.
+2. In **Loopback**, check **Coil** and the expected word against **Relays → Read State**, or choose **Axial AF** or **Transverse AF**. Use a peak amplitude within the lowest of 0.8 V, the configured amplifier cap and the selected coil’s ramp limit.
+3. Click **Run Sine Loopback** with the amplifier off. Expect a DAC sine trace and an ADC trace near zero. Each run releases held outputs during initialization, then selects and verifies the requested coil with both DACs at zero.
+4. After **Done**, check that the tester reports both DACs at 0 V and the intended coil held. Verify the relay box before enabling the amplifier. Repeat the run with the amplifier on to see the monitor signal on the ADC trace.
+5. A completed run or clean **Stop Capture** leaves the verified coil engaged. Use **Recover Outputs Off** when finished. Closing the tester also releases the relays. On error the tester attempts full release. If verification fails, keep drive disabled and recover the outputs before continuing.
 
 ## 9.5 Save the test results
 

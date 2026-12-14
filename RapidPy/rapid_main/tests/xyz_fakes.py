@@ -1,5 +1,6 @@
 """In-memory four-axis station. Never construct a serial client."""
 from dataclasses import asdict
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -13,6 +14,7 @@ from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.sample_tray import tray_logical_position
 from xyz_control.app import MainWindow
 from xyz_control.controller import XYZController
+from xyz_control import settings
 
 
 def profile():
@@ -114,11 +116,53 @@ class Rig:
                                      RAPID_STATION_DATA_DIR=str(self.root)))
         self.cfg = profile()
         self.cfg.save()
+        self.enterContext(patch.object(settings, "XYZ_PATH", self.root / "xyz.json"))
+        self.enterContext(patch.object(settings, "XY_PATH", self.root / "xy.json"))
+        self.enterContext(patch.object(settings, "UPDOWN_PATH", self.root / "updown.json"))
+        self.enterContext(patch("serial.Serial", side_effect=AssertionError("Unexpected serial client")))
+        self.comports = self.enterContext(patch("serial.tools.list_ports.comports", return_value=[]))
+        self.ini = self.root / "changer.ini"
+        self.ini.write_text("""[MotorPrograms]
+MotorIDChanger=16
+MotorIDChangerY=17
+MotorIDUpDown=18
+MotorIDTurning=19
+[SteppingMotor]
+TurningMotorFullRotation=-8000
+UpDownMotor1cm=100
+SampleBottom=-500
+SampleTop=-400
+ZeroPos=-1000
+MeasPos=-3000
+[XYTable]
+XYHomeX=-3
+XYHomeY=-2
+XY1X=5
+XY1Y=6
+[COMPorts]
+COMPortTurning=99
+COMPortChanger=98
+[Private]
+Secret=must-never-copy
+""")
+        self.legacy = dict(x_port="COM31", y_port="COM32", updown_port="COM33",
+                           settings_path=str(self.ini), calibrations=[
+                               dict(hole=int(k), x=x, y=y) for k, (x, y) in self.cfg.motor_station.xy_positions.items()])
+        settings.XY_PATH.write_text(json.dumps(self.legacy))
+        self.lift = dict(min_raw_count=-3499, max_raw_count=0, pickup_raw=-500, dropoff_raw=-410,
+                         target_raw=-3000, susceptibility_meter_raw=20000, z_velocity_raw=1922000,
+                         jog_step_raw=250, sample_height_cm=2.45)
+        settings.UPDOWN_PATH.write_text(json.dumps(self.lift))
         self.raw = {i: 0 for i in range(1, 5)}
         self.moves, self.connections, self.halts, self.stops = [], [], [], []
         self.top, self.velocity, self.block, self.failed_port = True, 0, None, None
         self.now = 10.
         self.c = self.create()
+        self.assertFalse(self.c.problem, self.c.problem)
+        if self.enable_turn:
+            self.c.save_ports(dict(self.c.settings.ports, turn="COM34"), self.c.settings.addresses)
+
+    enable_turn = True
 
     def create(self):
         return XYZController(store=self.store, client_factory=lambda: Motor(self), clock=lambda: self.now)
@@ -128,7 +172,8 @@ class Rig:
         self.c.arm()
         self.c.home("z")
         self.c.home("xy", confirmed=True)
-        self.c.home("turn", confirmed=True)
+        if "turn" in self.c.station.axes:
+            self.c.home("turn", confirmed=True)
         self.moves.clear()
 
 

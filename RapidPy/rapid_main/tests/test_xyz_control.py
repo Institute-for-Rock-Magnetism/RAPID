@@ -24,25 +24,41 @@ class ControllerTests(Rig, unittest.TestCase):
         self.c.disconnect()
         self.assertFalse(self.c.motors.bound)
 
-    def test_incomplete_duplicate_and_nocomm_maps_fail_closed(self):
-        from xyz_fakes import profile
-
-        for change in ("missing", "duplicate", "nocomm", "ambiguous"):
-            cfg = profile()
-            station = cfg.motor_station
-            if change == "missing":
-                station.addresses.pop("turning")
-            elif change == "duplicate":
-                station.ports["turning"] = station.ports["updown"]
-                station.addresses["turning"] = station.addresses["updown"]
-            elif change == "nocomm":
-                cfg.general.nocomm = True
+    def test_duplicate_and_ambiguous_local_settings_fail_closed(self):
+        import json
+        from xyz_control.settings import XYZ_PATH
+        original = XYZ_PATH.read_text()
+        for change in ("duplicate", "ambiguous", "bad address"):
+            saved = json.loads(original)
+            if change == "duplicate":
+                saved["ports"]["turn"] = saved["ports"]["z"]
+                saved["addresses"]["turn"] = saved["addresses"]["z"]
+            elif change == "ambiguous":
+                saved["calibrations"]["1"] = saved["calibrations"]["46"]
             else:
-                station.xy_positions["1"] = station.xy_positions["46"]
-            cfg.save()
+                saved["addresses"]["x"] = 0
+            XYZ_PATH.write_text(json.dumps(saved))
             with self.assertRaisesRegex(HardwareError, "Not configured"):
                 self.create().connect()
-        self.assertEqual(self.connections, [])
+        self.assertFalse(self.connections)
+
+    def test_xy_requires_configured_z_even_before_reference(self):
+        s = self.c.settings
+        self.c.save_ports(dict(s.ports, z=""), s.addresses)
+        self.c.connect()
+        self.c.arm()
+        for action in (lambda: self.c.home("xy", confirmed=True), lambda: self.c.jog("x", 1),
+                       lambda: self.c.move(self.c.station.target(3))):
+            with self.assertRaisesRegex(HardwareError, "Z is not configured"):
+                action()
+        with self.assertRaisesRegex(HardwareError, "not configured"):
+            self.c.home("z")
+        self.c.home("turn", confirmed=True)
+        self.c.move({"turn": 20})
+        self.assertEqual(self.moves, [(2, 20)])
+        self.c.stop()
+        self.assertCountEqual(self.halts, [1, 2, 4])
+        self.c.disconnect()
 
     def test_disarmed_unhomed_and_stale(self):
         self.c.connect()
@@ -148,10 +164,11 @@ class ControllerTests(Rig, unittest.TestCase):
 
 class TwinTests(GuiRig, unittest.TestCase):
     def test_unconfigured_window(self):
-        self.path.write_text("{}")
-        self.c = self.create()
+        s = self.c.settings
+        self.c.save_ports(dict.fromkeys(s.ports, ""), s.addresses)
         w = self.window()
-        self.assertIn("COM Port Mapper", w.warning.label.text())
+        self.assertIn("Ports", w.warning.label.text())
+        self.assertTrue(w.ports_button.isEnabled())
         self.assertFalse(w.connection.isEnabled())
         self.assertFalse(w.commands.isEnabled())
         self.assertFalse(self.connections)

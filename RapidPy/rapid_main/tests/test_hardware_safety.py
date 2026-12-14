@@ -11,6 +11,9 @@ from unittest.mock import Mock, patch
 from rapid_main.hardware_safety import HardwareSafetyStore, HardwareSafetyError, default_safety_path
 from rapid_main.hardware_contracts import QueueHardwareBackend
 from rapid_main.config import AppConfig
+from rapidpy_common.hardware_safety import owner_alive, process_creation_time
+from rapidpy_common.startup_closeout import describe_pending
+from tests.af_fakes import other_process
 
 
 def record(safe=True, simulated=False):
@@ -28,6 +31,51 @@ class SafetyStoreTests(unittest.TestCase):
 
     def begin(self):
         return self.store.begin("pulse", {"field": 10}, self.profile, sample_id="specimen", run_id="run")
+
+    def test_process_identity_survives_reopen_and_local_owner_can_finish(self):
+        token = self.begin()
+        state = HardwareSafetyStore(self.path).pending()
+        self.assertEqual(state["owner"], dict(pid=os.getpid(), created=process_creation_time(os.getpid()),
+                                               app_id="rapid_main"))
+        self.assertTrue(owner_alive(state))
+        self.store.finish(token, self.profile, record())
+        self.assertIsNone(self.store.pending())
+
+    def test_live_dead_inaccessible_and_reused_pid(self):
+        with other_process("adwin_comms") as (owner, lookup):
+            token = self.store.begin("af_diagnostic", {"action": "manual_output"}, self.profile)
+            original = self.path.read_bytes()
+            for app in ("adwin_comms", "rapid_main", "xyz_control", "af_tuner", "af_clip_test",
+                        "usb234_output_test", "updown_control"):
+                status = describe_pending(app, self.store)
+                self.assertEqual(status.kind, "live")
+                self.assertEqual(status.message, "ADwin outputs are held by ADwin Communication Tester "
+                                 f"(PID {owner['pid']}). Close it there or use it there.")
+                lookup.assert_called_with(owner["pid"])
+            with self.assertRaisesRegex(HardwareSafetyError, "held by"):
+                self.store.finish(token, self.profile, record())
+            lookup.side_effect = PermissionError("denied")
+            with self.assertRaisesRegex(HardwareSafetyError, "held by"), self.store.operation_lease():
+                self.fail("An inaccessible owner must block recovery.")
+            self.assertEqual(self.path.read_bytes(), original)
+            lookup.side_effect = None
+            for created in (None, "87654321"):
+                lookup.return_value = created
+                self.assertFalse(owner_alive(self.store.pending()))
+                self.assertEqual(describe_pending("adwin_comms", self.store).kind, "own")
+                self.assertEqual(describe_pending("af_tuner", self.store).kind, "foreign")
+                with self.store.operation_lease():
+                    self.assertEqual(self.store.pending()["token"], token)
+
+    def test_pre_identity_journal_keeps_original_recovery_rules(self):
+        token = self.begin()
+        state = self.store.pending()
+        del state["owner"]
+        self.store._write(state)
+        self.assertEqual(describe_pending("rapid_main", self.store).kind, "own")
+        with self.store.operation_lease():
+            self.store.finish(token, self.profile, record())
+        self.assertIsNone(self.store.pending())
 
     def test_restart_retains_pending_identity_plan_and_profile(self):
         token = self.begin()

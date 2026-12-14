@@ -1,9 +1,19 @@
 """Reviewed AF fixture; never opens hardware."""
 from contextlib import contextmanager
 import os
+from unittest.mock import patch
 
 from rapid_main.config import AfDemagConfig
 from rapidpy_common.relay_wiring import RelayWiring, relay_wiring_path, save_relay_wiring
+
+
+@contextmanager
+def other_process(app_id):
+    """Simulate a second process without launching or inspecting any station app."""
+    owner = dict(pid=os.getpid() + 1, created="12345678", app_id=app_id)
+    with (patch("rapidpy_common.hardware_safety.operation_owner", return_value=owner),
+          patch("rapidpy_common.hardware_safety.process_creation_time", return_value=owner["created"]) as lookup):
+        yield owner, lookup
 
 
 @contextmanager

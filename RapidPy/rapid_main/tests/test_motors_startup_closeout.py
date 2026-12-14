@@ -18,6 +18,7 @@ from rapidpy_common import safety_ui
 from rapidpy_common.hardware import MoveResult
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore
 from rapidpy_common.startup_closeout import APPS
+from tests.af_fakes import other_process
 
 
 class FakeMotor:
@@ -206,6 +207,19 @@ class MotorLifecycleTests(unittest.TestCase):
                 self.assertEqual(sum(call[0] == "open_for_stop" for call in calls), 2)
                 self.assertTrue(window._safety_banner.isHidden())
                 self.close_window(window)
+
+    def test_live_owner_keeps_motor_controls_disabled(self):
+        for module in (changer, dc):
+            with self.subTest(app=module.__name__), other_process("adwin_comms") as (owner, _):
+                window, _, store, calls, _, _ = self.window(module)
+                store.begin("af_diagnostic", {"action": "manual_output"}, {})
+                window.showEvent(QtGui.QShowEvent())
+                self.wait_for(lambda: not window._safety_banner.isHidden())
+                self.assertIn(f"(PID {owner['pid']})", window._safety_banner.label.text())
+                control = window._workspace if module is changer else window.connect_btn
+                self.assertFalse(control.isEnabled())
+                self.close_window(window)
+                self.assertEqual(calls, [])
 
     def test_foreign_banner_names_app_and_control_and_blocks_connection(self):
         for module, name, owner in ((changer, "x", "dc_motor_control"), (dc, "Turning", "changer_xy_control")):

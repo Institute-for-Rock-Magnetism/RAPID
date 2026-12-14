@@ -239,10 +239,10 @@ class AfSafety:
 
     def _finished(self, result):
         self.running = False
-        self.window.centralWidget().setEnabled(not self.closeout.closing)
         launch, self._after_check = self._after_check, None
         if isinstance(result, Exception):
             result = SafeStateResult(False, "error", f"Outputs NOT verified off. {result}")
+        self.window.centralWidget().setEnabled(not self.closeout.closing and result.kind != "live")
         self.banner.show_status(result)
         if result.ok and result.message == "Outputs verified off.":
             self.window._set_relay_status("Relays verified off.", "#0f766e")

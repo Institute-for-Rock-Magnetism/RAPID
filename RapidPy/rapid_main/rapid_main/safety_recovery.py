@@ -1,6 +1,6 @@
 """Route the station's safety record to RAPID's existing recovery controls."""
 
-from rapidpy_common.hardware_safety import HardwareSafetyError
+from rapidpy_common.hardware_safety import HardwareSafetyError, live_owner_message, require_recoverable
 from rapidpy_common.startup_closeout import APPS, describe_pending, owner_of
 
 
@@ -19,11 +19,14 @@ def pending_recovery_message(*, state=None, store=None):
     """Describe the recorded owner, including which RAPID control to use."""
     if state is None:
         status = describe_pending("rapid_main", store)
-        if status.state is None or status.owner.app_id is None:
+        if status.kind == "live" or status.state is None or status.owner.app_id is None:
             if status.kind == "none":
                 return "Hardware safe state is unverified. Check the instrument before continuing."
             return status.message
         state = status.state
+    message = live_owner_message(state)
+    if message:
+        return message
     owner = owner_of(state)
     if owner.app_id is None:
         if owner.candidates:
@@ -44,6 +47,7 @@ def pending_recovery_message(*, state=None, store=None):
 
 def recover_startup_outputs(state, *, hardware_mode, af, motors, store):
     """Use only existing, non-replaying verification on connected backends."""
+    require_recoverable(state)
     owner = owner_of(state)
     helper = state["profile"].get("helper")
     if hardware_mode and owner.app_id == "rapid_main":

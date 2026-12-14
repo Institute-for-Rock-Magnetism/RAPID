@@ -15,6 +15,7 @@ from rapidpy_common.hardware_safety import HardwareSafetyStore, HardwareSafetyEr
 from rapidpy_common.relay_wiring import RelayWiring, save_relay_wiring
 from rapid_main.hardware_contracts import QueueHardwareBackend
 from rapid_main.config import AppConfig
+from tests.af_fakes import other_process
 
 
 class AfDiagnosticFixture:
@@ -30,6 +31,17 @@ class AfDiagnosticFixture:
 
 
 class AfDiagnosticSafetyTests(AfDiagnosticFixture, unittest.TestCase):
+    def test_live_owner_blocks_both_recovery_paths_even_without_a_lease(self):
+        with other_process("adwin_comms"):
+            self.store.begin("af_diagnostic", {"action": "manual_output"}, station_profile(self.controller))
+            original = self.path.read_bytes()
+            for recover in (recover_af_diagnostic, recover_af_diagnostic_by_boot):
+                with self.assertRaisesRegex(HardwareSafetyError, "ADwin outputs are held by"):
+                    recover(self.controller, store=self.store)
+            self.assertEqual(self.controller.mock_calls, [])
+            self.assertEqual(self.path.read_bytes(), original)
+            self.assertFalse((self.path.parent / "hardware_diagnostics").exists())
+
     def test_older_profile_allows_off_only_recovery_on_same_board_and_masks(self):
         board = station_profile(self.controller)["adwin_board"]
         for key in ("wiring", "station_bound", "wiring_error"):

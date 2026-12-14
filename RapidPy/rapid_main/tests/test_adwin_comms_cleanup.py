@@ -8,7 +8,9 @@ from unittest.mock import Mock, patch
 
 from adwin_comms import app as comms
 from rapidpy_common.adwin_af import AdwinBoardConfig, AdwinError
-from rapidpy_common.af_diagnostic_safety import station_profile
+from rapidpy_common.af_diagnostic_safety import ManualAdwinDiagnostic, station_profile
+from rapidpy_common.safety_ui import lock_app_instance
+from tests.af_fakes import other_process
 from tests.test_aux_adwin_safety import DiagnosticFixture
 from rapidpy_common.relay_wiring import RelayWiring, save_relay_wiring
 
@@ -66,7 +68,9 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
             self.app.processEvents()
 
     def unfinished_diagnostic(self):
-        return self.store.begin("af_diagnostic", {"action": "explicit_board_boot"}, station_profile(self.ctrl))
+        # Simulate a previous process, with this PID now reused by the test runner.
+        with patch("rapidpy_common.hardware_safety.process_creation_time", return_value="previous"):
+            return self.store.begin("af_diagnostic", {"action": "explicit_board_boot"}, station_profile(self.ctrl))
 
     def assert_ready(self, window):
         self.assertTrue(window._booted)
@@ -87,6 +91,100 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
         self.assertIsNone(self.store.pending())
         self.ctrl.boot_board.assert_not_called()
         self.ctrl.recover_safe_field.assert_called_once()
+
+    def test_live_held_record_blocks_second_window_before_driver_even_on_retry(self):
+        manual = ManualAdwinDiagnostic(self.ctrl)
+        manual.write({"coil": "axial"}, lambda: 3)
+        owner = self.store.pending()["owner"]
+        try:
+            with patch("rapidpy_common.hardware_safety.os.getpid", return_value=owner["pid"] + 1):
+                original = self.path.read_bytes()
+                self.ctrl.reset_mock()
+                window = self.make_window()
+                self.assertIn("ADwin outputs are held by ADwin Communication Tester "
+                              f"(PID {owner['pid']}). Close it there or use it there.",
+                              window._lbl_boot_status.text())
+                for button in (window._btn_boot, window._btn_run_sig, window._btn_recover_outputs,
+                               window._btn_diag_scan):
+                    self.assertFalse(button.isEnabled())
+                window._btn_board_retry.click()
+                self.wait_for(lambda: window._connect_worker is None)
+                window.close()
+                self.factory.assert_not_called()
+                self.assertEqual(self.ctrl.mock_calls, [])
+                self.assertTrue(manual.active)
+                self.assertEqual(self.path.read_bytes(), original)
+        finally:
+            manual.close()
+
+    def test_live_owner_appearing_during_probe_blocks_cutoff(self):
+        with other_process("af_tuner") as (owner, lookup):
+            def claim_during_probe():
+                self.store.begin("af_diagnostic", {"action": "dense_capture"}, station_profile(self.ctrl))
+                return 0
+
+            self.ctrl.test_version.side_effect = claim_during_probe
+            window = self.make_window()
+            self.assertIn(f"held by AF Tuner (PID {owner['pid']})", window._lbl_boot_status.text())
+            self.assertFalse(window._btn_boot.isEnabled())
+            self.assertFalse(window._btn_recover_outputs.isEnabled())
+            self.ctrl.recover_safe_field.assert_not_called()
+            self.ctrl.boot_board.assert_not_called()
+            self.assertEqual(self.store.pending()["owner"], owner)
+
+            lookup.return_value = None
+            self.ctrl.test_version.side_effect = None
+            window._btn_board_retry.click()
+            self.wait_for(lambda: window._connect_worker is None)
+            self.assert_ready(window)
+            self.ctrl.recover_safe_field.assert_called_once_with()
+            self.assertIsNone(self.store.pending())
+
+    def test_dead_manual_owner_recovers_without_boot(self):
+        with other_process("adwin_comms") as (_, lookup):
+            token = self.store.begin("af_diagnostic", {"action": "manual_output"}, station_profile(self.ctrl))
+            lookup.return_value = None
+            self.assert_ready(self.make_window())
+            self.ctrl.recover_safe_field.assert_called_once_with()
+            self.ctrl.boot_board.assert_not_called()
+            self.assertIsNone(self.store.pending())
+            self.assertEqual(self.store.read()["token"], token)
+
+    def test_duplicate_launch_exits_before_window_or_history_writer(self):
+        from af_clip_test import app as clip
+        from af_tuner import app as tuner
+        from xyz_control import app as xyz
+
+        with (patch.object(comms.QtWidgets.QMessageBox, "information") as notice,
+              patch("rapidpy_common.af_history.start_history_writer") as start_history):
+            for module, app_id, window in ((comms, "adwin_comms", "AdwinCommsApp"),
+                                           (tuner, "af_tuner", "MainWindow"),
+                                           (clip, "af_clip_test", "MainWindow"),
+                                           (xyz, "xyz_control", "MainWindow")):
+                lock = lock_app_instance(app_id)
+                self.assertTrue(lock.isLocked())
+                self.addCleanup(lock.unlock)
+                with patch.object(module, window, side_effect=AssertionError("Duplicate window")):
+                    self.assertEqual(module.main(), 1)
+                self.assertIn("already open", notice.call_args.args[2])
+            self.assertEqual(notice.call_count, 4)
+            start_history.assert_not_called()
+            self.factory.assert_not_called()
+
+    def test_lock_reclaims_a_crashed_instance_and_releases_cleanly(self):
+        path = Path(self.directory.name) / "station" / "locks" / "adwin_comms.lock"
+        first = lock_app_instance("adwin_comms")
+        contents = path.read_bytes().split(b"\n", 1)[1]
+        first.unlock()
+        self.assertFalse(path.exists())
+        # Preserve Qt's host metadata, substituting an impossible Windows/Linux PID.
+        path.write_bytes(b"2147483647\n" + contents)
+        with patch.object(comms.QtWidgets.QMessageBox, "information") as notice:
+            replacement = lock_app_instance("adwin_comms")
+            notice.assert_not_called()
+            self.assertTrue(replacement.isLocked())
+            replacement.unlock()
+        self.assertFalse(path.exists())
 
     def test_startup_verifies_booted_board_without_pending_diagnostic(self):
         self.assert_ready(self.make_window())
@@ -155,7 +253,8 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
         self.ctrl.boot_board.assert_not_called()
 
     def test_main_app_record_is_left_untouched(self):
-        self.store.begin("pulse", {}, {})
+        with patch("rapidpy_common.hardware_safety.process_creation_time", return_value="previous"):
+            self.store.begin("pulse", {}, {})
         pending = self.store.pending()
         window = self.make_window()
         self.assertIn("RAPID main", window._lbl_boot_status.text())
@@ -232,10 +331,10 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
                 window._cleanup_worker()
                 self.ctrl.recover_safe_field.side_effect = None
 
-    def sine_fixture(self):
+    def sine_fixture(self, wiring=None):
         from tests.test_relay_wiring import FakeAdwin
 
-        wiring = RelayWiring(active_low=(0, 1)).confirmed_in_tester()
+        wiring = wiring or RelayWiring(active_low=(0, 1)).confirmed_in_tester()
         save_relay_wiring(wiring)
         fake = FakeAdwin(AdwinBoardConfig.for_station())
         fake.word = wiring.safe_off_word
@@ -254,6 +353,34 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
         window._ctrl = ctrl
         window._spin_amp.setValue(.5)
         return window, fake, wiring
+
+    def test_quit_after_axial_loopback_writes_and_verifies_original_hold_off(self):
+        station = RelayWiring(("af_common", "transverse", "axial", "irm", "unused", "unused"),
+                              active_low=(1, 2)).confirmed_in_tester()
+        window, fake, wiring = self.sine_fixture(station)
+        window.show()
+        window._combo_sig_coil.setCurrentIndex(window._combo_sig_coil.findData("axial"))
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertEqual(window._lbl_sig_status.text(), "Done.", window._console.toPlainText())
+        self.assertEqual(fake.word, 0x03)
+        held = self.store.pending()
+        self.assertEqual(held["owner"]["app_id"], "adwin_comms")
+        self.assertEqual(held["plan"]["action"], "manual_output")
+        self.assertTrue(window._outputs_owned())
+        fake.dll.reset_mock()
+        window.close()
+        self.wait_for(lambda: window._close_verified and window.isHidden())
+        self.assertEqual(fake.word, wiring.safe_off_word)
+        self.assertEqual(fake.dll.Set_Digout.call_args.args[0], 0x06)
+        fake.dll.Get_Digout.assert_called()
+        self.assertEqual(fake.controller.last_safe_field_recovery["relay_readback"], 0x06)
+        self.assertTrue(fake.controller.last_safe_field_recovery["safe_state_confirmed"])
+        self.assertIsNone(self.store.pending())
+        settled = self.store.read()
+        self.assertEqual(settled["token"], held["token"])
+        self.assertEqual(settled["record"]["schema"], "rapidpy.af.diagnostic.v1")
+        self.assertEqual(settled["record"]["observations"][-1]["value"], 0x06)
 
     def test_loopback_coil_follows_complete_logical_readback_only(self):
         window, fake, wiring = self.sine_fixture()

@@ -158,7 +158,7 @@ class Journal:
 
     @contextmanager
     def lock(self):
-        with HardwareSafetyStore(self.folder / "writer").operation_lease():
+        with HardwareSafetyStore(self.folder / "writer").file_lease():
             yield
 
     def create(self, plan, profile, effective, confirmation, utc):

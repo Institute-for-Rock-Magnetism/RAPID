@@ -25,6 +25,8 @@ DAC verification uses the drivers' acknowledgments. Digital readbacks are board 
 
 ## Exit paths
 
+The [hardware journal](../../RapidPy/rapidpy_common/hardware_safety.py) records the app, PID and process creation time before output. A matching live process or an inaccessible process blocks recovery by other processes, including reboot recovery. A missing process or a reused PID allows the usual lease, profile and readback checks. Older records without process identity retain their previous recovery rules. The tester, AF Tuner, AF Clip Test and XYZ Control each take a separate station lock before opening their window. A loopback coil stays under the tester's original manual lease until release. Closing the tester settles that record only after both DAC zero acknowledgments and a matching relay-off readback.
+
 | App and path | Before | After |
 |---|---|---|
 | ADwin tester, connected idle, manual output, self-test or sine loopback | Waited for work and verified AF off on the retained controller. A layout save error could interrupt close. | Waits for work, then verifies AF off even if layout persistence fails. |

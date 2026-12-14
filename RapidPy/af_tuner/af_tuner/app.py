@@ -2512,15 +2512,18 @@ class MainWindow(QtWidgets.QMainWindow):
 
 def main() -> int:
     from rapidpy_common.af_history import start_history_writer
+    from rapidpy_common.safety_ui import exec_with_closeout, lock_app_instance
 
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    lock = lock_app_instance(APP_ID)
+    if lock is None:
+        return 1
     start_history_writer()
     pg.setConfigOptions(antialias=False, foreground="#4d3a39")
-    app = QtWidgets.QApplication(sys.argv)
     apply_window_bounds_guard(app)
     apply_af_tuner_theme(app)
     set_app_icon(app, "af_tuner_icon.ico", _assets_dir())
     window = MainWindow()
     set_app_icon(window, "af_tuner_icon.ico", _assets_dir())
     window.show()
-    from rapidpy_common.safety_ui import exec_with_closeout
     return exec_with_closeout(window)

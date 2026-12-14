@@ -57,7 +57,7 @@ class BundlePublication:
 
     def lease(self):
         lock = contained_path(self.directory, f'{JOURNAL}.operation.lock', output=True)
-        return HardwareSafetyStore(lock.with_name(JOURNAL)).operation_lease()
+        return HardwareSafetyStore(lock.with_name(JOURNAL)).file_lease()
 
     def _target(self, name):
         if name not in self.targets and not _SEAL.fullmatch(name):

@@ -13,6 +13,7 @@ from rapidpy_common.hardware import MoveResult
 from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.vacuum_diagnostic_safety import vacuum_binding
 from updown_control import app as lift
+from tests.af_fakes import other_process
 
 
 class CloseProbe(QtWidgets.QWidget):
@@ -129,6 +130,16 @@ class UpDownStartupCloseoutTests(unittest.TestCase):
         self.vacuum.set_enabled.assert_called_once_with(False)
         self.motor.connect.assert_not_called()
         self.assertIsNone(self.store.pending())
+
+    def test_live_owner_blocks_startup_and_vacuum_or_motor_recovery(self):
+        with other_process("adwin_comms") as (owner, _):
+            self.store.begin("af_diagnostic", {"action": "manual_output"}, {})
+            result = self.lifecycle.startup()
+            self.assertEqual(result.kind, "live")
+            self.assertIn(f"(PID {owner['pid']})", result.message)
+            self.assertFalse(self.lifecycle.prepare_lift_output().ok)
+            self.assertFalse(self.lifecycle.recover_now().ok)
+            self.assertEqual(self.motor.mock_calls + self.vacuum.mock_calls + self.squid.mock_calls, [])
 
     def test_foreign_record_names_app_and_control_without_hardware_calls(self):
         token = self.store.begin('pulse', {}, {})

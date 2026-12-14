@@ -176,6 +176,8 @@ Set-Location E:\Github\RAPID\RapidPy\adwin_comms
 python main.py
 ```
 
+Open only one tester per station. A second launch reports that the tester is already open and exits. If another running app holds the outputs, the tester names the app and its PID and blocks board controls. Use that window to continue or close it, then select **Retry** in the tester. Closing the tester with a loopback coil held zeros both DACs and verifies the station's relay-off word before clearing the hold. If the owner has exited with an unfinished operation, the usual startup recovery checks apply.
+
 On startup, wait for **Board ready · Outputs verified off**. The tester checks the configured board and recovers its outputs in the background.
 
 Settings are persisted to:

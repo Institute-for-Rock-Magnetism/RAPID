@@ -20,6 +20,7 @@ from rapidpy_common.hardware_safety import HardwareSafetyStore
 from settings_editor.settings_editor import app as settings_app
 from system_shell.system_shell import app as shell_app
 from test_main_vacuum_safety import VacuumInterface
+from tests.af_fakes import other_process
 
 
 class MainStartupCloseoutTests(unittest.TestCase):
@@ -88,6 +89,22 @@ class MainStartupCloseoutTests(unittest.TestCase):
     def show_and_audit(self, window):
         window.show()
         self.wait_for(lambda: window._startup_safety_started and not window._startup_safety_running)
+
+    def test_live_rapid_process_blocks_clean_coils_startup_and_manual_admission(self):
+        window = self.main_window()
+        with other_process("rapid_main") as (owner, _):
+            af = self.clean_coils(window)
+            original = self.store.path.read_bytes()
+            self.show_and_audit(window)
+            self.assertIn(f"ADwin outputs are held by RAPID (PID {owner['pid']})",
+                          window._safety_banner.label.text())
+            self.assertTrue(window._safety_banner.recover_button.isHidden())
+            self.assertFalse(window._diagnostics_menu.isEnabled())
+            self.assertFalse(window._measurement.isEnabled())
+            with self.assertRaisesRegex(main_app.DeviceOwnershipError, "held by RAPID"):
+                window._check_device_admission("af_demag", "irm_panel")
+            af.recover_field.assert_not_called()
+            self.assertEqual(self.store.path.read_bytes(), original)
 
     def test_clean_coils_startup_verifies_once_off_gui_thread_and_closes(self):
         window = self.main_window()

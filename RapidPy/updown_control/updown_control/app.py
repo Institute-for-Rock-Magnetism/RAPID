@@ -2493,6 +2493,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._safety_banner.show_status(result)
         self._safety_line.setText(result.message)
         self._append(result.message)
+        if startup and result.kind == "live":
+            self.centralWidget().setEnabled(False)
+            return
         if self._safety.vacuum_off_verified:
             self._update_vacuum_visual(False, known=True)
         elif self._station_outputs_held() and self._vacuum_session.faulted:

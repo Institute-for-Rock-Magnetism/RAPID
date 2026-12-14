@@ -8,6 +8,7 @@ from rapidpy_common.hardware import HardwareError
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore
 from rapidpy_common.layout_store import load_layout
 from xyz_fakes import GuiRig, Rig
+from tests.af_fakes import other_process
 
 Qt = QtCore.Qt
 QTest = QtTest.QTest
@@ -163,6 +164,16 @@ class ControllerTests(Rig, unittest.TestCase):
 
 
 class TwinTests(GuiRig, unittest.TestCase):
+    def test_live_tester_blocks_connections_and_motion(self):
+        with other_process("adwin_comms") as (owner, _):
+            self.store.begin("af_diagnostic", {"action": "manual_output"}, {})
+            w = self.window()
+            self.assertIn(f"(PID {owner['pid']})", w.safety.label.text())
+            self.assertFalse(w.connection.isEnabled())
+            self.assertFalse(w.arm.isEnabled())
+            self.assertFalse(w.commands.isEnabled())
+            self.assertFalse(self.connections)
+
     def test_unconfigured_window(self):
         s = self.c.settings
         self.c.save_ports(dict.fromkeys(s.ports, ""), s.addresses)

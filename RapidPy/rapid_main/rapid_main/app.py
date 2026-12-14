@@ -1143,6 +1143,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _show_pending_recovery(self, status, result=None):
         self._shown_safety_status = status
+        if status.kind == "live":
+            self._diagnostics_menu.setEnabled(False)
+            self._measurement.setEnabled(False)
+            self._calibration_panel.setEnabled(False)
         if status.kind == "own":
             instruction = pending_recovery_message(state=status.state)
             message = f"Outputs NOT verified off. {instruction}"
@@ -1158,7 +1162,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_status(status.message)
 
     def _pending_hardware_status(self):
-        return describe_pending("rapid_main", getattr(self._measurement_backend, "_safety_store", None))
+        backend = getattr(self, "_measurement_backend", None)
+        return describe_pending("rapid_main", getattr(backend, "_safety_store", None))
 
     def _open_pending_recovery(self):
         if self._shutdown_cleanup_requested or self._startup_safety_running:
@@ -2768,6 +2773,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _check_device_admission(self, resource, owner):
         if getattr(self, "_startup_safety_running", False):
             raise DeviceOwnershipError("Wait for RAPID to finish checking the instrument.")
+        status = MainWindow._pending_hardware_status(self)
+        if status.kind == "live":
+            raise DeviceOwnershipError(status.message)
         if getattr(self, '_shutdown_cleanup_requested', False):
             raise DeviceOwnershipError('Shutdown cleanup is in progress; wait for active hardware owners to finish.')
         if install_in_progress(self):
@@ -2982,6 +2990,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
         dm = mb.addMenu("&Diagnostics")
+        self._diagnostics_menu = dm
         dm.addAction("DC &Motors",    self._launch_dc_motors)
         dm.addAction("&SQUID Comm",   self._launch_squid)
         dm.addAction("&Vacuum",       self._launch_vacuum)
@@ -3215,7 +3224,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._shutdown_cleanup_requested or self._has_active_automation() or self._owned_dialog_leases or self._external_process_leases:
             return 'Close hardware diagnostics and finish active work before changing operator or operating mode.'
         pending = describe_pending("rapid_main")
-        if pending.kind in {"unreadable", "busy"}:
+        if pending.kind in {"unreadable", "busy", "live"}:
             return pending.message
         if pending.state and (on or restored is not None):
             reason = pending_recovery_message(state=pending.state)

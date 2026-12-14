@@ -26,6 +26,7 @@ from vrm_logger.app import MainWindow as VrmWindow
 from vrm_logger.squid_serial import SquidReadCancelled, SquidSerialClient
 from vrm_logger.config import AppConfig, stable_calibration_path
 from webcam_viewer.app import WebcamWidget
+from tests.af_fakes import other_process
 
 
 def wait_until(predicate):
@@ -137,6 +138,16 @@ class Usb234LifecycleTests(unittest.TestCase):
             call(0, 0.0, BIP10VOLTS), call(1, 0.0, BIP10VOLTS),
         ])
         self.daq.digital_output.assert_not_called()
+
+    def test_live_owner_keeps_usb_output_controls_disarmed(self):
+        with other_process("adwin_comms") as (owner, _):
+            self.store.begin("af_diagnostic", {"action": "manual_output"}, {})
+            self._show()
+            self.assertIn(f"(PID {owner['pid']})", self.dialog._banner.label.text())
+            self.assertFalse(self.dialog._armed.isEnabled())
+            self.assertFalse(self.dialog._reset_button.isEnabled())
+            self.assertEqual(self.opened, [])
+            self.assertEqual(self.daq.mock_calls, [])
 
     def test_foreign_record_banner_skips_hardware_even_when_arming(self):
         token = self.store.begin("af", {}, {})

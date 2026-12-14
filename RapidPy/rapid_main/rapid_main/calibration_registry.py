@@ -150,7 +150,7 @@ class CalibrationRegistry:
         if path in held:
             yield
             return
-        with HardwareSafetyStore(path).operation_lease():
+        with HardwareSafetyStore(path).file_lease():
             _af_locks.held = held
             held.add(path)
             try:

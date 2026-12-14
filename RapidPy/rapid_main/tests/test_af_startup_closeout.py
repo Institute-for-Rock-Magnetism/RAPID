@@ -20,7 +20,7 @@ from rapidpy_common.adwin_af import AdwinError
 from rapidpy_common.af_diagnostic_safety import station_profile
 from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.startup_closeout import APPS
-from tests.af_fakes import confirmed_relay_wiring
+from tests.af_fakes import confirmed_relay_wiring, other_process
 
 
 class _AfLifecycleTests:
@@ -102,6 +102,19 @@ class _AfLifecycleTests:
         self.controller.boot_board.assert_not_called()
         self.assertEqual(len(threads), 1)
         self.assertNotEqual(threads[0], get_ident())
+
+    def test_another_live_copy_blocks_startup_controls_and_close_recovery(self):
+        with other_process(self.module.APP_ID) as (owner, _):
+            token = self.begin()
+            window = self.show_window()
+            self.assertIn(f"(PID {owner['pid']})", window._safety.banner.label.text())
+            self.assertTrue(window._safety.banner.recover_button.isHidden())
+            for button in (window.connect_btn, window.apply_relay_btn, window.relays_off_btn):
+                self.assertFalse(button.isEnabled())
+            window.close()
+            self.wait_for(window.isHidden)
+            self.factory.assert_not_called()
+            self.assertEqual(self.store.pending()["token"], token)
 
     def test_foreign_record_routes_to_the_owner_on_startup_and_output_requests(self):
         token = self.begin(self.foreign_owner)

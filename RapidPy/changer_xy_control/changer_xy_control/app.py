@@ -2582,7 +2582,7 @@ class MainWindow(QtWidgets.QMainWindow):
     @QtCore.Slot(object)
     def _safety_finished(self, result):
         self._safety_busy = False
-        self._safety_ready = True
+        self._safety_ready = getattr(result, "kind", None) != "live"
         if not isinstance(result, Exception) and result.ok and self._after_safety is not None:
             self._after_safety()
         self._show_safety(result)

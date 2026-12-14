@@ -1262,7 +1262,7 @@ class AfDemagBackendAdapter(_BaseBackend, AfDemagBackend):
             )
             raise
         self._communication_logger.received(
-            _adwin_event_payload("set_af_relays_result", relay_word=int(relay_word)),
+            _adwin_event_payload("set_af_relays_result", relay_word=int(relay_word), logical_mask=0, physical_word=int(relay_word)),
             detail="AF safe field reset confirmed",
         )
         self._status = "AF field reset confirmed."
@@ -1369,7 +1369,7 @@ class IrmArmBackendAdapter(_BaseBackend, IrmArmBackend):
             )
             raise
         self._communication_logger.received(
-            _adwin_event_payload("set_af_relays_result", relay_word=int(relay_word)),
+            _adwin_event_payload("set_af_relays_result", relay_word=int(relay_word), logical_mask=0, physical_word=int(relay_word)),
             detail="IRM / ARM safe field reset confirmed",
         )
         self._status = "IRM / ARM field reset confirmed."

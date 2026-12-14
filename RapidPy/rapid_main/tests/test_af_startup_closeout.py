@@ -172,6 +172,36 @@ class _AfLifecycleTests:
         self.assertTrue(all("Relay clear was not verified" in message for message in messages))
         self.assertEqual(self.store.pending()["token"], token)
 
+    def test_active_low_close_rejects_physical_zero_then_retries_with_safe_word(self):
+        from tests.test_relay_wiring import FakeAdwin
+        from rapidpy_common.relay_wiring import RelayWiring, save_relay_wiring
+        save_relay_wiring(RelayWiring(active_low=(1, 2)).confirmed_in_tester())
+        fake = FakeAdwin(ramp_board(self.backend))
+        fake.controller.test_version = Mock(return_value=1)
+        fake.controller.get_adc = Mock(return_value=0.)
+        self.controller = fake.controller
+        window = self.show_window()
+        window._connect_backend()
+        fake.dll.Get_Digout.side_effect = lambda dev: 0
+        failures = []
+
+        def retry(parent, message):
+            failures.append((message, fake.word, self.store.pending()))
+            fake.dll.Get_Digout.side_effect = lambda dev: fake.word
+            return "retry" if len(failures) == 1 else "cancel"
+
+        with patch.object(safety_ui, "ask_close_unverified", side_effect=retry):
+            window.close()
+            self.wait_for(lambda: window.isHidden() or len(failures) > 1)
+        self.assertEqual(len(failures), 1, [item[0] for item in failures])
+        message, word, pending = failures[0]
+        self.assertIn("not verified", message)
+        self.assertEqual(word, 6)
+        self.assertIsNotNone(pending)
+        self.assertTrue(window.isHidden())
+        self.assertIsNone(self.store.pending())
+        self.assertEqual(fake.word, 6)
+
     def test_idle_close_after_failed_reconnect_uses_original_board_without_boot(self):
         window = self.show_window()
         self.assertIn("controls OFF", window.relay_status.text())

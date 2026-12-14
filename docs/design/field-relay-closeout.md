@@ -4,10 +4,14 @@ Reviewed 2026-12-14. Source changes were exercised with fake drivers and offscre
 
 ## What counts as off
 
-* **AF off** means the existing ADwin has stopped its processes, both DAC zero writes were acknowledged, the full digital word was set to 0 and the full readback was 0. There is no boot, firmware reload or implicit device discovery on exit. See [the ADwin recovery routine](../../RapidPy/rapidpy_common/adwin_af.py#L604).
+* **AF off** means the existing ADwin has stopped its processes, both DAC zero writes were acknowledged, the board was sent the station's `safe_off_word` and the full physical readback matched that word. There is no boot, firmware reload or implicit device discovery on exit. See [the ADwin recovery routine](../../RapidPy/rapidpy_common/adwin_af.py).
 * **ARM off** means the bias DAC accepted zero, the settling interval completed and the active-low gate was commanded high and read back as 1. An unverified bias zero blocks the gate change and the shared relay clear.
 * **Pulse off** means charge DAC zero, fire inhibited high, trim in the configured bleed state, both bits read back and three consecutive safe capacitor readings. The shared AF/IRM word can then be cleared once the other participating DACs are safe. The independent ARM gate follows its own bias zero and settle interval. Writing zero to every MCC bit would assert active-low controls.
 * **Unverified** means the last output may persist. Retry repeats the checks where allowed. Cancel keeps the window open. An explicit **Close anyway (outputs NOT verified)** accepts the risk and does not constitute an off reading. Resolve outstanding recovery in the owning app before further use.
+
+The [station wiring model](../../RapidPy/rapidpy_common/relay_wiring.py) converts the logical engagement mask to a physical word by inverting the bits listed in `active_low`. Logical zero means all relays disengaged. The physical off word sets only those active-low bits high and leaves all unused bits low. Version 1 files remain all active-high. With bit 0 common, bit 1 transverse and bit 2 axial, and bits 1 and 2 active-low, off is `0b000110`. A readback of zero means both coil relays are connected and cannot verify off.
+
+**Power loss or an unbooted ADwin drives the outputs to zero and connects active-low relays. Software cannot prevent this.** On successful boot and process load, the controller immediately writes and checks the station's off word. AF selection follows loading. A failed check blocks process start. See [Relay Wiring Setup](../adwin-comms-user-manual.md#relay-wiring-setup). Polarity support is bench-untested.
 
 DAC verification uses the drivers' acknowledgments. Digital readbacks are board indications. Neither measures contact position or residual coil current.
 
@@ -30,7 +34,7 @@ DAC verification uses the drivers' acknowledgments. Digital readbacks are board 
 | Autocal, Clean Coils and transverse probe or scan | Existing station cleanup requests AF off and retains failed evidence. | Same cancellation, station recovery and evidence checks. Main now also checks idle session outputs after workers settle. |
 | Main, matching unfinished treatment | Prompt only at final close. | Attempts field-only cutoff on the original matching treatment under the lease. No motor movement or journal clearance. The original prompt still applies. Foreign, busy or mismatched ownership never authorizes takeover. |
 | Field windows, Ctrl+C or direct Qt exit | A direct exit could bypass normal close handling. | Routes through the window close protocol. Modal owners wait for dialog cleanup before releasing their lease. |
-| Never connected, simulation or No-Comm | Normally no device I/O. A new pending record could cause some diagnostics to open hardware at exit. | No new exit-time connection. Explicit startup recovery and operator-requested recovery remain separate. UI relay selections start off or use readback. Saved geometry, coil choices and wiring definitions cannot energize outputs. |
+| Never connected, simulation or No-Comm | Normally no device I/O. A new pending record could cause some diagnostics to open hardware at exit. | No new exit-time connection. Explicit startup recovery and operator-requested recovery remain separate. The tester shows unknown state until readback. Saved geometry, coil choices and wiring definitions cannot energize outputs. |
 | USB-234 Output Test, standalone or embedded | Bench cleanup zeroed DACs and released the digital lines to input mode. A late pending record could open an unused device. | Preserves the isolated bench procedure and waits on Qt exit. Close recovery is limited to serials used in the session. No live ARM or IRM readback is claimed. |
 
 ## Source references
@@ -39,22 +43,26 @@ Paths below are relative to `RapidPy/`. Line numbers refer to this change.
 
 | Area | Locations |
 |---|---|
-| Tester connections, timeout and wizard | `adwin_comms/adwin_comms/app.py:903, 2733, 2797` and `adwin_comms/adwin_comms/relay_wizard.py:239, 274` |
-| AF diagnostics and UI | `af_tuner/af_safety.py:131, 217, 297`, `af_tuner/af_tuner/app.py:612, 732, 806, 1931, 2381` and `af_clip_test/af_clip_test/app.py:624, 733, 1754, 1986` |
+| Tester connections, timeout and wizard | `adwin_comms/adwin_comms/app.py:908, 2771, 2835` and `adwin_comms/adwin_comms/relay_wizard.py:251, 286` |
+| AF diagnostics and UI | `af_tuner/af_safety.py:131, 217, 297`, `af_tuner/af_tuner/app.py:612, 732, 806, 1936, 2382` and `af_clip_test/af_clip_test/app.py:624, 733, 1759, 1987` |
 | Qt exit and bench isolation | `rapidpy_common/safety_ui.py:11`, `usb234_output_test/app.py:202` and `usb234_output_test/safety.py:120` |
-| Main and manual controls | `rapid_main/rapid_main/app.py:2624, 3218, 3483, 4156, 4225, 4250` and `rapid_main/rapid_main/dialogs/irm_arm.py:283, 339` |
+| Main and manual controls | `rapid_main/rapid_main/app.py:2624, 3218, 3483, 4160, 4229, 4254` and `rapid_main/rapid_main/dialogs/irm_arm.py:283, 339` |
 | Session, Halt and durable recovery | `rapid_main/rapid_main/hardware_contracts.py:484, 2247, 2362, 2447` and `rapid_main/rapid_main/queue_field_outputs.py:200, 217, 274` |
 | ARM and AF cleanup | `rapid_main/rapid_main/arm_bias.py:47, 139, 164`, `rapid_main/rapid_main/af_treatment.py:446` and `rapid_main/rapid_main/rrm_treatment.py:160, 184` |
-| Pulse cleanup | `rapid_main/rapid_main/pulse_circuit.py:114, 155, 177, 357, 373` |
+| Pulse cleanup | `rapid_main/rapid_main/pulse_circuit.py:126, 157, 203, 388, 404` |
 | Existing queue and station cleanup | `rapid_main/rapid_main/queue_terminal.py:123`, `autocal/runner.py:388`, `autocal/station.py:48`, `transverse_scan.py:176` and `af_clean_coils.py:40` under the same package |
 
 ## Boundaries
 
-The ADwin-only tools use their existing diagnostic ownership and off-only protocol. They do not open an MCC device to check a capacitor. Pulse discharge verification belongs to the configured pulse circuit. The bench tester requires the harness disconnected and uses high impedance on release. The COM port mapper only probes identity. Vacuum and cooler controls use their own bindings. The pulse planner computes requests without I/O. No relay masks, role assignments or confirmation requirements changed.
+The ADwin-only tools use their existing diagnostic ownership and off-only protocol. They do not open an MCC device to check a capacitor. Pulse discharge verification belongs to the configured pulse circuit. The bench tester requires the harness disconnected and uses high impedance on release. The COM port mapper only probes identity. Vacuum and cooler controls use their own bindings. The pulse planner computes requests without I/O. Logical mask meanings and confirmation requirements are unchanged. Role assignments and polarity come from the shared station file.
 
-A crash, external process kill, failed driver, busy owner or explicit override can leave outputs unverified. The tester's `os._exit(1)` at `adwin_comms/adwin_comms/app.py:2745` is reserved for an explicitly overridden timeout with a worker still running. A second driver call while that worker is hung cannot establish a safe state.
+A crash, external process kill, failed driver, busy owner or explicit override can leave outputs unverified. The tester's `os._exit(1)` at `adwin_comms/adwin_comms/app.py:2783` is reserved for an explicitly overridden timeout with a worker still running. A second driver call while that worker is hung cannot establish a safe state.
 
 ## Verification
+
+See the [relay polarity review](relay-polarity-review.md) for the current call sites and active-low regression results.
+
+### Earlier field shutdown regression run
 
 The Windows virtual environment ran `tools/test_rapid_main.py --pattern <pattern>` from the worktree root with the hardware guard enabled, Qt offscreen and temporary profile and data paths inside the worktree. Counts overlap where a file was rerun.
 

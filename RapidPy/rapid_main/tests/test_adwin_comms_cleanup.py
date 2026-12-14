@@ -238,8 +238,8 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
         self.write_dac(window)
         self.write_dac(window, 0.75, channel=2)
         first_token = self.store.pending()["token"]
-        self.ctrl.get_digout.side_effect = [1, 3, 2, 0]
-        for bit, checked, word in ((0, True, 1), (1, True, 3), (0, False, 2), (1, False, 0)):
+        self.ctrl.get_digout.side_effect = [1, 3, 0, 0]
+        for bit, checked, word in ((0, True, 1), (1, True, 3), (0, False, 0), (1, False, 0)):
             window._relay_toggled(bit, checked)
             self.wait_for(lambda: window._output_worker is None)
             self.assertEqual(window._digout_state, word)
@@ -295,6 +295,57 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
         save_relay_wiring(RelayWiring.from_masks(3, 17).confirmed_in_tester())
         window = self.make_window(startup=False)
         self.assertIn("Bit 4 - Transverse AF", window._relay_btns[4].text())
+
+    def test_startup_shows_logical_state_from_failed_and_retried_active_low_readback(self):
+        from tests.test_relay_wiring import FakeAdwin
+        save_relay_wiring(RelayWiring(active_low=(1, 2)).confirmed_in_tester())
+        fake = FakeAdwin(AdwinBoardConfig.for_station())
+        fake.controller.test_version = Mock(return_value=1)
+        fake.dll.Get_Digout.side_effect = lambda dev: 0
+        self.factory.return_value = fake.controller
+        window = self.make_window()
+        self.assertFalse(window._booted)
+        self.assertEqual([b.isChecked() for b in window._relay_btns[:3]], [False, True, True])
+        fake.dll.Get_Digout.side_effect = lambda dev: fake.word
+        window._all_relays_off()
+        self.wait_for(lambda: window._connect_worker is None)
+        self.assert_ready(window)
+        self.assertIn("0x06", window._lbl_digout.text())
+        self.assertFalse(any(b.isChecked() for b in window._relay_btns))
+        fake.word = 5
+        window._start_connect_worker()
+        self.wait_for(lambda: window._connect_worker is None)
+        self.assertEqual([b.isChecked() for b in window._relay_btns[:3]], [True, True, False])
+
+    def test_active_low_common_resets_both_coils_and_zero_readback_blocks_close(self):
+        from tests.test_relay_wiring import FakeAdwin
+        wiring = RelayWiring(("af_common", "transverse", "axial", "unused", "unused", "unused"),
+                             active_low=(1, 2)).confirmed_in_tester()
+        save_relay_wiring(wiring)
+        fake = FakeAdwin(AdwinBoardConfig.for_station())
+        window = self.make_window(startup=False)
+        window._ctrl = fake.controller
+        window._read_digout()
+        self.assertEqual([b.isChecked() for b in window._relay_btns[:3]], [False, True, True])
+        for bit, checked, physical in [(0, True, 7), (1, True, 5), (0, False, 6),
+                                       (2, True, 2), (0, True, 7), (0, False, 6)]:
+            before = fake.dll.Set_Digout.call_count
+            window._relay_toggled(bit, checked)
+            self.wait_for(lambda: window._output_worker is None)
+            self.assertEqual(fake.word, physical)
+            self.assertEqual(fake.dll.Set_Digout.call_count - before, 2 if before == 0 or bit == 2 else 1)
+            if bit == 0:
+                self.assertFalse(any(b.isChecked() for b in window._relay_btns[1:3]))
+        self.assertFalse(window._outputs_owned())
+        fake.dll.Get_Digout.side_effect = lambda dev: 0
+        with patch.object(window, "_ask_close_action", return_value=None) as ask:
+            window.close()
+            self.wait_for(lambda: ask.called)
+        self.assertFalse(window._close_verified)
+        fake.dll.Get_Digout.side_effect = lambda dev: fake.word
+        window.close()
+        self.wait_for(lambda: window._close_verified)
+        self.assertEqual(fake.word, 6)
 
     def test_tester_toggle_refuses_other_coil_while_axial_is_selected(self):
         from rapidpy_common.adwin_af import AdwinBoardConfig

@@ -1694,7 +1694,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if c in {"#0f766e", "#14532d", "#15803d"}:
             return "ready"
         if c in {"#1a237e", "#713f12", "#ca8a04"}:
-            return "ready" if "0x00" in lower_text else "active"
+            return "active"
         return "neutral"
 
     def _refresh_telemetry(self) -> None:
@@ -1974,6 +1974,7 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception:
                 version = 0
             digout_word = self._ctrl.get_digout() if relay_word is None else relay_word
+            logical = self._ctrl.board.output_wiring.logical_mask(digout_word)
             adc_v = self._ctrl.get_adc(self.monitor_chan.value())
             self._last_version = max(self._last_version, version)
             version_text = f"v{version}" if version else "I/O ready"
@@ -1982,13 +1983,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 "#0f766e",
             )
             self._set_relay_status(
-                f"Requested coil: {self._active_coil_name().title()} | Digout = 0x{int(digout_word) & 0x3F:02X}",
-                "#1a237e",
+                f"Requested coil: {self._active_coil_name().title()} | Digout = 0x{digout_word:02X} (engaged mask 0x{logical:02X})",
+                "#1a237e" if logical else "#0f766e",
             )
             if log_result:
                 self._append(
                     f"Communication established: board={self.board_num.value()} {version_text}, "
-                    f"digout=0x{int(digout_word) & 0x3F:02X}, adc={adc_v:+.4f} V"
+                    f"digout=0x{digout_word:02X} (engaged mask 0x{logical:02X}), adc={adc_v:+.4f} V"
                 )
         except Exception as exc:
             self._set_comm_summary("Communication check failed.", "#991b1b")
@@ -2025,8 +2026,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 relay_word = self._ctrl.set_af_relays(self._active_coil_name(), one_chan_on=True)
                 if self._ctrl.get_digout() != relay_word:
                     raise RuntimeError("Selected coil relay readback did not match.")
-                observations.append({"selected_relay_word": relay_word})
-            self._update_comm_snapshot(log_result=False, relay_word=0)
+                observations.append({"selected_relay_word": relay_word, **board.output_wiring.evidence(relay_word)})
+            self._update_comm_snapshot(log_result=False, relay_word=board.output_wiring.safe_off_word)
             self._append(f"AF {self._active_coil_name()} relay test completed (word 0x{relay_word:02X}); outputs cleared and verified.")
         except Exception as exc:
             self._append(f"[ERROR] Relay update failed: {exc}")

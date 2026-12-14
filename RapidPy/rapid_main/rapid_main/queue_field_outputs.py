@@ -108,8 +108,8 @@ class QueueFieldOutputs:
 
     def _profile(self):
         return _snapshot(dict(helper='rapid_main_queue_field_outputs',
-            af=dict(board=asdict(self.af.board), limits=asdict(self.af.limits)),
-            pulse=(dict(configuration=asdict(self.pulse.cfg), relay_board=asdict(self.pulse.relays.board))
+            af=dict(board=self.af.board.profile(), limits=asdict(self.af.limits)),
+            pulse=(dict(configuration=asdict(self.pulse.cfg), relay_board=self.pulse.relays.board.profile())
                    if self.pulse is not None else dict(configuration=asdict(self.pulse_config),
                                                        confirmation=self.confirmation)),
             arm=asdict(self.arm.cfg)))

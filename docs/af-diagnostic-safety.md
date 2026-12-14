@@ -12,7 +12,9 @@ Connecting AF Tuner probes board/version/readback without booting or selecting a
 coil. Changing the selected coil only updates the UI. The explicit **Test Active
 Relay** action journals the test, checks the selected digital word and returns
 outputs off. **Recover Outputs Off** checks process stops, zeros both ADwin-light-16
-DAC channels and checks relay clear without booting or starting a process.
+DAC channels and compares the complete physical readback with the station's
+`safe_off_word` without booting or starting a process. Each active-low relay
+requires a high output to disconnect. See [Relay Wiring Setup](adwin-comms-user-manual.md#relay-wiring-setup).
 
 An entire frequency sweep owns one operation lease. Both sweeps and dense captures
 journal their request before field I/O, retain measured results, and verify output
@@ -52,7 +54,9 @@ supported only with that explicit trial ceiling. Scan evidence preserves each
 request and raw returned capture; completing a scan does not accept new treatment
 limits. Invalid scan ranges fail before instrument initialization.
 
-ADwin communications startup and ordinary Connect only probe. Force reboot boots
+ADwin tester startup probes and verifies outputs off. Ordinary Connect can
+probe without changing outputs. Boot and process load each require an immediate
+write and verification of the physical off word. Force reboot boots
 the configured firmware under a guarded operation and verifies outputs off before
 reporting connection. It does not try alternative firmware files. Loopback and
 self-test own the board until checked cleanup. Manual DAC/digital writes first

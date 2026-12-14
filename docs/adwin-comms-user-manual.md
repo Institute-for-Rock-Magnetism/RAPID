@@ -213,7 +213,7 @@ The app does not rely only on raw return values from ADwin calls. It also checks
 
 ### 6.2 Boot logic
 
-At startup, the tester probes the configured device number before changing any outputs. A successful version check and valid relay readback identify a running board, including a version result of zero. If the version check reports ADwin error 2 or explicitly says the board is unbooted, the tester makes one boot attempt with the configured BTL, usually `C:\ADwin\ADwin9.btl` or the path found in the ADwin registry. The tester then stops running processes, zeros both DAC outputs, and checks that all relays are off. A recovered tester operation is timestamped below **Connect / Boot** and in the log.
+At startup, the tester probes the configured device number before changing any outputs. A successful version check and valid relay readback identify a running board, including a version result of zero. If the version check reports ADwin error 2 or explicitly says the board is unbooted, the tester makes one boot attempt with the configured BTL, usually `C:\ADwin\ADwin9.btl` or the path found in the ADwin registry. Immediately after boot, the tester writes and verifies the station's relay-off word. Startup recovery stops running processes, zeros both DAC outputs, and checks the full off word again. A recovered tester operation is timestamped below **Connect / Boot** and in the log.
 
 **Recover Outputs Off** runs the same checks and can boot an unbooted board to recover an interrupted tester operation. **Connect / Boot** normally probes the board. Select **Force reboot** to reload the configured BTL on demand.
 
@@ -311,31 +311,32 @@ Recommended normal workflow:
 
 ## 8.2 Relay Test (Digital Outputs)
 
-This card controls the six ADwin-light-16 digital outputs. Labels and presets follow the shared station wiring. The local wiring was verified on 2026-12-11.
+The six buttons show logical relay state. **On** means connected. **Read State** decodes the full board readback using the station wiring. **Digout** shows the physical output word. Switching **AF common** either on or off disconnects both coil selections in that same word. After switching common on, select the coil you want. A coil preset selects common and one coil together after a verified off interval.
 
-| Selection | Outputs high | Decimal word |
-|---|---|---:|
-| **Select Axial AF (bits 0+1)** | AF Common and Axial AF | 3 |
-| **Select Transverse AF (bits 0+2)** | AF Common and Transverse AF | 5 |
-| **All Relays Off** | None | 0 |
+For example, the proposed bench wiring assigns bit 0 to active-high AF common, bit 1 to active-low transverse and bit 2 to active-low axial. Bits 3 through 5 are unused. These example words apply only to that wiring. The source change is bench-untested.
 
-Each preset writes the complete word and verifies its readback. Bits 3–5 are unused in the station wiring. Individual toggles let you check one output at a time while watching the relay-box LEDs. **Read State** queries the board and updates the toggles and Digout display.
+| Selection | Logical bits engaged | Physical Digout |
+|---|---|---|
+| **All Relays Off** | None | 0x06 |
+| **AF common** alone | 0 | 0x07 |
+| **Select Axial AF** | 0 and 2 | 0x03 |
+| **Select Transverse AF** | 0 and 1 | 0x05 |
 
-Before any nonzero relay write, the tester must have successfully set both DACs to 0 V since connecting or booting. It checks that all ten ADwin process slots are stopped or empty immediately before the write. **All Relays Off** remains available. **Recover Outputs Off** stops processes, zeros both DACs and clears all relays.
+**Power loss or an unbooted board drives the outputs to zero. This connects active-low relays.** Software cannot prevent that interval. Keep amplifier drive disabled during setup and verify the relay box before use. After each boot or process load, the tester writes and checks the station's off word before proceeding. A board indication cannot prove contact position.
 
-With unconfirmed wiring, only the all-off word and individual bits are available. During the wizard's confirmation step, the tester can also switch on the proposed axial or transverse word. Nonzero direct DAC output, coil firing and output processes require confirmed wiring. The Sine Loopback test can run with digital outputs verified at zero. Direct ADC reads remain available.
+Before engaging a relay, the tester requires both DACs acknowledged at 0 V and all ten process slots stopped or empty. **Recover Outputs Off** stops processes, zeros both DACs and verifies the full off word. With unconfirmed wiring, only off and single logical bits are available outside setup. Direct DAC tests and Sine Loopback can run with relays verified off. Coil firing requires confirmed wiring.
 
 ### Relay wiring setup
 
-1. Open **ADwin Communications Tester** on the Windows station with the ADwin-light-16 and its driver installed. Wait for **Board ready**. Set both DACs to 0 V, stop any sine capture, use the limited drive mode, and switch off amplifier drive at the instrument.
-2. In **Relay Test (Digital Outputs)**, select **Relay Wiring Setup...** and attest that amplifier drive is off. Keep the drive off throughout setup. The tester verifies the outputs are off before proceeding.
+1. Switch off amplifier drive at the instrument before opening **ADwin Communications Tester** on the Windows station with the ADwin-light-16 and its driver installed. Startup uses the currently saved polarity. Wait for **Board ready**, set both DACs to 0 V, stop any sine capture and use limited drive mode.
+2. In **Relay Test (Digital Outputs)**, select **Relay Wiring Setup...** and attest that amplifier drive is off. Keep the drive off throughout setup. Check each role and choose **Engaged when output is HIGH** or **Engaged when output is LOW** before the first test. Assign a role before choosing LOW. The tester checks the proposed off word before proceeding.
 3. Select **Identify each output**. Switch on each bit alone, watch the relay box, then assign Axial AF, Transverse AF, AF common, IRM, or Nothing. Choose **Not sure** if the observation is uncertain. The review lists which unknown bits you must retest before confirming. The tester switches each bit off and verifies the readback before continuing.
-4. Review each bit's role and the proposed output words. Select Axial AF and answer **Yes** only if the relay box shows the axial coil alone. Repeat for Transverse AF. Test each IRM bit alone and answer **Yes** only if it switches the IRM relay without switching an AF coil relay. Then test each unused bit alone and answer **No** to “Did any coil relay or LED change?” A failed check returns you to identification. The tester saves the wiring after every check passes and it verifies the outputs off. In confirmed wiring, unused bits may be on alone or with other unused bits.
+4. Review each bit's role, polarity and the proposed output words. Select Axial AF and answer **Yes** only if the relay box shows the axial coil alone. Repeat for Transverse AF. Test each IRM bit alone and answer **Yes** only if it switches the IRM relay without switching an AF coil relay. Then test each unused bit alone and answer **No** to “Did any coil relay or LED change?” A failed check returns you to identification. The tester saves the wiring after every check passes and it verifies the outputs off. In confirmed wiring, unused bits may be on alone or with other unused bits.
 5. For an existing proposal, use **Confirm current wiring** to review its roles and repeat the coil, IRM, and unused-bit checks. The operator name is optional. The tester records the UTC confirmation time.
 
-**Cancel** discards the proposal and checks that outputs are off. If verification fails, choose **Retry** or **Close anyway (outputs NOT verified)**. Closing anyway is logged and leaves the tester in recovery status.
+**Cancel** discards the proposal and checks that outputs are off. If the tested off word differs from the saved wiring, keep drive disabled. The tester flags the mismatch for recovery. Discarded polarity changes do not carry over to later sessions. If verification fails, choose **Retry** or **Close anyway (outputs NOT verified)**. Closing anyway is logged and leaves the tester in recovery status.
 
-On Windows, the shared file is `%LOCALAPPDATA%/RAPID/station/relay_wiring.json`. Existing masks provide an unconfirmed proposal. Offline edits in the other RAPID apps require live reconfirmation. RAPID main, AF Tuner and AF Clip Test load confirmed changes when idle. If the file changes during an unfinished tester operation, restore the original file or select **Force reboot** and use **Connect / Boot** with the original board and firmware. The tester must verify outputs off before it clears the pending operation.
+On Windows, the shared file is `%LOCALAPPDATA%/RAPID/station/relay_wiring.json`. Version 2 saves active-low bit numbers in `active_low`. Version 1 remains all active-high until explicitly updated. Existing legacy masks provide an unconfirmed proposal. Offline edits in the other RAPID apps require live reconfirmation. RAPID main, AF Tuner and AF Clip Test load confirmed changes when idle. If the file changes during an unfinished tester operation, restore the original file or select **Force reboot** and use **Connect / Boot** with the original board and firmware. The tester must verify outputs off before it clears the pending operation.
 
 ## 8.3 Device # Diagnostics
 

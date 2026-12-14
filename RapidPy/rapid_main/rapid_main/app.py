@@ -3636,7 +3636,11 @@ class MainWindow(QtWidgets.QMainWindow):
                                      owns_station=lambda: all(self._ownership.owner_of(item) == owner
                                                               for item in resources))
             value = service.read(key)
-            self.set_status(f"{key} = {value:g}")
+            status = f"{key} = {value:g}"
+            if service.relay_readback is not None:
+                engaged = service.relay_readback["logical_mask"] & (1 << channels[key].channel)
+                status += f" (physical level, logical {'ON' if engaged else 'OFF'})"
+            self.set_status(status)
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "DAQ Diagnostics", str(exc))
         finally:

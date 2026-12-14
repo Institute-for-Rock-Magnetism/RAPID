@@ -560,6 +560,47 @@ class RelayWizardTests(unittest.TestCase):
         self.assertIn(call(19, 1), main.dll.Set_Digout.call_args_list)
         main.dll.ADB_Start.assert_called_once()
 
+    def test_setup_tests_and_verifies_proposed_polarity_before_replacing_file(self):
+        for bit, role in [(1, "transverse"), (2, "axial")]:
+            combo = self.dialog._table.cellWidget(bit, 1)
+            combo.setCurrentIndex(combo.findData(role))
+            self.dialog._table.cellWidget(bit, 2).setCurrentIndex(1)
+        self.start("Confirm current wiring")
+        self.assertEqual(self.fake.word, 6)
+        for coil, expected in [("Axial", 3), ("Transverse", 5)]:
+            self.click(f"Select {coil} AF")
+            self.assertEqual(self.fake.word, expected)
+            self.click("Yes")
+        for bit in range(3, 6):
+            self.assertEqual(self.fake.word, 6)
+            self.click(f"Test unused bit {bit}")
+            self.assertEqual(self.fake.word, 6 | (1 << bit))
+            self.assertFalse(relay_wiring_path().exists())
+            self.click("No")
+        self.assertTrue(self.dialog.outputs_verified_off)
+        self.assertEqual(self.fake.word, 6)
+        self.assertNotIn(call(0, 1), self.fake.dll.Set_Digout.call_args_list)
+        saved = load_relay_wiring()
+        self.assertTrue(saved.confirmed)
+        self.assertEqual(saved.active_low, (1, 2))
+        self.assertEqual(saved.roles[1:3], ("transverse", "axial"))
+
+    def test_proposed_low_bits_reject_stuck_zero_and_keep_setup_pending(self):
+        for bit in (1, 2):
+            self.dialog._table.cellWidget(bit, 2).setCurrentIndex(1)
+        self.start("Confirm current wiring")
+        self.fake.dll.Get_Digout.side_effect = lambda dev: 0
+        self.click("Cancel")
+        self.assertFalse(self.dialog.outputs_verified_off)
+        self.assertIsNotNone(self.dialog._manual.store.pending())
+        self.button("Close anyway (outputs NOT verified)")
+        self.assertFalse(relay_wiring_path().exists())
+        self.fake.dll.Get_Digout.side_effect = lambda dev: self.fake.word
+        self.click("Retry")
+        self.assertEqual(self.fake.word, 6)
+        self.assertTrue(self.dialog.outputs_verified_off)
+        self.assertFalse(relay_wiring_path().exists())
+
     def test_not_sure_requires_retest(self):
         self.start("Identify each output")
         roles = (*RelayWiring().roles[:5], "unknown")
@@ -573,7 +614,9 @@ class RelayWizardTests(unittest.TestCase):
 
     def test_quick_confirmation_requires_yes_for_every_irm_bit(self):
         proposed = RelayWiring(("af_common", "axial", "transverse", "irm", "irm", "unused"))
-        self.dialog._current = proposed
+        for bit, role in enumerate(proposed.roles):
+            combo = self.dialog._table.cellWidget(bit, 1)
+            combo.setCurrentIndex(combo.findData(role))
         self.start("Confirm current wiring")
         self.click("Select Axial AF")
         self.click("Yes")

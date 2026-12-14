@@ -198,10 +198,10 @@ class AfReadbackGuardTests(unittest.TestCase):
         actual = json.dumps(board.traffic, separators=(",", ":")).encode()
         # Preserve process traffic and timing around the verified relay change and DAC reset.
         expected = (
-            b'[["boot"],["DAC",1,0.0],["DAC",2,0.0],["relay",0],["sleep",1.0],'
+            b'[["boot"],["DAC",1,0.0],["DAC",2,0.0],["clear"],["sleep",0.3],["load"],["relay",0],["sleep",1.0],'
             b'["read_par",-99],["read_par",-98],["read_par",-97],["read_par",-96],["read_par",-95],'
             b'["read_par",-94],["read_par",-93],["read_par",-92],["read_par",-91],["read_par",-90],'
-            b'["relay",3],["sleep",1.0],["clear"],["sleep",0.3],["load"],["FPar",31,1.0],["FPar",32,1.0],'
+            b'["relay",3],["sleep",1.0],["FPar",31,1.0],["FPar",32,1.0],'
             b'["FPar",33,0.5],["FPar",34,100.0],["FPar",35,0.5],["FPar",36,0.8],["FPar",37,10.0],'
             b'["Par",31,2],["Par",32,1],["Par",33,1],["Par",34,4000],["Par",35,5],["Par",36,10],'
             b'["Par",37,50],["Par",38,1],["sleep",0.3],["start",1,1],["sleep",0.1],'
@@ -352,6 +352,9 @@ class AfReadbackGuardTests(unittest.TestCase):
                          [[.2, .1, 20.], [.5, .25, 40.]])
         with self.assertRaisesRegex(ValueError, "one coil"):
             commissioning_drive_calibration([(metadata, 20.), (dict(higher, transverse_relay_mask=17), None)])
+
+        with self.assertRaisesRegex(ValueError, "one coil"):
+            commissioning_drive_calibration([(metadata, 20.), (dict(higher, safe_off_word=6), None)])
 
     def test_station_and_commissioning_bind_to_relay_masks(self):
         cfg = asdict(configured_af(axial_drive_calibration=[]))

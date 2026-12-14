@@ -364,7 +364,7 @@ class AfTunerWorkerSafetyTests(AfDiagnosticFixture, unittest.TestCase):
         self.assertEqual(self.controller.board.axial_relay_mask, 17)
         self.assertEqual(self.controller.recover_safe_field.call_count, 2)
         window._update_comm_snapshot.assert_called_once_with(log_result=False, relay_word=0)
-        self.assertEqual(self.store.read()["record"]["observations"], [{"selected_relay_word": 17}])
+        self.assertEqual(self.store.read()["record"]["observations"], [{"selected_relay_word": 17, "logical_mask": 17, "physical_word": 17}])
 
     def test_ui_close_waits_for_active_worker_cleanup_without_thread_termination(self):
         from types import SimpleNamespace

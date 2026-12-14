@@ -11,13 +11,16 @@ from rapid_main.config import AppConfig
 from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.adwin_af import AdwinAFController, AdwinBoardConfig, AdwinCoilLimits
 from rapidpy_common.hardware_safety import HardwareSafetyError
+from rapidpy_common.relay_wiring import RelayWiring
 from rapidpy_common.mcc_daq import MccDaq, MccError
 from tests.test_queue_lift_transfer import QueueLiftFixture
 from tests.test_arm_bias import bias_config
 from tests.test_pulse_circuit import circuit_config
 
 
-class QueueFieldOutputsTests(QueueLiftFixture, unittest.TestCase):
+class FieldOutputsFixture(QueueLiftFixture):
+    wiring = None
+
     def additional_stage_profiles(self):
         self.commands, self.bits, self.cap_voltage = [], {}, 0.0
         self.processes = {number: 1 for number in range(1, 11)}
@@ -41,7 +44,8 @@ class QueueFieldOutputsTests(QueueLiftFixture, unittest.TestCase):
         self.dll.Set_Digout.side_effect = relays
         self.dll.Get_Digout.side_effect = lambda dev: self.relay_word
         self.af = object.__new__(AdwinAFController)
-        self.af.board, self.af.limits, self.af._dll = AdwinBoardConfig(), AdwinCoilLimits(), self.dll
+        self.af.board = AdwinBoardConfig(wiring=self.wiring)
+        self.af.limits, self.af._dll = AdwinCoilLimits(), self.dll
         self.af._last_digout_bit = -1
         mcc = Mock()
         mcc.cbGetBoardName.side_effect = lambda board, buffer: (setattr(buffer, 'value', b'PCI-DAS6030') or 0)
@@ -88,6 +92,31 @@ class QueueFieldOutputsTests(QueueLiftFixture, unittest.TestCase):
         backend._af_demag._controller = backend._arm_bias = backend._pulse_irm = None
         return fields
 
+
+class ActiveLowFieldOutputsTests(FieldOutputsFixture, unittest.TestCase):
+    wiring = RelayWiring(("af_common", "transverse", "axial", "irm", "unused", "unused"),
+                         active_low=(1, 2)).confirmed_in_tester()
+
+    def test_queue_and_main_closeout_require_verified_physical_six(self):
+        self.assertEqual(self.off()["phase"], "off")
+        self.assertEqual(self.relay_word, 6)
+        self.assertEqual(self.fields.last_record.af["observations"][-1]["logical_mask"], 0)
+        self.dll.Get_Digout.side_effect = lambda dev: 0
+        with self.assertRaises(HardwareSafetyError):
+            self.off()
+        self.assertEqual(self.store.latest_field_context(self.session.token)["phase"], "unverified")
+        self.assertFalse(self.fields.last_record.pulse["safe_state_confirmed"])
+
+    def test_idle_main_session_rejects_zero(self):
+        fields = self.session_fields()
+        fields.verify_off()
+        self.assertEqual(self.relay_word, 6)
+        self.dll.Get_Digout.side_effect = lambda dev: 0
+        with self.assertRaises(HardwareSafetyError):
+            fields.verify_off()
+
+
+class QueueFieldOutputsTests(FieldOutputsFixture, unittest.TestCase):
     def test_session_retains_original_handles_and_verifies_shared_word_last(self):
         fields = self.session_fields()
         self.dll.Get_Digout.side_effect = lambda dev: self.commands.append(('read', self.relay_word)) or self.relay_word

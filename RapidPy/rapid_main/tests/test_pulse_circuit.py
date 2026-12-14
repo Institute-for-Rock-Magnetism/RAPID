@@ -61,6 +61,27 @@ class PulseCircuitTests(unittest.TestCase):
         self.assertGreater(phases.index("relay_clear"),phases.index("final_discharge"))
         self.assertEqual(record.to_dict()["configuration"]["feedback_v_per_capacitor_v"],.01)
 
+    def test_active_low_selection_clear_and_recovery_verify_physical_words(self):
+        wiring = RelayWiring(("af_common", "transverse", "axial", "unused", "irm", "unused"),
+                             active_low=(1, 2, 4)).confirmed_in_tester()
+        save_relay_wiring(wiring)
+        circuit = self.circuit()
+        record = self.run_plan(circuit)
+        self.assertTrue(record.safe_state_confirmed)
+        self.assertEqual([value for key, value, *_ in self.journal if key == "relays"], [22, 6, 22])
+        self.assertEqual([(phase.logical_mask, phase.physical_word) for phase in record.phases
+                          if phase.name in {"relay_readback", "relay_clear_readback"}], [(16, 6), (0, 22)])
+        self.assertEqual(self.journal[-1], ("relays", 22))
+        circuit = self.circuit()
+        self.relays.get_digout.side_effect = [22, 6, 0, 0]
+        with self.assertRaises(PulseCircuitError) as result:
+            self.run_plan(circuit)
+        self.assertFalse(result.exception.record.safe_state_confirmed)
+        with self.assertRaises(PulseCircuitError) as result:
+            circuit.recover_safe_state(sample_id="sample", run_id="run")
+        self.assertFalse(result.exception.record.safe_state_confirmed)
+        self.assertEqual(self.journal[-1], ("relays", 22))
+
     def test_backfield_refused_before_io_without_polarity_role(self):
         circuit = self.circuit(backfield_enabled=True)
         with self.assertRaisesRegex(PulseCircuitError, "verified polarity route"):

@@ -54,6 +54,14 @@ class PulsePhase:
     timestamp_iso: str
     ok: bool
     detail: str
+    logical_mask: int | None = None
+    physical_word: int | None = None
+
+    @classmethod
+    def completed(cls, name, timestamp, value):
+        if isinstance(value, dict) and "physical_word" in value:
+            return cls(name, timestamp, True, str(value["physical_word"]), **value)
+        return cls(name, timestamp, True, str(value))
 
 
 @dataclass(frozen=True)
@@ -109,14 +117,30 @@ class PulseCircuit:
             raise ValueError("Pulse IRM requires the confirmed station relay wiring on the ADwin controller.")
         if isinstance(self.relays, AdwinAFController):
             self.relays.verify_relay_setup_ready(require_zero=False)
-        return word
+        return wiring.physical_word(word)
 
-    def _clear_discharged_relays(self):
+    def _relay_wiring(self):
+        board = getattr(self.relays, "board", None)
+        return board.output_wiring if isinstance(board, AdwinBoardConfig) else load_relay_wiring()
+
+    def _clear_discharged_relays(self, wiring):
         # Standalone treatment recovery may be the first call after interruption.
         # A discharged capacitor alone says nothing about the shared AF DACs.
         if isinstance(self.relays, AdwinAFController):
-            return self.relays.recover_safe_field()
-        return self.relays.set_digout(0)
+            self.relays.recover_safe_field()
+        else:
+            self.relays.set_digout(wiring.safe_off_word)
+        return wiring.evidence(wiring.safe_off_word)
+
+    def _boot_relays(self, wiring):
+        if isinstance(self.relays, AdwinAFController):
+            self.relays.boot_for_relay_selection()
+        else:
+            self.relays.boot_board()
+            self.relays.set_digout(wiring.safe_off_word)
+            if self.relays.get_digout() != wiring.safe_off_word:
+                raise RuntimeError("Post-boot relay readback mismatch.")
+        return wiring.evidence(wiring.safe_off_word)
 
     def _off_bit(self, bit, high):
         if isinstance(self.daq, MccDaq):
@@ -138,7 +162,7 @@ class PulseCircuit:
         def action(name,operation):
             try:
                 value = operation()
-                phases.append(PulsePhase(name,self.clock().isoformat(),True,str(value)))
+                phases.append(PulsePhase.completed(name, self.clock().isoformat(), value))
                 return value
             except Exception as exc:
                 phases.append(PulsePhase(name,self.clock().isoformat(),False,str(exc)))
@@ -174,10 +198,12 @@ class PulseCircuit:
             if not clear_relays:
                 errors.append('Recovery relay clear withheld until participating AF outputs are verified stopped and zero.')
             if discharged and not errors:
-                action("recovery_relay_clear", self._clear_discharged_relays)
-                actual = action("recovery_relay_readback",self.relays.get_digout)
-                if actual!=0:
-                    errors.append("Recovery relay clear was not verified.")
+                wiring = action("recovery_relay_wiring", self._relay_wiring)
+                if wiring is not None:
+                    action("recovery_relay_clear", lambda: self._clear_discharged_relays(wiring))
+                    actual = action("recovery_relay_readback", lambda: wiring.evidence(self.relays.get_digout()))
+                    if actual is None or actual["physical_word"] != wiring.safe_off_word:
+                        errors.append("Recovery relay clear was not verified.")
         record = PulseCircuitRecord("irm-"+uuid.uuid4().hex,sample_id,run_id,None,tuple(phases),tuple(readings),
                                     False,discharged,discharged and not errors,"",tuple(errors))
         if discharged:
@@ -208,7 +234,7 @@ class PulseCircuit:
         def phase(name,operation):
             try:
                 value = operation()
-                phases.append(PulsePhase(name,self.clock().isoformat(),True,str(value)))
+                phases.append(PulsePhase.completed(name, self.clock().isoformat(), value))
                 if operation_id is not None:
                     if name in ("charge_readback", "pre_fire_readback", "discharge_readback"):
                         phase_kind = FieldPhase.DISCHARGE if name == "discharge_readback" else FieldPhase.CHARGE
@@ -270,8 +296,12 @@ class PulseCircuit:
                     self.sleep(self.cfg.poll_s)
         configuration_json = ""
         try:
-            configuration_json = json.dumps(asdict(self.cfg),allow_nan=False,sort_keys=True)
             word = self.pulse_relay_word(plan)
+            wiring = self._relay_wiring()
+            if word != wiring.irm_word:
+                raise ValueError("Pulse relay word does not match the station IRM selection.")
+            configuration_json = json.dumps(dict(asdict(self.cfg), relay_wiring=wiring.to_dict()),
+                                            allow_nan=False, sort_keys=True)
             if plan_pulse_irm(plan.field_mT,plan.coil,self.cfg) != plan:
                 raise ValueError("Pulse calibration changed after planning.")
             if plan.operation == "zero_field" and position_for_pulse is None:
@@ -287,11 +317,12 @@ class PulseCircuit:
             phase("charge_zero",lambda:voltage(0))
             phase("initial_trim",lambda:trim(True))
             phase("initial_discharge",discharge)
-            boot = (self.relays.boot_for_relay_selection if isinstance(self.relays, AdwinAFController)
-                    else self.relays.boot_board)
-            phase("relay_boot",boot)
-            phase("relay_select",lambda:self.relays.set_digout(word))
-            actual = phase("relay_readback",self.relays.get_digout)
+            def select():
+                self.relays.set_digout(word)
+                return wiring.evidence(word)
+            phase("relay_boot", lambda: self._boot_relays(wiring))
+            phase("relay_select", select)
+            actual = phase("relay_readback", lambda: wiring.evidence(self.relays.get_digout()))["physical_word"]
             if actual != word:
                 raise RuntimeError(f"Pulse relay readback mismatch: requested {word}, read {actual}.")
             wait(1)
@@ -370,10 +401,10 @@ class PulseCircuit:
                     cleanup.append(f"discharge: {exc}")
                 if discharged and not cleanup:
                     try:
-                        phase("relay_clear", self._clear_discharged_relays)
-                        actual = phase("relay_clear_readback",self.relays.get_digout)
-                        if actual != 0:
-                            raise RuntimeError("Pulse relays did not return to zero.")
+                        phase("relay_clear", lambda: self._clear_discharged_relays(wiring))
+                        actual = phase("relay_clear_readback", lambda: wiring.evidence(self.relays.get_digout()))
+                        if actual["physical_word"] != wiring.safe_off_word:
+                            raise RuntimeError("Pulse relay clear was not verified.")
                     except Exception as exc:
                         cleanup.append(f"relay_clear: {exc}")
         record = PulseCircuitRecord("irm-"+uuid.uuid4().hex,sample_id,run_id,plan,tuple(phases),tuple(readings),

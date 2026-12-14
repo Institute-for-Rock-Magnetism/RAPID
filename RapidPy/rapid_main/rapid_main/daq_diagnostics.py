@@ -49,6 +49,7 @@ class DaqDiagnostics:
         self.mcc_factory = mcc_factory
         self.mcc_boards = {}
         self.adwin = adwin
+        self.relay_readback = None
         self.owns_station = owns_station
         self.store = store if store is not None else HardwareSafetyStore(default_safety_path())
 
@@ -66,6 +67,7 @@ class DaqDiagnostics:
 
     def read(self, name):
         channel = self.channels[name]
+        self.relay_readback = None
         with self._operation():
             if channel.protocol == 1:
                 daq = self._mcc(channel.board)
@@ -79,7 +81,11 @@ class DaqDiagnostics:
                 if not 1 <= channel.channel <= 6:
                     raise ValueError("VB6 ADwin digital input requires a one-based bit in 1..6.")
                 return (self.adwin.get_digin() >> (channel.channel - 1)) & 1
-            return (self.adwin.get_digout() >> channel.channel) & 1
+            # Preserve the channel meter's physical level and expose its logical
+            # meaning from the same read, without taking a second sample.
+            wiring = self.adwin.board.checked_output_wiring()
+            self.relay_readback = wiring.evidence(self.adwin.get_digout())
+            return (self.relay_readback["physical_word"] >> channel.channel) & 1
 
     def capture(self, name, samples, rate_hz, *, cancelled, timeout_s):
         ch = self.channels[name]

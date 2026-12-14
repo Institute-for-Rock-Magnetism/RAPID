@@ -112,7 +112,7 @@ class AdwinWireTests(unittest.TestCase):
         result = controller.run_ramp(request)
 
         self.assertEqual(commands.mock_calls[:20], [
-            call.boot(), call.relays("transverse", one_chan_on=True), call.clear(), call.load(),
+            call.boot(), call.clear(), call.load(), call.relays("transverse", one_chan_on=True),
             call.fpar(31, 1), call.fpar(32, 4), call.fpar(33, 1),
             call.fpar(34, 5), call.fpar(35, 2), call.fpar(36, 10), call.fpar(37, 10),
             call.par(31, 2), call.par(32, 2), call.par(33, 3), call.par(34, 2667),

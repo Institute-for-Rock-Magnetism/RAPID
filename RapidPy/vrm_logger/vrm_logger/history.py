@@ -49,6 +49,7 @@ class VrmSessionSummary:
     manifest: dict | None = None
     csv_offset: int = 0
     csv_prefix_sha256: str = ""
+    modified_utc: datetime | None = None
 
     @property
     def path(self) -> Path:
@@ -266,6 +267,8 @@ def session_from_manifest(manifest_path: Path) -> VrmSessionSummary:
 def _sort_date(record: VrmSessionSummary) -> datetime:
     if record.session_start_utc is not None:
         return record.session_start_utc
+    if record.modified_utc is not None:
+        return record.modified_utc
     try:
         path = record.manifest_path or record.path
         return datetime.fromtimestamp(absolute_io_path(path).stat().st_mtime, timezone.utc)
@@ -276,22 +279,27 @@ def _sort_date(record: VrmSessionSummary) -> datetime:
 def _scan_open_csv(path: Path, offset: int = 0, prefix_sha256: str = "") -> VrmSessionSummary:
     count = 0
     start = None
+    end = None
     reason = ""
     status = "open/interrupted"
     try:
         for row in _csv_rows(path, byte_start=offset):
-            if offset and count == 0:
-                try:
-                    start = datetime.fromisoformat(row["datetime_local"]).astimezone(timezone.utc)
-                except (OSError, ValueError, OverflowError):
-                    pass  # Sorting falls back to the file mtime.
+            if count == 0:
+                first = row
+            last = row
             count += 1
     except _PartialCsvRow:
         reason = _PARTIAL_ROW_NOTE
     except _FILE_ERRORS as exc:
         status, reason, count = "unreadable", str(exc), None
+    if count:
+        try:
+            start = datetime.fromisoformat(first["datetime_local"]).astimezone(timezone.utc)
+            end = datetime.fromisoformat(last["datetime_local"]).astimezone(timezone.utc)
+        except (OSError, ValueError, OverflowError):
+            pass  # Sorting falls back to the file mtime.
     return VrmSessionSummary(
-        path, None, status, reason, session_start_utc=start, row_count=count,
+        path, None, status, reason, session_start_utc=start, session_end_utc=end, row_count=count,
         csv_offset=offset, csv_prefix_sha256=prefix_sha256,
     )
 
@@ -335,10 +343,34 @@ def scan_sessions(root: Path, *, include_simulated: bool = False) -> list[VrmSes
             records.append(_scan_open_csv(path))
         elif paired[path]:
             records.extend(_scan_manifested_csv(path, paired[path]))
-    records.sort(key=lambda record: (
-        _sort_date(record), record.status == "open/interrupted", str(record.path),
-    ), reverse=True)
-    return records
+    # Keep fallback timestamps with the scan so neither view needs to stat files.
+    records = [r if r.session_start_utc else replace(r, modified_utc=_sort_date(r)) for r in records]
+    return sorted(records, key=_session_order, reverse=True)
+
+
+def _session_order(record: VrmSessionSummary) -> tuple[datetime, bool, str]:
+    return _sort_date(record), record.status == "open/interrupted", str(record.path)
+
+
+def scan_folders(roots: tuple[Path, ...], *, include_simulated: bool) -> list[VrmSessionSummary]:
+    """Merge recursive scans, preserving distinct sessions appended to the same CSV."""
+    folders = set()
+    for root in roots:
+        try:
+            if root.is_dir():
+                folders.add(root.resolve())
+        except (OSError, RuntimeError, ValueError):
+            continue
+    records = {}
+    for folder in sorted(folders):
+        if folders.intersection(folder.parents):
+            continue
+        try:
+            for record in scan_sessions(folder, include_simulated=include_simulated):
+                records[record.manifest_path or record.path, record.csv_offset] = record
+        except OSError:
+            continue  # A disconnected drive should not hide other folders.
+    return sorted(records.values(), key=_session_order, reverse=True)
 
 
 def _scan_manifested_csv(path: Path, records: list[VrmSessionSummary]) -> list[VrmSessionSummary]:

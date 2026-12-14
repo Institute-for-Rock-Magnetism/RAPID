@@ -417,10 +417,18 @@ def render_history_previews(
         widget.setMaximumSize(16777215, 16777215)
 
         # Select the completed appended session so the plot, summary, and Archive button are active.
+        timer = QtCore.QElapsedTimer()
+        timer.start()
+        while not widget.sessions and timer.elapsed() < 5000:
+            _flush_events(app)
+            QtCore.QThread.msleep(5)
         for idx, summary in enumerate(widget.sessions):
             if summary.session_id == "26b-seg2-f30d":
                 widget.select_row(idx)
                 break
+        while widget.selected_report is None and timer.elapsed() < 5000:
+            _flush_events(app)
+            QtCore.QThread.msleep(5)
 
         widget.show()
         _flush_events(app, 6)

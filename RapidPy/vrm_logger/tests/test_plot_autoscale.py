@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pyqtgraph as pg
+from rapidpy_common.plots import pg
 import pytest
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -44,6 +44,9 @@ HEADER = (
 @pytest.fixture
 def qapp(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAPID_CONFIG", str(tmp_path / "station.json"))
+    monkeypatch.setattr("vrm_logger.config.CONFIG_FILE", tmp_path / "vrm.json")
 
     def unexpected_serial_client():
         pytest.fail("Tests must never open a real serial client")
@@ -393,6 +396,11 @@ def test_minus_31v_step_on_x_does_not_squash_y_or_z_in_live_and_history(qapp, tm
     view = HistoryView(sessions_dir, theme="light", persist_layout=False)
     try:
         view.show()
+        deadline = time.monotonic() + 5
+        while view.selected_report is None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert view.selected_report is not None
         qapp.processEvents()
 
         assert view.plot_panel.mode == PLOT_MODE_SEPARATE

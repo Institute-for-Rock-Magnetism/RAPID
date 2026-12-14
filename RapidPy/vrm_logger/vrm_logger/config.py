@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -15,6 +15,7 @@ from .models import CalibrationFactors
 
 
 CONFIG_FILE = Path.home() / ".rapidpy_vrm_config.json"
+HISTORY_DIR_LIMIT = 20
 
 
 @dataclass(slots=True)
@@ -33,6 +34,13 @@ class AppConfig:
     window_geometry: str = ""
     archive_dir: str = ""
     read_delay_s: float = 1.0
+    history_dirs: list[str] = field(default_factory=list)
+
+    def remember_history_dir(self, folder: Path) -> None:
+        # Only resolve the just-written folder. Older volumes may be offline.
+        folder = folder.resolve()
+        recent = dict.fromkeys([folder, *map(Path, self.history_dirs)])
+        self.history_dirs = [str(path) for path in recent][:HISTORY_DIR_LIMIT]
 
     @property
     def factors(self) -> CalibrationFactors:
@@ -97,6 +105,10 @@ def load_config() -> AppConfig:
         if key in payload:
             merged[key] = payload[key]
 
+    folders = merged["history_dirs"]
+    merged["history_dirs"] = [
+        path for path in folders if isinstance(path, str) and path.strip()
+    ][:HISTORY_DIR_LIMIT] if isinstance(folders, list) else []
     return AppConfig(**merged)
 
 

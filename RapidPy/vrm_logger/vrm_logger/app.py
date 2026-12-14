@@ -9,7 +9,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from queue import Queue
 
@@ -34,6 +34,7 @@ def _assets_dir() -> Path:
 
 _bootstrap_common_imports()
 
+from . import dock_utils
 from .archive import archive_and_commit
 from .config import (
     AppConfig, _auto_find_ini, default_csv_path, load_config, read_calibration_from_ini,
@@ -46,6 +47,7 @@ from .designs.umn_soft import (
     save_workspace_layout,
     switch_workspace_view,
 )
+from .history import VrmSessionSummary
 from .history_view import HistoryView
 from .models import MeasurementSample, normalize_display_unit
 from .session_manifest import load_handoff_context, write_vrm_output_manifest
@@ -581,13 +583,8 @@ class MainWindow(QtWidgets.QMainWindow):
         raw = self.file_edit.text().strip() if hasattr(self, "file_edit") else ""
         if not raw:
             return Path(self._config.output_dir or Path.cwd())
-        path = Path(raw)
-        if path.exists() and path.is_dir():
-            return path
-        parent = path.parent
-        if str(parent) in ("", "."):
-            return Path.cwd()
-        return parent
+        # The field is a CSV filename. Don't stat remote paths on each keystroke.
+        return Path(raw).absolute().parent
 
     def _mount_history_view(self) -> None:
         if (
@@ -612,6 +609,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.history_view.set_display_unit(self.display_unit())
         self.history_view.unit_combo.currentTextChanged.connect(self.set_display_unit)
         self._view_stack.addWidget(self.history_view)
+        if self._simulated and self._persist_layout:
+            # Practice launches must never read or overwrite live instrument settings.
+            self._config.history_dirs = dock_utils.make_layout_settings().value(
+                "history/simulated_dirs", [], type=list,
+            )
+        self._history_timer = QtCore.QTimer(self, singleShot=True, interval=300)
+        self._history_timer.timeout.connect(self.history_view.refresh)
+        self.history_sidebar.refresh_btn.clicked.connect(self.history_view.refresh)
+        self.history_sidebar.session_requested.connect(self._open_history_session)
+        self.history_view.scan_started.connect(self._history_timer.stop)
+        self.history_view.scan_started.connect(self.history_sidebar.scan_started)
+        self.history_view.sessions_changed.connect(self.history_sidebar.set_sessions)
+        self.history_view.recording_updated.connect(self.history_sidebar.update_recording)
+        self.history_view.set_roots(self._history_root_dir(), self._config.history_dirs)
+        self.history_view.refresh()
+
+    def _open_history_session(self, summary: VrmSessionSummary) -> None:
+        self.set_active_view("history", session=summary)
 
     def set_display_unit(self, unit: str) -> None:
         self.unit_combo.setCurrentText(normalize_display_unit(unit))
@@ -619,21 +634,23 @@ class MainWindow(QtWidgets.QMainWindow):
     def display_unit(self) -> str:
         return self.unit_combo.currentText()
 
-    def set_active_view(self, view_name: str) -> None:
+    def set_active_view(self, view_name: str, *, session: VrmSessionSummary | None = None) -> None:
         if self.history_view is None or not hasattr(self, "_view_stack"):
             return
         selected = switch_workspace_view(self, view_name)
         self._active_view = selected
         if selected == "history":
-            self.history_view.set_root_dir(self._history_root_dir())
             self.history_view.set_archive_dir(self._config.archive_dir)
-            self.history_view.refresh()
+            self.history_view.populate_table(session)
+            if session is None:
+                self.history_view.refresh()
 
-    def _on_session_finalized(self, manifest_path: Path) -> None:
-        if self._design_hooks and self._design_hooks.on_session_finalized:
+    def _on_session_finalized(self, manifest_path: Path | None) -> None:
+        if manifest_path and self._design_hooks and self._design_hooks.on_session_finalized:
             self._design_hooks.on_session_finalized(manifest_path)
         if self.history_view is not None and not self._closing:
-            self.history_view.set_root_dir(self._history_root_dir())
+            self.history_view.set_recording(None)
+            self.history_view.set_roots(self._history_root_dir(), self._config.history_dirs)
             self.history_view.set_archive_dir(self._config.archive_dir)
             self.history_view.refresh()
 
@@ -1215,6 +1232,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _csv_edited(self) -> None:
         self._auto_csv_day = None
+        if self.history_view and self.history_view.set_roots(
+            self._history_root_dir(), self._config.history_dirs,
+        ):
+            self._history_timer.start()
 
     def _refresh_ports(self) -> None:
         if (self._client is None or self._simulated or self._search_stop is not None
@@ -1605,6 +1626,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._thread.start()
         self._append_console(f"Logging to {output_path}")
+        if self.history_view:
+            start = datetime.fromtimestamp(self._session_start_epoch, timezone.utc)
+            self.history_view.set_recording(VrmSessionSummary(
+                output_path.resolve(), None, "recording", session_id=session_id,
+                session_start_utc=start, session_end_utc=start, row_count=0,
+            ))
 
     def _stop_logging(self) -> None:
         if self._worker is not None:
@@ -1643,9 +1670,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._append_console(f"Finalized VRM session manifest: {manifest_path}")
         except Exception as exc:
             self._append_console(f"VRM session manifest could not be finalized: {exc}")
-            return
+            manifest_path = None
 
-        if provenance == "live_hardware" and row_count > 0:
+        if manifest_path and provenance == "live_hardware" and row_count > 0:
             try:
                 if archive_dir := self._config.archive_dir.strip():
                     if self._archive_thread is None:
@@ -1660,6 +1687,19 @@ class MainWindow(QtWidgets.QMainWindow):
                     self._archive_jobs.put((manifest_path, archive_dir))
             except Exception as exc:
                 self._append_console(f"VRM auto-archive could not start: {exc}")
+
+        try:
+            folder = Path(record["output_path"]).parent
+            if self._simulated:
+                # Remember the chosen folder above SIMULATED/<session id>.
+                self._config.remember_history_dir(folder.parent.parent)
+                if self.history_view and self._persist_layout:
+                    dock_utils.make_layout_settings().setValue("history/simulated_dirs", self._config.history_dirs)
+            else:
+                self._config.remember_history_dir(folder)
+                save_config(self._config)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._append_console(f"Could not remember the session folder: {exc}")
 
         # UI refresh runs last and in isolation: a History refresh failure must
         # never mask a finalized manifest or skip the auto-archive above.
@@ -1779,6 +1819,9 @@ class MainWindow(QtWidgets.QMainWindow):
                     ) + 1
             except OSError as exc:
                 self._handle_worker_error(f"CSV write failed: {exc}")
+            else:
+                if self.history_view and self._session_record:
+                    self.history_view.update_recording(self._session_record["row_count"], sample.time_s)
 
     @QtCore.Slot(str)
     def _handle_worker_error(self, message: str) -> None:
@@ -1923,6 +1966,9 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 self._archive_thread = None
 
+        if self.history_view:
+            self._history_timer.stop()
+            self.history_view.cancel_jobs()
         if self._design is not None and self._design.slug == "umn_soft" and self._persist_layout:
             save_workspace_layout(self)
         event.accept()
@@ -1958,7 +2004,7 @@ def _parse_cli_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument(
         "--design",
         default=None,
-        help="Optional UI design proposal (1-6 or slug). Overrides VRM_DESIGN.",
+        help="UI design (1-6 or slug, default umn_soft). Overrides VRM_DESIGN.",
     )
     parser.add_argument(
         "--theme",

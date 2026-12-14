@@ -120,7 +120,7 @@ def resolve_design(
     env_val = source.get("VRM_DESIGN")
     if env_val is not None and env_val.strip() != "":
         return get_design(env_val)
-    return None
+    return get_design("umn_soft")
 
 
 __all__ = ["DESIGNS", "DesignHooks", "DesignSpec", "get_design", "resolve_design", "resolve_theme"]

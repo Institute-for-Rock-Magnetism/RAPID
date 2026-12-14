@@ -6,10 +6,12 @@ import bisect
 import math
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 from rapidpy_common.plots import pg
+from rapidpy_common.safety_ui import LifecycleRunner
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import archive as _archive
@@ -45,7 +47,7 @@ from .history import (
     VrmSessionData,
     VrmSessionSummary,
     load_session,
-    scan_sessions,
+    scan_folders,
     session_report,
     summarize,
 )
@@ -59,6 +61,40 @@ HISTORY_DOCK_OBJECT_NAMES: tuple[str, ...] = (
     "dock_history_plot",
     "dock_history_summary",
 )
+
+
+class _HistoryJob(QtCore.QObject):
+    """Keep one worker and only the latest pending request. Never join on close."""
+
+    ready = QtCore.Signal(object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._runner = LifecycleRunner(self)
+        self._runner.finished.connect(self._finished)
+        self._pending = None
+        self._discard = False
+
+    def submit(self, work):
+        self._discard = False
+        if not self._runner.start(work):
+            self._pending = work
+
+    def cancel(self):
+        self._discard = True
+        self._pending = None
+
+    def _finished(self, result):
+        if self._pending is not None:
+            work, self._pending = self._pending, None
+            self._runner.start(work)
+        elif not self._discard:
+            self.ready.emit(result)
+
+
+def _load_detail(summary: VrmSessionSummary):
+    data = load_session(summary)
+    return data, session_report(data)
 
 
 class _ElidedLabel(QtWidgets.QLabel):
@@ -92,15 +128,13 @@ def _format_local_start(summary: VrmSessionSummary) -> tuple[str, str]:
     if summary.session_start_utc is not None:
         local_dt = summary.session_start_utc.astimezone()
         return local_dt.strftime("%Y-%m-%d %H:%M"), local_dt.strftime("%Y-%m-%d %H:%M:%S %Z").strip()
-    try:
-        mtime = summary.path.stat().st_mtime
-        local_dt = datetime.fromtimestamp(mtime)
+    if summary.modified_utc and summary.modified_utc.year > 1:
+        local_dt = summary.modified_utc.astimezone()
         return (
             local_dt.strftime("%Y-%m-%d %H:%M"),
             f"File modified {local_dt.strftime('%Y-%m-%d %H:%M:%S')} (start time unavailable)",
         )
-    except (OSError, ValueError, OverflowError):
-        return "\u2014", "Start time unavailable"
+    return "\u2014", "Start time unavailable"
 
 
 def _format_duration(summary: VrmSessionSummary) -> str:
@@ -122,6 +156,8 @@ def _format_duration(summary: VrmSessionSummary) -> str:
 def _status_badge_spec(summary: VrmSessionSummary) -> tuple[str, str]:
     """Return ``(display_text, qss_object_name)`` for the session status pill."""
     status = summary.status
+    if status in ("recording", "finalizing"):
+        return status.capitalize(), "statusBadgeOpen"
     if status == "open/interrupted":
         return "Open / Int.", "statusBadgeOpen"
     if status == "unreadable":
@@ -175,6 +211,9 @@ class HistoryView(QtWidgets.QWidget):
     """Browse recorded VRM sessions, inspect baseline-subtracted decay plots, and archive older runs."""
 
     theme_changed = QtCore.Signal(str)
+    sessions_changed = QtCore.Signal(object)
+    recording_updated = QtCore.Signal(object)
+    scan_started = QtCore.Signal()
     _archive_finished = QtCore.Signal(str)
     archive_completed = QtCore.Signal(str)
 
@@ -196,6 +235,14 @@ class HistoryView(QtWidgets.QWidget):
     ) -> None:
         super().__init__(parent)
         self._root = Path(root)
+        self._roots = (self._root,)
+        self._scan = _HistoryJob(self)
+        self._scan.ready.connect(self._scan_finished)
+        self._detail = _HistoryJob(self)
+        self._detail.ready.connect(self._detail_finished)
+        self._recording: VrmSessionSummary | None = None
+        self._table_pending = False
+        self._archive_message = ""
         self._archive_dir: Path | None = (
             Path(archive_dir) if archive_dir is not None and str(archive_dir).strip() else None
         )
@@ -256,11 +303,17 @@ class HistoryView(QtWidgets.QWidget):
             self._render_plot()
 
     def set_root_dir(self, root: Path | str) -> None:
-        new_root = Path(root)
-        if new_root != self._root:
-            self._root = new_root
-            self.root_label.setText(str(self._root))
-            self.root_label.setToolTip(str(self._root))
+        self.set_roots(Path(root), [])
+
+    def set_roots(self, current: Path, remembered: list[str]) -> bool:
+        roots = tuple(dict.fromkeys([current, *map(Path, remembered)]))
+        if roots == self._roots:
+            return False
+        self._scan.cancel()
+        self._root, self._roots = current, roots
+        self.root_label.setText(str(current) if len(roots) == 1 else "Current and recent CSV folders")
+        self.root_label.setToolTip("\n".join(map(str, roots)))
+        return True
 
     def set_archive_dir(self, archive_dir: Path | str | None) -> None:
         self._archive_dir = (
@@ -402,7 +455,7 @@ class HistoryView(QtWidgets.QWidget):
         btn_row = QtWidgets.QHBoxLayout()
         btn_row.setSpacing(6)
         self.refresh_btn = QtWidgets.QPushButton("Refresh")
-        self.refresh_btn.setToolTip("Rescan the session folder")
+        self.refresh_btn.setToolTip("Rescan the session folders")
         self.open_folder_btn = QtWidgets.QPushButton("Open Folder")
         self.open_folder_btn.setToolTip("Open the selected session folder in the file manager")
         self.archive_btn = QtWidgets.QPushButton("Archive now")
@@ -646,7 +699,12 @@ class HistoryView(QtWidgets.QWidget):
             self._apply_default_layout()
         return restored
 
+    def cancel_jobs(self) -> None:
+        self._scan.cancel()
+        self._detail.cancel()
+
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802
+        self.cancel_jobs()
         if self._persist_layout:
             self.save_layout(settings=self._layout_settings, include_geometry=(self.parent() is None))
         super().closeEvent(event)
@@ -744,26 +802,69 @@ class HistoryView(QtWidgets.QWidget):
         return text
 
     def refresh(self) -> None:
-        """Rescan the configured root directory and repopulate the session list."""
-        previous_key = _session_key(self._selected_summary) if self._selected_summary is not None else None
+        """Snapshot the inputs on the GUI thread. Workers only touch files and data."""
+        roots, simulated = self._roots, self._include_simulated
+        self.scan_started.emit()
+        self._scan.submit(lambda: scan_folders(roots, include_simulated=simulated))
 
-        try:
-            sessions = scan_sessions(self._root, include_simulated=self._include_simulated)
-        except OSError as exc:
-            self._sessions = []
-            self.session_table.setRowCount(0)
-            self._clear_detail(
-                f"Failed to scan {self._root}: {exc}",
-                title="Scan Failed",
-                tone="rose",
-                badge_text="Error",
-            )
-            self.count_badge.setText("0 sessions")
-            self.status_label.setText(f"Scan failed: {exc}")
-            self._update_archive_button()
+    def _scan_finished(self, result) -> None:
+        message, self._archive_message = self._archive_message, ""
+        if isinstance(result, Exception):
+            self.status_label.setText(f"Scan failed: {result}")
+            self.sessions_changed.emit(self._sessions)
             return
+        self._set_sessions(result)
+        if message:
+            self.status_label.setText(message)
+            self.status_label.setToolTip(message)
 
+    def set_recording(self, summary: VrmSessionSummary | None) -> None:
+        self._recording = summary
+        sessions = [s for s in self._sessions if s.status not in ("recording", "finalizing")]
+        if summary is None and self._selected_summary and self._selected_summary.status == "recording":
+            # Keep the selection until the new manifest arrives with the same session ID.
+            sessions.insert(0, replace(self._selected_summary, status="finalizing"))
+        self._set_sessions(sessions)
+
+    def update_recording(self, count: int, elapsed: float) -> None:
+        if self._recording is None:
+            return
+        self._recording = replace(
+            self._recording, row_count=count,
+            session_end_utc=self._recording.session_start_utc + timedelta(seconds=elapsed),
+        )
+        self._sessions[0] = self._recording
+        if self._selected_summary and self._selected_summary.status == "recording":
+            self._selected_summary = self._recording
+        self.recording_updated.emit(self._recording)
+        if not self._table_pending:
+            self.session_table.item(0, 1).setText(_format_duration(self._recording))
+            self.session_table.item(0, 2).setText(f"{count:,}")
+
+    def _set_sessions(self, sessions: list[VrmSessionSummary]) -> None:
+        if self._recording:
+            # Replace just the unfinalized tail, preserving earlier manifests.
+            sessions = [self._recording] + [
+                s for s in sessions if s.manifest_path or s.csv_path != self._recording.csv_path
+            ]
         self._sessions = sessions
+        self._table_pending = True
+        self.sessions_changed.emit(sessions)
+        # Don't create table widgets or load the first CSV behind the Live page.
+        if self._show_header_bar or not self.isHidden():
+            self.populate_table()
+
+    def populate_table(self, target: VrmSessionSummary | None = None) -> None:
+        """Materialize the shared scan only when the History page needs it."""
+        if not self._table_pending:
+            if target is not None:
+                self.select_session(_session_key(target))
+            return
+        self._table_pending = False
+        previous = target or self._selected_summary
+        previous_key = _session_key(previous) if previous else None
+        sessions = self._sessions
+
         self.count_badge.setText(
             "1 session" if len(sessions) == 1 else f"{len(sessions)} sessions"
         )
@@ -774,7 +875,9 @@ class HistoryView(QtWidgets.QWidget):
         first_readable_row = -1
 
         for row_idx, summary in enumerate(sessions):
-            if previous_key is not None and _session_key(summary) == previous_key:
+            if previous_key == _session_key(summary) or (
+                previous and previous.status == "finalizing" and previous.session_id == summary.session_id
+            ):
                 target_row = row_idx
             if first_readable_row < 0 and summary.status != "unreadable":
                 first_readable_row = row_idx
@@ -820,9 +923,9 @@ class HistoryView(QtWidgets.QWidget):
         self.session_table.blockSignals(False)
 
         if not sessions:
-            self._clear_detail(f"No VRM sessions found under: {self._root}")
-            self.status_label.setText(f"No sessions found in {self._root.name or self._root}")
-            self.status_label.setToolTip(str(self._root))
+            self._clear_detail("No VRM sessions found in the selected folders.")
+            self.status_label.setText("No sessions found")
+            self.status_label.setToolTip(self.root_label.toolTip())
             self._update_archive_button()
             return
 
@@ -830,14 +933,30 @@ class HistoryView(QtWidgets.QWidget):
             target_row = first_readable_row if first_readable_row >= 0 else 0
         self.select_row(target_row)
         folder_name = self._root.name or str(self._root)
+        if len(self._roots) > 1:
+            folder_name = "current and recent folders"
         self.status_label.setText(
             f"Loaded {len(sessions)} session{'s' if len(sessions) != 1 else ''} from {folder_name}"
         )
-        self.status_label.setToolTip(str(self._root))
+        self.status_label.setToolTip(self.root_label.toolTip())
+
+    def select_session(self, key: tuple[str, str, str, int]) -> bool:
+        for row, summary in enumerate(self._sessions):
+            if _session_key(summary) == key:
+                if self._table_pending:
+                    self.populate_table(summary)
+                else:
+                    self.select_row(row)
+                return True
+        return False
 
     def select_row(self, row_index: int) -> None:
         if 0 <= row_index < len(self._sessions):
+            if self._table_pending:
+                self.populate_table(self._sessions[row_index])
+                return
             self.session_table.selectRow(row_index)
+            self.session_table.scrollToItem(self.session_table.item(row_index, 0))
             if self._selected_summary is not self._sessions[row_index]:
                 self._display_session(self._sessions[row_index])
 
@@ -860,6 +979,7 @@ class HistoryView(QtWidgets.QWidget):
         badge_text: str | None = None,
         path: Path | None = None,
     ) -> None:
+        self._detail.cancel()
         self._selected_summary = None
         self._selected_data = None
         self._current_report = None
@@ -872,6 +992,7 @@ class HistoryView(QtWidgets.QWidget):
         self._render_summary()
 
     def _display_session(self, summary: VrmSessionSummary) -> None:
+        self._detail.cancel()
         self._selected_summary = summary
         self._selected_data = None
         self._current_report = None
@@ -899,9 +1020,25 @@ class HistoryView(QtWidgets.QWidget):
             self.status_label.setText(f"Unreadable session: {reason}")
             return
 
-        try:
-            data = load_session(summary)
-        except Exception as exc:
+        self._clear_plot()
+        recording = summary.status == "recording"
+        pending = recording or summary.status == "finalizing"
+        label = summary.status.capitalize() if pending else "Loading…"
+        self.checksum_badge.setText(label)
+        self._fallback_summary_state = (
+            summary.path.name, "Recording continues in Live." if recording else label,
+            "neutral", label, summary.path,
+        )
+        self._render_summary()
+        if not pending:
+            self._detail.submit(lambda: _load_detail(summary))
+
+    def _detail_finished(self, result) -> None:
+        summary = self._selected_summary
+        if summary is None:
+            return
+        if isinstance(result, Exception):
+            exc = result
             self._clear_plot()
             self.checksum_badge.setText("Load error")
             self._fallback_summary_state = (
@@ -915,8 +1052,8 @@ class HistoryView(QtWidgets.QWidget):
             self.status_label.setText(f"Could not load session: {exc}")
             return
 
+        data, self._current_report = result
         self._selected_data = data
-        self._current_report = session_report(data)
         self._fallback_summary_state = None
         self.copy_summary_btn.setEnabled(True)
 
@@ -1031,6 +1168,7 @@ class HistoryView(QtWidgets.QWidget):
     def _on_archive_finished(self, message: str) -> None:
         self._archiving = False
         self._archive_thread = None
+        self._archive_message = message
         self.refresh()
         self.status_label.setText(message)
         self.status_label.setToolTip(message)

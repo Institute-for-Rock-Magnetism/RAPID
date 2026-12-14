@@ -12,6 +12,8 @@ LAYOUT_VERSION: int = 1
 
 LAYOUT_KEY_VERSION: str = "layout/umn_soft/version"
 LAYOUT_KEY_LIVE: str = "layout/umn_soft/live"
+LAYOUT_SIDEBAR_OPEN = "layout/umn_soft/history_sidebar_open"
+LAYOUT_SIDEBAR_WIDTH = "layout/umn_soft/history_sidebar_width"
 LAYOUT_KEY_LIVE_VERSION: str = "layout/umn_soft/live_version"
 LAYOUT_KEY_HISTORY: str = "layout/umn_soft/history"
 LAYOUT_KEY_HISTORY_VERSION: str = "layout/umn_soft/history_version"

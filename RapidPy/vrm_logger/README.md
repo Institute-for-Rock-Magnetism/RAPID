@@ -37,6 +37,8 @@ suffixes such as `_2` and `_3`. Type a path or use **Choose CSV** to keep a
 custom name for this session. Only the folder carries over. After midnight,
 **Start Logging** updates an untouched suggestion for the new day.
 
+In **UMN Soft** (the default), **Sessions** toggles a resizable sidebar in **Live**. It remembers its width and visibility and lists the current recording above sessions grouped by day from the current CSV folder and up to 20 recent output folders. Filter by file name or date (YYYY-MM-DD), click **Refresh** to rescan, or right-click a row for **Open folder**. Select a row to inspect it in **History** without interrupting logging. Simulated runs appear only in practice mode.
+
 ## Practice from RAPID
 
 With No-Communication enabled in the main app, open **Diagnostics → VRM Data

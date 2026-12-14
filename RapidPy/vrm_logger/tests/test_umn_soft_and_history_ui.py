@@ -99,6 +99,9 @@ def _wait_until(qapp: QtWidgets.QApplication, predicate, timeout_s: float = 5.0)
 @pytest.fixture
 def qapp(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAPID_CONFIG", str(tmp_path / "station.json"))
+    monkeypatch.setattr("vrm_logger.config.CONFIG_FILE", tmp_path / "vrm.json")
 
     def unexpected_serial_client():
         pytest.fail("Tests must never open a real serial client")
@@ -224,6 +227,7 @@ def test_history_view_displays_sessions_tooltips_plot_and_archives(qapp, tmp_pat
 
     view = HistoryView(root, archive_dir, theme="light")
     try:
+        _wait_until(qapp, lambda: view.session_table.rowCount() == 4)
         assert view.session_table.rowCount() == 4
         assert view.status_label.text() == "Loaded 4 sessions from sessions"
         by_status = {s.status: idx for idx, s in enumerate(view.sessions)}
@@ -242,6 +246,7 @@ def test_history_view_displays_sessions_tooltips_plot_and_archives(qapp, tmp_pat
         # Open session: Archive button disabled, still plots and summarizes
         open_idx = by_status["open/interrupted"]
         view.select_row(open_idx)
+        _wait_until(qapp, lambda: view.selected_report is not None)
         assert not view.archive_btn.isEnabled()
         open_plain = view.summary_box.toPlainText()
         assert "Open / Interrupted" in open_plain
@@ -250,6 +255,7 @@ def test_history_view_displays_sessions_tooltips_plot_and_archives(qapp, tmp_pat
         # Completed appended session: Archive button enabled, baseline-subtracted values plotted
         comp_idx = next(i for i, s in enumerate(view.sessions) if s.session_id == "second-2222")
         view.select_row(comp_idx)
+        _wait_until(qapp, lambda: view.selected_report is not None)
         assert view.archive_btn.isEnabled()
         x_data, y_data = view.curve_x.getData()
         assert list(x_data) == pytest.approx([0.0, 20.0])
@@ -358,6 +364,7 @@ def test_history_view_mounted_only_for_umn_soft(qapp, tmp_path, monkeypatch):
         assert win.active_view == "history"
         assert win._view_stack.currentWidget() is win.history_view
         assert win.history_view.root_dir == sessions_dir
+        _wait_until(qapp, lambda: len(win.history_view.sessions) == 1)
         assert len(win.history_view.sessions) == 1
         assert win.history_view.sessions[0].session_id == "lab-0001"
 
@@ -408,6 +415,7 @@ def test_history_archive_runs_archive_and_commit_off_gui_thread(qapp, tmp_path, 
 
     view = HistoryView(root, archive_dir, theme="light")
     try:
+        _wait_until(qapp, lambda: view.selected_report is not None)
         assert view.archive_btn.isEnabled()
 
         refresh_calls = 0
@@ -482,6 +490,7 @@ def test_switching_views_during_simulated_logging_keeps_logging_running(qapp, tm
 
         assert "Finalized VRM session manifest" in win.console_output.toPlainText()
         assert win.history_view is not None
+        _wait_until(qapp, lambda: any(s.status == "operator_stopped" for s in win.history_view.sessions))
         assert len(win.history_view.sessions) >= 1
         assert any(s.status == "operator_stopped" for s in win.history_view.sessions)
     finally:
@@ -727,6 +736,7 @@ def test_summary_html_per_axis_table_badges_collapsible_and_theme_switch(qapp, t
         assert isinstance(view.summary_box, QtWidgets.QTextBrowser)
 
         # Select the second (verified) session
+        _wait_until(qapp, lambda: view.selected_report is not None)
         second_idx = next(i for i, s in enumerate(view.sessions) if s.session_id == "second-bbbb2222")
         view.select_row(second_idx)
         html_light = view.summary_box.toHtml()
@@ -751,11 +761,13 @@ def test_summary_html_per_axis_table_badges_collapsible_and_theme_switch(qapp, t
         # Select the first (appended since) session -> gold checksum badge
         first_idx = next(i for i, s in enumerate(view.sessions) if s.session_id == "first-aaaa1111")
         view.select_row(first_idx)
+        _wait_until(qapp, lambda: view.selected_report is not None)
         assert "Checksum: appended since" in view.summary_box.toPlainText()
         assert LIGHT_PALETTE.badge_open_bg.lower() in view.summary_box.toHtml().lower()
 
         # Switch back to second session and test theme switch light -> dark
         view.select_row(second_idx)
+        _wait_until(qapp, lambda: view.selected_report is not None)
         view.set_theme("dark")
         html_dark = view.summary_box.toHtml()
         assert DARK_PALETTE.console_bg.lower() in html_dark.lower()
@@ -788,6 +800,7 @@ def test_copy_as_text_copies_plain_summarize_output_to_clipboard(qapp, tmp_path)
 
     view = HistoryView(root, theme="light", persist_layout=False)
     try:
+        _wait_until(qapp, lambda: view.selected_report is not None)
         good_idx = next(i for i, s in enumerate(view.sessions) if s.session_id == "copy-9999")
         view.select_row(good_idx)
         assert view.copy_summary_btn.isEnabled()

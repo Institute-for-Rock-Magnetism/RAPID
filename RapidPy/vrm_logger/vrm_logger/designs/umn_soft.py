@@ -8,10 +8,13 @@ from typing import TYPE_CHECKING, Callable, Mapping, Sequence
 from rapidpy_common.plots import pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from .. import dock_utils
 from ..dock_utils import (
     LAYOUT_KEY_GEOMETRY,
     LAYOUT_KEY_LIVE,
     LAYOUT_KEY_LIVE_VERSION,
+    LAYOUT_SIDEBAR_OPEN,
+    LAYOUT_SIDEBAR_WIDTH,
     LAYOUT_VERSION,
     PLOT_MODE_KEY_LIVE,
     create_dock_host,
@@ -650,6 +653,23 @@ def build_stylesheet(palette: UmnSoftPalette) -> str:
             border: 1px solid {p.card_border};
             border-radius: 16px;
         }}
+        QFrame#historySidebar {{
+            background: #DB{p.card.lstrip("#")};
+            border: 1px solid {p.card_border};
+            border-radius: 16px;
+        }}
+        QListWidget#sessionList, QListWidget#sessionList > QWidget {{
+            background: transparent;
+            border: none;
+        }}
+        QListWidget#sessionList:focus, QPushButton#sidebarToggle:focus {{
+            border: 2px solid {p.maroon};
+        }}
+        QPushButton#sidebarToggle:checked {{
+            color: {p.maroon};
+            background: {p.maroon_soft_bg};
+            border-color: {p.maroon_soft_border};
+        }}
         QFrame#goldRule {{
             background: {p.gold_rule_css};
             border: none;
@@ -946,7 +966,7 @@ def build_stylesheet(palette: UmnSoftPalette) -> str:
             padding: 3px 6px;
         }}
         QFrame#dockBody QComboBox {{
-            padding-right: 22px;
+            padding-right: 3px;
         }}
         QFrame#dockBody QAbstractSpinBox {{
             padding-right: 17px;
@@ -1353,7 +1373,7 @@ def _apply_default_live_layout(
     host.resizeDocks([conn_dock, plot_dock], [372, 990], QtCore.Qt.Orientation.Horizontal)
     host.resizeDocks(
         [conn_dock, acq_dock, cal_dock, run_dock, console_dock],
-        [98, 134, 146, 130, 210],
+        [106, 144, 166, 144, 140],
         QtCore.Qt.Orientation.Vertical,
     )
 
@@ -1364,6 +1384,9 @@ def reset_live_layout(window: "MainWindow") -> None:
     if binding is None:
         return
     _apply_default_live_layout(binding.live_dock_window, binding.live_docks)
+    window.history_sidebar.preferred_width = window.history_sidebar.DEFAULT_WIDTH
+    window.sidebar_toggle.setChecked(True)
+    window.history_splitter.setSizes([window.history_sidebar.preferred_width, 1000])
 
 
 def reset_active_layout(window: "MainWindow") -> None:
@@ -1387,6 +1410,10 @@ def save_workspace_layout(
     binding: _ThemeBinding | None = getattr(window, "_umn_soft_binding", None)
     if binding is None:
         return
+    if settings is None:
+        settings = dock_utils.make_layout_settings()
+    settings.setValue(LAYOUT_SIDEBAR_OPEN, window.sidebar_toggle.isChecked())
+    settings.setValue(LAYOUT_SIDEBAR_WIDTH, window.history_sidebar.preferred_width)
     save_dock_layout(
         binding.live_dock_window,
         LAYOUT_KEY_LIVE,
@@ -1410,6 +1437,8 @@ def restore_workspace_layout(
     binding: _ThemeBinding | None = getattr(window, "_umn_soft_binding", None)
     if binding is None:
         return False, False
+    if settings is None:
+        settings = dock_utils.make_layout_settings()
     live_ok = restore_dock_layout(
         binding.live_dock_window,
         LAYOUT_KEY_LIVE,
@@ -1421,6 +1450,12 @@ def restore_workspace_layout(
     )
     if not live_ok:
         _apply_default_live_layout(binding.live_dock_window, binding.live_docks)
+    else:
+        sidebar = window.history_sidebar
+        width = settings.value(LAYOUT_SIDEBAR_WIDTH, sidebar.DEFAULT_WIDTH, type=int)
+        sidebar.preferred_width = max(sidebar.minimumWidth(), min(width, sidebar.maximumWidth()))
+        window.history_splitter.setSizes([sidebar.preferred_width, 1000])
+        window.sidebar_toggle.setChecked(settings.value(LAYOUT_SIDEBAR_OPEN, True, type=bool))
 
     history_ok = False
     history_view = getattr(window, "history_view", None)
@@ -1448,6 +1483,7 @@ def switch_workspace_view(window: "MainWindow", view_name: str) -> str:
         populate_panels_menu(binding.panels_menu, binding.live_docks)
 
     binding.active_view = target
+    window.sidebar_toggle.setVisible(target == "live")
     sync_view_toggle(binding.live_btn, binding.history_btn, target)
     return target
 
@@ -1532,6 +1568,7 @@ def _wrap_dock_body(
     lay.setSpacing(0)
     if scrollable:
         scroll = make_scroll_area(inner)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         scroll.setMinimumHeight(min_height)
         lay.addWidget(scroll)
     else:
@@ -1539,7 +1576,22 @@ def _wrap_dock_body(
     return body
 
 
+class _LivePlotBody(QtWidgets.QFrame):
+    """Keep all three numeric readouts in view as the splitter narrows."""
+
+    def __init__(self):
+        super().__init__()
+        self.readouts = QtWidgets.QHBoxLayout()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        direction = QtWidgets.QBoxLayout.Direction
+        self.readouts.setDirection(direction.TopToBottom if self.width() < 550 else direction.LeftToRight)
+
+
 def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
+    from ..history_sidebar import HistorySidebar
+
     initial_theme = resolve_theme(getattr(window, "_initial_theme", None))
     palette = get_palette(initial_theme)
 
@@ -1591,15 +1643,30 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
         header_bar,
     )
     subtitle.setObjectName("subtitle")
+    subtitle.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
 
     mode_badge = QtWidgets.QLabel("SIMULATED" if window._simulated else "LIVE", header_bar)
     mode_badge.setObjectName("modeBadgeSim" if window._simulated else "modeBadgeLive")
     mode_badge.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
 
+    window.sidebar_toggle = QtWidgets.QPushButton("‹  Sessions", header_bar)
+    window.sidebar_toggle.setObjectName("sidebarToggle")
+    window.sidebar_toggle.setAccessibleName("Toggle session history sidebar")
+    window.sidebar_toggle.setToolTip("Show or hide session history")
+    window.sidebar_toggle.setCheckable(True)
+    window.sidebar_toggle.setChecked(True)
+    header_row.addWidget(window.sidebar_toggle)
     header_row.addWidget(title)
     header_row.addWidget(mode_badge)
-    header_row.addWidget(subtitle)
-    header_row.addStretch(1)
+    header_row.addWidget(subtitle, 1)
+    # Keep Stop available when a sidebar selection takes the operator to History.
+    header_stop = QtWidgets.QPushButton("Stop")
+    header_stop.setObjectName("dangerAction")
+    header_stop.setAccessibleName("Stop acquisition")
+    header_stop.clicked.connect(window.stop_btn.click)
+    window.stop_btn.clicked.connect(lambda: header_stop.setEnabled(False))
+    header_row.addWidget(header_stop)
+    header_stop.hide()
 
     layout_btn, layout_menu, panels_menu, reset_layout_action = make_layout_menu_button(
         header_bar,
@@ -1644,8 +1711,28 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     live_outer.setContentsMargins(8, 8, 8, 8)
     live_outer.setSpacing(6)
 
+    splitter = window.history_splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal, live_page)
+    sidebar = window.history_sidebar = HistorySidebar(initial_theme)
+    splitter.addWidget(sidebar)
     live_dock_window = create_dock_host("liveDockHost", live_page)
-    live_outer.addWidget(live_dock_window, stretch=1)
+    splitter.addWidget(live_dock_window)
+    splitter.setChildrenCollapsible(False)
+    splitter.setHandleWidth(6)
+    splitter.setStretchFactor(1, 1)
+    splitter.setSizes([sidebar.preferred_width, 1000])
+    live_outer.addWidget(splitter, stretch=1)
+
+    def toggle_sidebar(opened: bool) -> None:
+        sidebar.setVisible(opened)
+        window.sidebar_toggle.setText("‹  Sessions" if opened else "›  Sessions")
+        if opened:
+            splitter.setSizes([sidebar.preferred_width, 1000])
+
+    def remember_width(_pos, _index):
+        sidebar.preferred_width = splitter.sizes()[0]
+
+    splitter.splitterMoved.connect(remember_width)
+    window.sidebar_toggle.toggled.connect(toggle_sidebar)
 
     # ---------------- Dock 1: Connection ----------------
     conn_inner = QtWidgets.QWidget()
@@ -1670,7 +1757,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     conn_dock = make_dock_widget(
         "Connection",
         "dock_live_connection",
-        _wrap_dock_body(conn_inner, min_height=54),
+        _wrap_dock_body(conn_inner, min_height=54, min_width=360),
         live_dock_window,
         icon_color=palette.text_secondary,
         grip_color=palette.dock_grip,
@@ -1684,7 +1771,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     acq_lay.setSpacing(4)
 
     acq_grid = QtWidgets.QGridLayout()
-    acq_grid.setHorizontalSpacing(8)
+    acq_grid.setHorizontalSpacing(5)
     acq_grid.setVerticalSpacing(2)
     for col, text in enumerate(("Interval", "Step Scale", "Units")):
         lbl = QtWidgets.QLabel(text)
@@ -1695,6 +1782,10 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     acq_grid.addWidget(window.unit_combo, 1, 2)
     acq_grid.addWidget(window._make_field_label("Settle", window.read_delay_spin), 0, 3)
     acq_grid.addWidget(window.read_delay_spin, 1, 3)
+    for spin in (window.interval_spin, window.read_delay_spin):
+        spin.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        spin.setMinimumWidth(78)
+    acq_grid.setColumnStretch(3, 1)
     acq_grid.setColumnStretch(0, 1)
     acq_grid.setColumnStretch(1, 1)
     acq_grid.setColumnStretch(2, 1)
@@ -1824,8 +1915,6 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     )
 
     # ---------------- Dock 6: Live Plot ----------------
-    unit_badge = QtWidgets.QLabel("Moment (emu)")
-    unit_badge.setObjectName("unitBadge")
     unit_toggle_frame, unit_volts_btn, unit_moment_btn = make_unit_toggle(
         window.unit_combo.currentText() or "Volts",
         lambda chosen: window.set_display_unit(chosen),
@@ -1833,7 +1922,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     sample_badge = QtWidgets.QLabel("0 samples")
     sample_badge.setObjectName("metaBadge")
 
-    plot_body = QtWidgets.QFrame()
+    plot_body = _LivePlotBody()
     plot_body.setObjectName("dockBody")
     plot_body.setSizePolicy(
         QtWidgets.QSizePolicy.Policy.Expanding,
@@ -1845,7 +1934,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
 
     mono_val = choose_mono_font(10.5)
     mono_val.setBold(True)
-    value_row = QtWidgets.QHBoxLayout()
+    value_row = plot_body.readouts
     value_row.setSpacing(8)
     for lbl, obj_name in (
         (window.value_x, "axisReadoutX"),
@@ -1856,7 +1945,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
         lbl.setFont(mono_val)
         lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft)
         lbl.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Ignored,
             QtWidgets.QSizePolicy.Policy.Fixed,
         )
         value_row.addWidget(lbl)
@@ -1891,18 +1980,25 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
         extra_title_widgets=(
             plot_panel.auto_btn,
             plot_panel.mode_toggle_frame,
-            sample_badge,
-            unit_badge,
             unit_toggle_frame,
         ),
     )
 
+    # Let the title yield space before any readouts or plot controls clip.
+    plot_title = plot_dock.titleBarWidget().title_label
+    plot_title.setText("LIVE DECAY")
+    plot_title.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+    plot_title.setToolTip(plot_dock.windowTitle())
+    plot_dock.titleBarWidget().layout().setStretchFactor(plot_title, 10)
     live_docks = (conn_dock, acq_dock, cal_dock, run_dock, console_dock, plot_dock)
     _apply_default_live_layout(live_dock_window, live_docks)
     populate_panels_menu(panels_menu, live_docks)
 
     # Permanent status footer on live_page so status stays visible in any dock arrangement
-    live_outer.addWidget(window.status_label)
+    footer = QtWidgets.QHBoxLayout()
+    footer.addWidget(window.status_label, 1)
+    footer.addWidget(sample_badge)
+    live_outer.addLayout(footer)
     view_stack.addWidget(live_page)
 
     window._view_stack = view_stack
@@ -1964,9 +2060,12 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
         plot_panel.set_data(times, xs, ys, zs, reset_view=reset_view)
 
     def _on_units(unit: str) -> None:
-        unit_badge.setText("Moment (emu)" if unit == "Moment" else "Voltage (V)")
         plot_panel.set_unit(unit)
         sync_unit_toggle(unit_volts_btn, unit_moment_btn, unit)
+
+    def _on_logging(active: bool) -> None:
+        header_stop.setVisible(active)
+        header_stop.setEnabled(active)
 
     def _on_reset() -> None:
         sample_count[0] = 0
@@ -1978,6 +2077,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
         on_sample=_on_sample,
         on_units_changed=_on_units,
         on_reset_plot=_on_reset,
+        on_logging_state_changed=_on_logging,
         on_series_changed=_on_series_changed,
     )
 

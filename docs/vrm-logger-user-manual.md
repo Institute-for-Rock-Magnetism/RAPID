@@ -95,6 +95,8 @@ If the port fails to close, **Retry** tries again and **Cancel** keeps the windo
 
 *Main window at startup. Left panel: all controls, calibration, baseline, console. Right panel: live three-axis plot with dual time axes and real-time value readouts at the bottom.*
 
+In the default **UMN Soft** layout, use **Sessions** in the **Live** header to show or hide the history sidebar. Drag its right edge to resize it. The logger remembers the width and visibility. The current recording stays at the top, followed by sessions grouped by day from the current CSV folder and up to 20 recent output folders. Filter by file name or date (YYYY-MM-DD), or click **Refresh** to rescan. Select a session to inspect it in **History** while logging continues, or right-click **Open folder**. Practice sessions appear only in simulated mode.
+
 The window uses a **resizable horizontal splitter** — drag the handle between the panels to give more space to the plot or the controls. The left panel scrolls vertically if the window is too short to show everything at once.
 
 ---

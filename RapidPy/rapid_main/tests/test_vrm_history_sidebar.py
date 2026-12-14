@@ -74,6 +74,13 @@ class SidebarCase(unittest.TestCase):
         self.qt.processEvents()
         return window
 
+    def size_window(self, window, width, height):
+        # The offscreen screen is only 800 px wide. Earlier tests in a full run
+        # can leave Qt clamping windows to it, so pin the size under test.
+        window.setMinimumSize(width, height)
+        window.resize(width, height)
+        self.qt.processEvents()
+
     def dispose(self, window):
         window.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(window, QtCore.QEvent.DeferredDelete)
@@ -182,12 +189,12 @@ class VrmHistorySidebarTests(SidebarCase):
         w.start_btn.click()
         self.wait(lambda: len(w._time) >= 2)
         thread = w._thread
-        w.resize(960, 640)
+        self.size_window(w, 960, 640)
         self.qt.processEvents()
         for label in (w.value_x, w.value_y, w.value_z):
             self.assertTrue(label.isVisibleTo(w))
             self.assertTrue(w.rect().contains(label.mapTo(w, label.rect().bottomRight())))
-        w.resize(1320, 840)
+        self.size_window(w, 1320, 840)
         sidebar.refresh_btn.click()
         self.wait(lambda: not sidebar._scanning)
         self.assertEqual(len(w.history_view.sessions), 3)

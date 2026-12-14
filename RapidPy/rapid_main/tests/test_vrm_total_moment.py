@@ -49,7 +49,7 @@ class VrmTotalMomentTests(SidebarCase):
 
     def test_readouts_fit_with_sidebar_at_minimum_window_size(self):
         w = self.window()
-        w.resize(960, 640)
+        self.size_window(w, 960, 640)
         for enabled in (False, True, False):
             w.plot_panel.total_btn.setChecked(enabled)
             self.qt.processEvents()

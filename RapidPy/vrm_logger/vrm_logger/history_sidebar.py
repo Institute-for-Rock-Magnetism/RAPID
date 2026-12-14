@@ -72,8 +72,50 @@ class _SessionDelegate(QtWidgets.QStyledItemDelegate):
         painter.restore()
 
 
+class SidebarRail(QtWidgets.QAbstractButton):
+    """Slim strip on the window edge that reopens a collapsed session sidebar."""
+
+    WIDTH = 30
+
+    def __init__(self, sidebar: "HistorySidebar"):
+        super().__init__()
+        self._sidebar = sidebar
+        self.setObjectName("sidebarRail")
+        self.setFixedWidth(self.WIDTH)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Expanding)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        self.setToolTip("Show session history (Ctrl+B)")
+        self.setAccessibleName("Show session history")
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_Hover)
+
+    def sizeHint(self) -> QtCore.QSize:  # noqa: N802
+        return QtCore.QSize(self.WIDTH, 140)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        colors = self._sidebar.colors
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        active = self.underMouse() or self.hasFocus() or self.isDown()
+        painter.setBrush(QtGui.QColor(colors.maroon_soft_bg if active else colors.section_bg))
+        border = QtGui.QColor(colors.maroon if self.hasFocus() else colors.card_border)
+        painter.setPen(QtGui.QPen(border, 2 if self.hasFocus() else 1))
+        painter.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
+        font = self.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor(colors.maroon))
+        painter.drawText(QtCore.QRect(0, 8, self.width(), 18), QtCore.Qt.AlignmentFlag.AlignCenter, "›")
+        painter.translate(self.width() / 2, 34)
+        painter.rotate(90)
+        metrics = painter.fontMetrics()
+        painter.drawText(0, metrics.ascent() // 2 - metrics.descent() // 2, "Sessions")
+        painter.end()
+
+
 class HistorySidebar(QtWidgets.QFrame):
     session_requested = QtCore.Signal(object)
+    collapse_requested = QtCore.Signal()
     DEFAULT_WIDTH = 280
 
     def __init__(self, theme: str):
@@ -82,6 +124,7 @@ class HistorySidebar(QtWidgets.QFrame):
         self.setMinimumWidth(242)
         self.setMaximumWidth(480)
         self.preferred_width = self.DEFAULT_WIDTH
+        self.rail: SidebarRail | None = None
         self.colors = get_palette(theme)
         self._sessions: list[VrmSessionSummary] = []
         self._scanning = False
@@ -95,6 +138,13 @@ class HistorySidebar(QtWidgets.QFrame):
         self.refresh_btn = QtWidgets.QPushButton("Refresh")
         self.refresh_btn.setToolTip("Rescan current and recent CSV folders")
         header.addWidget(self.refresh_btn)
+        self.collapse_btn = QtWidgets.QPushButton("‹")
+        self.collapse_btn.setObjectName("sidebarCollapse")
+        self.collapse_btn.setFixedWidth(30)
+        self.collapse_btn.setToolTip("Hide session history (Ctrl+B)")
+        self.collapse_btn.setAccessibleName("Hide session history")
+        self.collapse_btn.clicked.connect(self.collapse_requested)
+        header.addWidget(self.collapse_btn)
         layout.addLayout(header)
         self.filter_edit = QtWidgets.QLineEdit()
         self.filter_edit.setPlaceholderText("Filter by file name or date")
@@ -129,6 +179,8 @@ class HistorySidebar(QtWidgets.QFrame):
     def _apply_embedded_theme(self, theme):
         self.colors = get_palette(theme)
         self.list.viewport().update()
+        if self.rail is not None:
+            self.rail.update()
 
     def scan_started(self):
         self._scanning = True

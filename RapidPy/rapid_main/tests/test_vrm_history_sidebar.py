@@ -282,3 +282,42 @@ class VrmHistorySidebarTests(SidebarCase):
         self.assertEqual(len(set(paths)), 20)
         self.assertEqual(paths[:2], [str(self.root / "12"), str(self.root / "23")])
         self.assertEqual(paths[-1], str(self.root / "4"))
+
+    def test_sidebar_collapses_from_its_header_the_divider_and_ctrl_b_and_reopens_from_the_rail(self):
+        w = self.window(persist=True)
+        sidebar, rail, splitter = w.history_sidebar, w.history_sidebar_rail, w.history_splitter
+        self.assertTrue(sidebar.isVisible())
+        self.assertFalse(rail.isVisible())
+
+        sidebar.collapse_btn.click()
+        self.qt.processEvents()
+        self.assertTrue(sidebar.isHidden())
+        self.assertTrue(rail.isVisible())
+        self.assertFalse(w.sidebar_toggle.isChecked())
+
+        rail.click()
+        self.qt.processEvents()
+        self.assertTrue(sidebar.isVisible())
+        self.assertFalse(rail.isVisible())
+        self.assertGreater(splitter.sizes()[0], 0)
+
+        width = sidebar.preferred_width
+        splitter.setSizes([0, 1000])
+        splitter.splitterMoved.emit(0, 1)
+        self.qt.processEvents()
+        self.assertTrue(sidebar.isHidden())
+        self.assertTrue(rail.isVisible())
+        self.assertEqual(sidebar.preferred_width, width)
+
+        w.sidebar_shortcut.activated.emit()
+        self.qt.processEvents()
+        self.assertTrue(sidebar.isVisible())
+        self.assertGreaterEqual(splitter.sizes()[0], sidebar.minimumWidth())
+        self.assertEqual(sidebar.preferred_width, width)
+
+        w.sidebar_shortcut.activated.emit()
+        w.close()
+        self.assertFalse(self.settings().value(dock_utils.LAYOUT_SIDEBAR_OPEN, type=bool))
+        reopened = self.window(persist=True)
+        self.assertTrue(reopened.history_sidebar.isHidden())
+        self.assertTrue(reopened.history_sidebar_rail.isVisible())

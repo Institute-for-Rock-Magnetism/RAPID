@@ -1612,7 +1612,7 @@ class _LivePlotBody(QtWidgets.QFrame):
 
 
 def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
-    from ..history_sidebar import HistorySidebar
+    from ..history_sidebar import HistorySidebar, SidebarRail
 
     initial_theme = resolve_theme(getattr(window, "_initial_theme", None))
     palette = get_palette(initial_theme)
@@ -1674,7 +1674,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     window.sidebar_toggle = QtWidgets.QPushButton("‹  Sessions", header_bar)
     window.sidebar_toggle.setObjectName("sidebarToggle")
     window.sidebar_toggle.setAccessibleName("Toggle session history sidebar")
-    window.sidebar_toggle.setToolTip("Show or hide session history")
+    window.sidebar_toggle.setToolTip("Show or hide session history (Ctrl+B)")
     window.sidebar_toggle.setCheckable(True)
     window.sidebar_toggle.setChecked(True)
     header_row.addWidget(window.sidebar_toggle)
@@ -1738,23 +1738,47 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     splitter.addWidget(sidebar)
     live_dock_window = create_dock_host("liveDockHost", live_page)
     splitter.addWidget(live_dock_window)
-    splitter.setChildrenCollapsible(False)
+    # Dragging the divider to the left edge collapses the sidebar; the live
+    # workspace itself never collapses.
+    splitter.setCollapsible(0, True)
+    splitter.setCollapsible(1, False)
     splitter.setHandleWidth(6)
     splitter.setStretchFactor(1, 1)
     splitter.setSizes([sidebar.preferred_width, 1000])
-    live_outer.addWidget(splitter, stretch=1)
+    rail = window.history_sidebar_rail = sidebar.rail = SidebarRail(sidebar)
+    rail.setVisible(False)
+    live_row = QtWidgets.QHBoxLayout()
+    live_row.setContentsMargins(0, 0, 0, 0)
+    live_row.setSpacing(6)
+    live_row.addWidget(rail)
+    live_row.addWidget(splitter, stretch=1)
+    live_outer.addLayout(live_row, stretch=1)
 
     def toggle_sidebar(opened: bool) -> None:
         sidebar.setVisible(opened)
+        rail.setVisible(not opened)
         window.sidebar_toggle.setText("‹  Sessions" if opened else "›  Sessions")
         if opened:
             splitter.setSizes([sidebar.preferred_width, 1000])
 
     def remember_width(_pos, _index):
-        sidebar.preferred_width = splitter.sizes()[0]
+        width = splitter.sizes()[0]
+        if width == 0:
+            window.sidebar_toggle.setChecked(False)
+        else:
+            sidebar.preferred_width = width
 
     splitter.splitterMoved.connect(remember_width)
     window.sidebar_toggle.toggled.connect(toggle_sidebar)
+    sidebar.collapse_requested.connect(lambda: window.sidebar_toggle.setChecked(False))
+    rail.clicked.connect(lambda: window.sidebar_toggle.setChecked(True))
+
+    def shortcut_toggle() -> None:
+        if window.sidebar_toggle.isVisible():
+            window.sidebar_toggle.toggle()
+
+    window.sidebar_shortcut = QtGui.QShortcut(QtGui.QKeySequence("Ctrl+B"), window)
+    window.sidebar_shortcut.activated.connect(shortcut_toggle)
 
     # ---------------- Dock 1: Connection ----------------
     conn_inner = QtWidgets.QWidget()

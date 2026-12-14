@@ -191,6 +191,7 @@ class GuiRig(Rig):
     def window(self):
         w = MainWindow(self.c, layout_path=self.root / "layout.json")
         w.timer.stop()
+        w.ask_home_all = lambda missing: False  # never a real modal dialog in tests
         w.resize(1240, 810)
         w.show()
         self.app.processEvents()

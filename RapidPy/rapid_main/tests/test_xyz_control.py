@@ -257,3 +257,62 @@ class TwinTests(GuiRig, unittest.TestCase):
             self.assertIsNone(self.store.pending())
         self.assertIsNotNone(load_layout(w.layout_path, card_keys=w.workspace.specs))
 
+
+    def test_background_poll_never_disables_controls_and_clicks_wait_for_it(self):
+        self.ready()
+        w = self.window()
+        w._job = "Poll"  # a poll is in flight
+        w.refresh()
+        self.assertTrue(w.arm.isEnabled())
+        self.assertTrue(w.home_z.isEnabled())
+        self.assertTrue(w.connection.isEnabled())
+        w._home("z")  # clicked mid-poll: queued, not dropped
+        self.assertEqual(w._queued[0], "Home Z")
+        self.assertFalse(w.home_z.isEnabled())
+        w._finished(None)  # the poll returns
+        self.wait(lambda: not w._busy())
+        self.assertIsNone(w._queued)
+        self.assertIn("z", self.c.homed)
+
+    def test_stop_drops_a_queued_click(self):
+        self.ready()
+        w = self.window()
+        w._job = "Poll"
+        w._home("z")
+        w.stop()
+        self.assertIsNone(w._queued)
+        self.wait(lambda: not w._stopping)
+        w._job = ""
+
+    def test_connect_offers_home_all_when_switches_are_not_hit(self):
+        self.top = False
+        w = self.window()
+        asked = []
+        w.ask_home_all = lambda missing: asked.append(missing) or True
+        w.connection.click()
+        self.wait(lambda: self.c.homed == {"x", "y", "z", "turn"} - {"turn"})
+        self.assertEqual(asked, [["z", "x", "y"]])
+        self.assertTrue(self.c.armed)
+        self.assertTrue(self.top)
+
+    def test_declined_home_all_moves_nothing(self):
+        self.top = False
+        w = self.window()
+        w.ask_home_all = lambda missing: False
+        w.connection.click()
+        self.wait(lambda: self.c.connected and not w._busy())
+        QTest.qWait(50)
+        self.assertFalse(self.c.homed)
+        self.assertFalse(self.c.armed)
+        self.assertFalse(self.moves)
+
+    def test_no_offer_when_every_switch_is_hit(self):
+        w = self.window()
+        self.c._switches = lambda name: (1, 0)  # X and Y sitting on their home switches
+        asked = []
+        w.ask_home_all = lambda missing: asked.append(missing) or False
+        w.connection.click()
+        self.wait(lambda: self.c.connected and not w._busy())
+        QTest.qWait(50)
+        self.assertEqual(self.c.home_switches, {"z": True, "x": True, "y": True})
+        self.assertFalse(asked)

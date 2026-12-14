@@ -34,7 +34,7 @@ You can disable any axis. Its row reads **Not configured**. With turn disabled, 
 
 1. Check that the instrument is available and the path is clear. Review the port map and count limits in **Console**. Opening the window leaves the motors disconnected and motion disarmed.
 2. Select **Connect**. This opens only the enabled motor connections and verifies stopped readbacks. Check the top switch and encoder readings.
-3. Turn on **Motion armed** only when ready. Use **Home Z** to reference the lift at its top switch. Use **Home XY** and confirm the rod is empty and clear. The table searches the negative and center switches, then verifies the reference against XYZ’s saved home counts.
+3. If a reference switch is missing, XYZ offers **Home all**. Accept only after checking that the rod is empty and the path is clear. This arms motion and references Z, then the enabled table axes. Choose **Not now** to stay disarmed. To reference manually, turn on **Motion armed** when ready. On **Z lift**, use **Home Z** to reference the lift at its top switch. On **XY stage**, use **Home XY** and confirm the rod is empty and clear. The table searches the negative and center switches, then verifies the reference against XYZ’s saved home counts.
 4. For rotation, check the physical reference before selecting **Set turn zero** and confirming. This relabels the stationary encoder at its current orientation. It does not seek a physical index.
 5. Select a motion using the controls below. Disarm when finished. Arming and references are never restored from a saved layout.
 
@@ -48,11 +48,41 @@ Each axis line identifies the port and address. The hexadecimal polling and inte
 
 During **Home** or **Home all**, `TX` shows what XYZ sent and `RX` shows the reply for the indicated axis. A reply starting with `!` is a refusal (NAK). A missing reply leaves command acceptance unknown. **Did not move** means the encoder changed by fewer than 20 counts during a search and the requested switch was still missing. XYZ reports the start and end counts, the move reply and both status words before ending the search. An unavailable word includes the read error. Check the cause and follow the fault or recovery banner before attempting another home.
 
+## Arrange the workspace
+
+The header keeps **Connect**, **Motion armed**, **STOP ALL**, the top switch, slot, **Motor status**, **Ports** and **Reset layout** available across tabs. Amber banners explain refusals and pending recovery. Changing tabs clears a pending preview or confirmation. A command already running continues.
+
+| Tab | Cards and actions |
+| --- | --- |
+| **Overview** | Check actual counts, the preview or active target and reference state for all four axes. In **All motors**, choose a field to compare the four drives over the same time span. |
+| **XY stage** | Use the engraved tray, XY controls and separate X and Y telemetry cards. Choose X or Y for a jog or absolute count. |
+| **Z lift** | Use the cutaway, lift controls and Z telemetry. Select a saved landmark and choose **Preview landmark** to review its counts before **Move**. |
+| **Rotator** | Check the physical reference before confirming **Set turn zero**. Jog or go to a count and inspect Turn telemetry. |
+
+Every tab has a **Console** view of the same log, including lift torque at connection and the homing trace. **Clear** clears it everywhere. **Copy** copies the selection or the entire log. If the controls say **Not configured — set in Ports**, disconnect and check the bindings in **Ports**.
+
+Drag a card header to a highlighted destination or right-click it to choose a move or swap. Use the chevron to collapse or expand a card. Drag a thin divider to resize, or double-click to reset that split. **Reset layout** resets only the current tab. Closing saves the selected tab, all tab layouts and the window geometry. An old single-workspace layout opens with the new defaults.
+
+## Read live telemetry
+
+Sampling begins after a successful connection, even with motion disarmed. The graph cards show up to ten minutes of in-memory history. Each axis card stacks four plots on a common time scale. Zero seconds is the live edge, or the instant you paused. Negative times are earlier. The readout beside each plot is the last value in the displayed interval. The indicated Hz is the recent measured sample rate. It varies with port traffic and may fall during motion.
+
+| Field | Meaning |
+| --- | --- |
+| **Torque** | Signed drive estimate from register 9 in raw units. **Torque not reported by this drive** means that channel is unavailable. A blank CSV field is not a zero reading. |
+| **Velocity** | The two signed velocity words from register 7, in raw drive units. The first trace uses the row color and the second is purple. |
+| **Position error** | Signed tracking error reported by the controller in register 6, in raw counts. |
+| **Position** | Actual encoder count from register 1. The CSV also includes the drive target from register 0, which can differ from a pending preview. |
+
+Choose **30 s**, **2 min** or **10 min**. **Pause** freezes that card while sampling and motor control continue. Drag the history slider left to look back, then select **Live** to return. **Autoscale** fits each vertical axis independently. Turn it off to keep the scale fixed and use the plot wheel to adjust it.
+
+Dashed lines mark move start (teal), move end (maroon), homing (blue) and gaps (amber). Hover over the footer for event times and gap reasons. Markers describe command activity and do not prove standstill. A failed telemetry read leaves a gap and the sampler waits before retrying. The independent stopped-position scan, clearance checks and motion observer still govern operation. Use **STOP ALL** to stop motion.
+
+Choose **Export CSV** and select a file. The export captures the interval visible when you clicked, including all channels for that axis or all four axes from **All motors**, regardless of the selected metric. Rows include a monotonic timestamp in seconds, axis, port, drive name, target, actual position, error, both velocities, torque, gap reason and event. Subtract timestamps to measure elapsed time. Export before closing or changing port assignments.
+
 ## Read and control the twin
 
-The top strip keeps **STOP ALL**, the arming switch, connection, top switch and aligned slot visible. The header displays motion and reference status. Amber banners explain refusals and pending recovery. The motion card lists actual and target encoder counts and the reference state of each axis. Drag card headers or dividers to rearrange the workspace. **Reset layout** restores its default arrangement. Layout and window geometry are saved on close.
-
-The engraved cup map uses a crosshair and maroon ring for the current position and a gold ring for the selected cup. The cutaway uses a solid marker for readback and a dashed marker for the preview. **Auto-track** expands and scrolls the card to follow the changing axis. Switching it off leaves readback active. The tray and cutaway stack in a narrow card.
+The engraved cup map uses a crosshair and maroon ring for the current position and a gold ring for the selected cup. The cutaway uses a solid marker for readback and a dashed marker for the preview. Each view has its own **Auto-track** setting. It expands and scrolls the card to follow the changing axis. Switching it off leaves readback active.
 
 | Action | How to use it |
 | --- | --- |

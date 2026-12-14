@@ -9,7 +9,7 @@ from unittest.mock import patch
 from PySide6 import QtTest, QtWidgets
 
 from rapid_main.config import AppConfig
-from rapidpy_common.hardware import MotorControllerConfig, MoveResult
+from rapidpy_common.hardware import MotorControllerConfig, MotorTelemetry, MoveResult
 from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.sample_tray import tray_logical_position
 from xyz_control.app import MainWindow
@@ -62,6 +62,10 @@ class Motor:
     def read_registers(self, axis, registers):
         assert registers == (1, 7)
         return self.rig.raw[axis.motor_id], self.rig.velocity
+
+    def read_telemetry(self, axis):
+        position = self.rig.raw[axis.motor_id]
+        return MotorTelemetry(time.monotonic(), axis.name, position, position, 0, 0, 0, 0)
 
     def check_internal_status(self, axis, bit):
         if axis.motor_id == 3:
@@ -169,7 +173,9 @@ Secret=must-never-copy
     enable_turn = True
 
     def create(self):
-        return XYZController(store=self.store, client_factory=lambda: Motor(self), clock=lambda: self.now)
+        controller = XYZController(store=self.store, client_factory=lambda: Motor(self), clock=lambda: self.now)
+        self.addCleanup(controller.telemetry.shutdown)
+        return controller
 
     def ready(self):
         self.c.connect()

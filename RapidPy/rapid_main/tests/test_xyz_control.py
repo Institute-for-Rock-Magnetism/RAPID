@@ -6,7 +6,7 @@ from PySide6 import QtCore, QtGui, QtTest
 from rapid_main.twin.model import Axis
 from rapidpy_common.hardware import HardwareError
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore
-from rapidpy_common.layout_store import load_layout
+from rapidpy_common.layout_store import load_tabbed_layout
 from xyz_fakes import GuiRig, Rig
 from tests.af_fakes import other_process
 
@@ -171,7 +171,7 @@ class TwinTests(GuiRig, unittest.TestCase):
             self.assertIn(f"(PID {owner['pid']})", w.safety.label.text())
             self.assertFalse(w.connection.isEnabled())
             self.assertFalse(w.arm.isEnabled())
-            self.assertFalse(w.commands.isEnabled())
+            self.assertFalse(any(p.commands.isEnabled() for p in w.controls.values()))
             self.assertFalse(self.connections)
 
     def test_unconfigured_window(self):
@@ -181,12 +181,14 @@ class TwinTests(GuiRig, unittest.TestCase):
         self.assertIn("Ports", w.warning.label.text())
         self.assertTrue(w.ports_button.isEnabled())
         self.assertFalse(w.connection.isEnabled())
-        self.assertFalse(w.commands.isEnabled())
+        self.assertFalse(any(p.commands.isEnabled() for p in w.controls.values()))
         self.assertFalse(self.connections)
 
     def test_drag_snap_nudge_cancel_and_enter(self):
         self.ready()
         w = self.window()
+        w.tabs.setCurrentWidget(w.workspaces["z"])
+        self.app.processEvents()
         side = w.cutaway
         for target in (-2000, 0, -3000):
             QTest.mousePress(side, Qt.LeftButton, pos=side.point(0).toPoint())
@@ -211,20 +213,21 @@ class TwinTests(GuiRig, unittest.TestCase):
     def test_live_readback_and_auto_track(self):
         self.ready()
         w = self.window()
-        w.workspace.toggle("twins")
+        w.tabs.setCurrentWidget(w.workspaces["z"])
+        w.workspace.toggle("lift")
         self.raw[3], self.top = -1000, False
         w._poll()
         self.wait(lambda: not w._busy())
-        self.assertFalse(w.workspace.collapsed["twins"])
+        self.assertFalse(w.workspace.collapsed["lift"])
         self.assertEqual(w.cutaway.actual, -1000)
         lift = next(view for view in w.presenter.view.axes if view.axis == Axis.LIFT)
         self.assertEqual(lift.position, -10.)
         w.track.setChecked(False)
-        w.workspace.toggle("twins")
+        w.workspace.toggle("lift")
         self.raw[3] = -1100
         w._poll()
         self.wait(lambda: not w._busy())
-        self.assertTrue(w.workspace.collapsed["twins"])
+        self.assertTrue(w.workspace.collapsed["lift"])
         self.assertEqual(w.rows["z"][0].text(), "-1100")
 
     def test_unverified_close_keeps_stop_and_recovery_available(self):
@@ -266,7 +269,7 @@ class TwinTests(GuiRig, unittest.TestCase):
         self.assertFalse(self.c.motors.bound)
         with self.store.operation_lease():
             self.assertIsNone(self.store.pending())
-        self.assertIsNotNone(load_layout(w.layout_path, card_keys=w.workspace.specs))
+        self.assertIsNotNone(load_tabbed_layout(w.layout_path, w.workspaces))
 
 
     def test_background_poll_never_disables_controls_and_clicks_wait_for_it(self):

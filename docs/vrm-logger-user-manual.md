@@ -197,7 +197,7 @@ RangeFact=0.00001
 
 ### CSV Output
 
-On startup the logger suggests `VRM_YYYY-MM-DD.csv` in the previous output folder. The first launch uses the working directory. The date comes from the station's local clock. If the name already exists, the logger tries `_2.csv`, `_3.csv` and so on.
+On startup the logger suggests `VRM_YYYY-MM-DD.csv` in the previous output folder. The first launch uses `Documents\RapidPy VRM`. The logger never saves into the RapidPy program folder, because a reinstall replaces it; a folder inside it falls back to `Documents\RapidPy VRM`. The date comes from the station's local clock. If the name already exists, the logger tries `_2.csv`, `_3.csv` and so on.
 
 Type a path or click **Choose CSV** to keep your choice for the session. If midnight passes, **Start Logging** updates an untouched suggestion to the new date. A running session keeps writing to its original file.
 

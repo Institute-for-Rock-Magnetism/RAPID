@@ -18,6 +18,56 @@ CONFIG_FILE = Path.home() / ".rapidpy_vrm_config.json"
 HISTORY_DIR_LIMIT = 20
 
 
+
+def default_data_dir() -> Path:
+    """Visible per-user folder for VRM CSVs (``Documents\\RapidPy VRM``)."""
+    documents = ""
+    try:
+        from PySide6 import QtCore
+        documents = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.StandardLocation.DocumentsLocation)
+    except Exception:
+        pass
+    return Path(documents or Path.home() / "Documents") / "RapidPy VRM"
+
+
+def _install_roots() -> list[Path]:
+    roots = []
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        roots.append(Path(local) / "Programs" / "RapidPy")
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).parent)
+    return roots
+
+
+def is_install_folder(folder: Path | str) -> bool:
+    """True for the RapidPy program folders, which a reinstall replaces."""
+    path = Path(folder).absolute()
+    candidates = {path}
+    try:
+        candidates.add(path.resolve())
+    except (OSError, RuntimeError):
+        pass
+    for root in _install_roots():
+        forms = {root.absolute()}
+        try:
+            forms.add(root.resolve())
+        except (OSError, RuntimeError):
+            pass
+        for form in forms:
+            for candidate in candidates:
+                if candidate == form or form in candidate.parents:
+                    return True
+    return False
+
+
+def data_folder(folder: Path | str | None) -> Path:
+    """The folder to suggest for a CSV: never empty, relative, or inside the install."""
+    text = str(folder or "").strip()
+    if not text or text == "." or is_install_folder(text):
+        return default_data_dir()
+    return Path(text).absolute()
+
 @dataclass(slots=True)
 class AppConfig:
     port: str = ""

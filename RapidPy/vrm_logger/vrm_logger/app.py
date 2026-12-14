@@ -38,7 +38,8 @@ _bootstrap_common_imports()
 from . import dock_utils
 from .archive import archive_and_commit
 from .config import (
-    AppConfig, _auto_find_ini, default_csv_path, load_config, read_calibration_from_ini,
+    AppConfig, _auto_find_ini, data_folder, default_csv_path, is_install_folder, load_config,
+    read_calibration_from_ini,
     save_config, stable_calibration_path,
 )
 from .designs import DesignHooks, DesignSpec, get_design, resolve_design, resolve_theme
@@ -583,7 +584,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _history_root_dir(self) -> Path:
         raw = self.file_edit.text().strip() if hasattr(self, "file_edit") else ""
         if not raw:
-            return Path(self._config.output_dir or Path.cwd())
+            return data_folder(self._config.output_dir)
         # The field is a CSV filename. Don't stat remote paths on each keystroke.
         return Path(raw).absolute().parent
 
@@ -1202,8 +1203,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cal_z.setValue(self._config.calibration_z)
         self.range_fact_spin.setValue(self._config.range_fact)
         self.ini_path_edit.setText(self._config.ini_path)
-        legacy_folder = Path(self._config.output_file or "").parent
-        folder = Path(self._config.output_dir or legacy_folder).absolute()
+        legacy_folder = str(Path(self._config.output_file).parent) if self._config.output_file else ""
+        # Never suggest the program folder: a reinstall moves it and strands the data.
+        folder = data_folder(self._config.output_dir or legacy_folder)
         if self._simulated:
             intended = self._handoff.get("intended_output_dir")
             if isinstance(intended, str) and intended.strip():
@@ -2000,7 +2002,11 @@ class MainWindow(QtWidgets.QMainWindow):
             read_delay_s=self.read_delay_spin.value(),
             spacing_mode=self.spacing_combo.currentText(),
             output_file="",
-            output_dir=str(Path(csv_path).absolute().parent) if csv_path else self._config.output_dir,
+            output_dir=(
+                str(Path(csv_path).absolute().parent)
+                if csv_path and not is_install_folder(Path(csv_path).absolute().parent)
+                else str(data_folder(self._config.output_dir))
+            ),
             display_unit=self.display_unit(),
             calibration_x=self.cal_x.value(),
             calibration_y=self.cal_y.value(),

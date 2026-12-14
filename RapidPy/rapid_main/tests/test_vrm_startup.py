@@ -234,6 +234,28 @@ class VrmStartupTests(unittest.TestCase):
         self.assertTrue(w.connect_btn.isEnabled())
         self.assertIn("Cannot verify RAPID port assignments", w.console_output.toPlainText())
 
+    def test_csv_folder_never_points_into_the_program_install(self):
+        local = self.root / "LocalAppData"
+        install = local / "Programs" / "RapidPy" / "versions" / "1"
+        install.mkdir(parents=True)
+        documents = self.root / "Documents" / "RapidPy VRM"
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(local)))
+        self.enterContext(patch.object(config, "default_data_dir", return_value=documents))
+        self.assertTrue(config.is_install_folder(install))
+        self.assertTrue(config.is_install_folder(local / "Programs" / "RapidPy"))
+        self.assertFalse(config.is_install_folder(local / "Programs" / "Other"))
+        self.assertEqual(config.data_folder(""), documents)
+        self.assertEqual(config.data_folder(install), documents)
+        self.assertEqual(config.data_folder(self.root / "runs"), self.root / "runs")
+
+        config.save_config(config.AppConfig(output_dir=str(install)))
+        w = self.window()
+        self.wait(lambda: w._search_stop is None)
+        self.assertEqual(Path(w.file_edit.text()), documents / "VRM_2026-12-31.csv")
+        w.file_edit.setText(str(install / "picked.csv"))
+        w.close()
+        self.assertEqual(config.load_config().output_dir, str(documents))
+
     def test_step_scale_opens_linear_even_after_a_log_run(self):
         config.save_config(config.AppConfig(output_file=str(self.root / "old.csv"), spacing_mode="Log"))
         w = self.window()

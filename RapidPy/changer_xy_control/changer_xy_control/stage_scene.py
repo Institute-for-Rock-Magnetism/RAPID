@@ -4,10 +4,9 @@ from __future__ import annotations
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from rapidpy_common.glass import GLASS
-from rapidpy_common.sample_tray import TRAY_CENTER_DROP_HOLE, tray_logical_position
+from rapidpy_common.sample_tray import TRAY_CENTER_DROP_HOLE, TRAY_CUP_PITCH_IN, tray_logical_position
 
 TRAY_CUP_DIAMETER_IN = 1.0
-TRAY_CUP_PITCH_IN = 1.32
 TRAY_CENTER_DROP_DIAMETER_IN = 1.12
 
 

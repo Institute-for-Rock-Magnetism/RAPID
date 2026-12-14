@@ -54,7 +54,7 @@ The header keeps **Connect**, **Motion armed**, **STOP ALL**, the top switch, sl
 
 | Tab | Cards and actions |
 | --- | --- |
-| **Overview** | Check actual counts, the preview or active target and reference state for all four axes. In **All motors**, choose a field to compare the four drives over the same time span. |
+| **Overview** | Check actual counts, the preview or active target, reference state and configured manual speed for all four axes. In **All motors**, choose a field to compare the four drives over the same time span. |
 | **XY stage** | Use the engraved tray, XY controls and separate X and Y telemetry cards. Choose X or Y for a jog or absolute count. |
 | **Z lift** | Use the cutaway, lift controls and Z telemetry. Select a saved landmark and choose **Preview landmark** to review its counts before **Move**. |
 | **Rotator** | Verify the physical reference, then use **Turn angle** to preview a rotation. Review the target in **Turn controls** and watch **Turn telemetry**. |
@@ -62,6 +62,30 @@ The header keeps **Connect**, **Motion armed**, **STOP ALL**, the top switch, sl
 Every tab has a **Console** view of the same log, including lift torque at connection and the homing trace. **Clear** clears it everywhere. **Copy** copies the selection or the entire log. If the controls say **Not configured — set in Ports**, disconnect and check the bindings in **Ports**.
 
 Drag a card header to a highlighted destination or right-click it to choose a move or swap. Use the chevron to collapse or expand a card. Drag a thin divider to resize, or double-click to reset that split. **Reset layout** resets only the current tab. Closing saves the selected tab, all tab layouts and the window geometry. An old single-workspace layout opens with the new defaults.
+
+## Set manual speeds and limits
+
+In **XY stage**, **Z lift** or **Rotator**, edit either **Speed** field. The other field previews the conversion as you type. Press **Enter** or leave the field to save. Check the allowed range under the fields and the saved command in **Overview**. X and Y share one speed. Turn also shows revolutions per second. These are estimates of commanded speed. Acceleration, load and travel distance affect the speed attained.
+
+Open **Speed limits** in the header to edit the minimum and maximum for each group. Enter a positive minimum below the maximum and stay within the displayed hard maximum. The range must contain a whole raw command of at least 1. XYZ rounds the lower endpoint up and the upper endpoint down to whole raw units. Invalid limits leave the previous settings in effect. If a saved speed falls outside the limits, the controller blocks moves for that group until you choose an allowed speed or correct the limits.
+
+| Group | Initial range before the hard cap | Hard cap in the saved station calibration |
+| --- | --- | --- |
+| XY | 0.1–10 cm/s | `ChangerSpeed` |
+| Z | 0.05–10 cm/s | `LiftSpeedFast` |
+| Turn | 1–360 deg/s | `TurningMotor1rps` (one revolution per second) |
+
+The settings apply to **Jog**, **Go to**, cup and LOAD moves, free targets, lift landmarks and angle moves. At **10 cm/s or faster**, confirm each XY or Z move. **No** is the default. **STOP ALL** cancels the request. An XY positioning retry uses half the configured speed. If that would fall below the minimum, XYZ refuses the retry. Homing retains the VB6 table and lift speeds, independent of these settings.
+
+XYZ saves the raw commands (`xy_velocity_raw`, `z_velocity_raw`, `turn_velocity_raw`) and physical `speed_limits` in `~/.rapidpy_xyz_control.json`. Older snapshots retain their Z velocity and start XY and Turn at the saved `ChangerSpeed` and `TurnerSpeed`. With no previous Z velocity, a calibrated lift starts at 1 cm/s capped by `LiftSpeedFast`. Changing speed does not move a motor or overwrite the INI.
+
+### How XYZ converts speed
+
+The [speed model](../RapidPy/xyz_control/xyz_control/speed.py) divides raw velocity by `|TurningMotor1rps| / |TurningMotorFullRotation|` to get encoder counts per second. The Berkeley INI uses 16,000,000 / 8,000 = 2,000. XYZ uses the local station calibration even when RAPID supplies the cutaway scale.
+
+- **Z** divides encoder counts/s by `|UpDownMotor1cm|`. At 961 counts/cm, 1 cm/s is 1,922,000 raw. Without this calibration, manual Z moves are blocked.
+- **XY** averages the available X and Y counts/cm estimates from adjacent calibrated cups, ignoring deltas under 100 counts. X column spacing is 1.32 × 0.88 × 2.54 cm and Y spacing is 1.32 × 2.54 cm. With the repository’s Berkeley INI, 1 cm/s is about 1,521,923 raw and 10,000,000 raw caps XY at about 6.57 cm/s. Saved tray positions can change this estimate. Without a usable pitch the row labels the legacy reference estimate, which maps `ChangerSpeed` to 10 cm/s.
+- **Turn** divides encoder counts/s by the absolute counts per revolution and multiplies by 360 for deg/s. At 8,000 counts/revolution, 3,000,000 raw gives 0.1875 rev/s or 67.5 deg/s.
 
 ## Read live telemetry
 
@@ -86,14 +110,14 @@ The engraved cup map uses a crosshair and maroon ring for the current position a
 
 | Action | How to use it |
 | --- | --- |
-| Move to a slot | Click a numbered cup or the dark empty hole. Review both counts, then choose **Move**. Double-clicking a slot commits immediately when armed. X moves first and Y follows after verification. |
+| Move to a slot | Click a numbered cup or the dark empty hole. Review both counts, then choose **Move**. Double-clicking a slot requests the move when armed. X and Y travel together at the shared XY speed. |
 | Select LOAD | Home both axes first. LOAD uses the corner measured at the negative switches during homing. Click to preview, then choose **Move** or double-click. XYZ refuses a corner outside the calibrated envelope. The center hole selects cup 46. Use **Home XY** to reference the stage. |
 | Set free XY | Drag the solid changer marker and release. Review the counts and choose **Confirm XY move**. A free target can lie between holes and prevent lowering the lift. |
 | Set lift depth | Drag along the vertical rod. The preview snaps near top, load, SQUID and configured coil landmarks. Release, check the numeric Z target and press **Move** or **Enter** with the cutaway focused. The wheel and arrow keys adjust the preview by one count. |
 | Cancel a preview | Press **Esc**, right-click either view or choose **Cancel**. Use **STOP ALL** for a command already in progress. |
 | Jog or go to a count | Choose X, Y, Z or Turn. Enter a step and choose **Jog −** or **Jog +**, or enter an absolute count and choose **Go to**. These buttons commit directly. |
 
-Z is zero at the top and negative below it. **Console** identifies the source of each cutaway landmark. The display uses available RAPID geometry, imported INI values and saved Up/Down positions. Positions outside the saved Z limits are excluded from snapping. Without a lift scale, use the numeric controls. XYZ retains sample height without applying specimen-centering offsets. Numbered cups always use their saved controller counts.
+Z is zero at the top and negative below it. **Console** identifies the source of each cutaway landmark. The display uses available RAPID geometry, imported INI values and saved Up/Down positions. Positions outside the saved Z limits are excluded from snapping. XYZ retains sample height without applying specimen-centering offsets. Numbered cups always use their saved controller counts.
 
 ## Rotator
 

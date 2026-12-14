@@ -18,4 +18,5 @@
     usb234_output_test = @{ Exe = 'RapidPyUSB234Test'; Aumid = 'UMN.IRM.RAPID.USB234Test'; Name = 'RapidPy USB-234 Output Test' }
     vrm_logger = @{ Exe = 'RapidPyVRM'; Aumid = 'RapidPy.vrm_icon'; Name = 'RapidPy VRM Decay Logger' }
     webcam_viewer = @{ Exe = 'RapidPyWebcamViewer'; Aumid = 'RapidPy.webcam_viewer_icon'; Name = 'RapidPy Webcam Viewer' }
+    xyz_control = @{ Exe = 'RapidPyXYZ'; Aumid = 'RapidPy.xyz_control_icon'; Name = 'RapidPy XYZ Control' }
 }

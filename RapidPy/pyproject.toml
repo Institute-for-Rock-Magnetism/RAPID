@@ -27,6 +27,7 @@ rapid-af-tuner = "af_tuner.app:main"
 rapid-data-viewer = "data_viewer.app:main"
 rapid-gaussmeter = "gaussmeter_control.app:main"
 rapid-updown = "updown_control.app:main"
+rapid-xyz = "xyz_control.app:main"
 rapid-vrm = "vrm_logger.app:main"
 rapid-webcam = "webcam_viewer.app:main"
 rapid-usb234-test = "usb234_output_test.app:main"
@@ -38,6 +39,8 @@ packages = [
   "adwin_comms",
   "af_clip_test",
   "changer_xy_control",
+  "xyz_control",
+  "xyz_control_assets",
   "com_port_mapper",
   "dc_motor_control",
   "manual_measurement_harness",
@@ -74,6 +77,8 @@ packages = [
 adwin_comms = "adwin_comms/adwin_comms"
 af_clip_test = "af_clip_test/af_clip_test"
 changer_xy_control = "changer_xy_control/changer_xy_control"
+xyz_control = "xyz_control/xyz_control"
+xyz_control_assets = "xyz_control/assets"
 com_port_mapper = "com_port_mapper/com_port_mapper"
 dc_motor_control = "dc_motor_control/dc_motor_control"
 manual_measurement_harness = "manual_measurement_harness/manual_measurement_harness"
@@ -108,6 +113,7 @@ updown_control = ["assets/*.svg"]
 susceptibility_meter = ["assets/*.png", "assets/*.ico"]
 usb234_output_test = ["assets/*.png", "assets/*.ico"]
 updown_control_assets = ["*.png", "*.ico"]
+xyz_control_assets = ["*.png", "*.ico"]
 vrm_logger_assets = ["*.png", "*.ico"]
 webcam_viewer_assets = ["*.png", "*.ico"]
 

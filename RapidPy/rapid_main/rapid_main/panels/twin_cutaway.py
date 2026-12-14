@@ -1985,6 +1985,21 @@ class ChangerInsetWidget(QtWidgets.QWidget):
         painter.setPen(pal.muted)
         painter.drawText(rect.adjusted(10.0, 26.0, -10.0, -10.0), QtCore.Qt.AlignmentFlag.AlignCenter | QtCore.Qt.TextFlag.TextWordWrap, message)
 
+    def _tray_layout(self, grid_rect, geom):
+        pitch = max(8.0, min(14.0, (grid_rect.width() - 10.0) / 10.5, (grid_rect.height() - 10.0) / (9.0 * 0.88 + 1.0)))
+        cell_r = max(3.0, min(4.3, pitch * 0.34))
+
+        origin_x = grid_rect.center().x() - 5.25 * pitch
+        origin_y = grid_rect.bottom() - 5.0
+
+        centers: dict[int, QtCore.QPointF] = {}
+        for hole in range(1, TRAY_GRID_COLS * TRAY_GRID_ROWS + 1):
+            lx, ly = tray_logical_position(hole)
+            px = origin_x + lx * pitch
+            py = origin_y - ly * pitch  # row/Y up
+            centers[hole] = QtCore.QPointF(px, py)
+        return pitch, cell_r, centers
+
     def _paint_tray(self, painter: QtGui.QPainter, rect: QtCore.QRectF, geom, reading, issues: set, pal: TwinPalette) -> None:
         # Header + slot status tag.
         painter.setFont(_tabular_font(self.font(), 11, bold=True))
@@ -2010,20 +2025,8 @@ class ChangerInsetWidget(QtWidgets.QWidget):
         painter.setBrush(plate_fill)
         painter.drawRoundedRect(grid_rect, 6.0, 6.0)
 
-        pitch = max(8.0, min(14.0, (grid_rect.width() - 10.0) / 10.5, (grid_rect.height() - 10.0) / (9.0 * 0.88 + 1.0)))
-        cell_r = max(3.0, min(4.3, pitch * 0.34))
-
-        origin_x = grid_rect.center().x() - 5.25 * pitch
-        origin_y = grid_rect.bottom() - 5.0
-
+        pitch, cell_r, centers = self._tray_layout(grid_rect, geom)
         drop_slot = geom.load_slot or TRAY_CENTER_DROP_HOLE
-
-        centers: dict[int, QtCore.QPointF] = {}
-        for hole in range(1, TRAY_GRID_COLS * TRAY_GRID_ROWS + 1):
-            lx, ly = tray_logical_position(hole)
-            px = origin_x + lx * pitch
-            py = origin_y - ly * pitch  # row/Y up
-            centers[hole] = QtCore.QPointF(px, py)
 
         # Draw tray cells.
         cell_fill = QtGui.QColor(pal.metal_stops[1] if not pal.dark else pal.metal_stops[0])

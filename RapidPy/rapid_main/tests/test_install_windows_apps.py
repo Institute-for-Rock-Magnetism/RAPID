@@ -104,7 +104,7 @@ class WindowsInstallerInventoryTests(unittest.TestCase):
         self.assertEqual(calls.count("COLLECT"), 1)
         project = tomllib.loads((RAPIDPY / "pyproject.toml").read_text(encoding="utf-8"))
         entries.pop("install_fwbell_drivers")
-        self.assertEqual(len(entries), 18)
+        self.assertEqual(len(entries), 19)
         self.assertEqual(entries["rapid_main"]["Console"], "RapidPyMainConsole")
         self.assertEqual(len({row["Exe"] for row in entries.values()}), len(entries))
         for module in entries:

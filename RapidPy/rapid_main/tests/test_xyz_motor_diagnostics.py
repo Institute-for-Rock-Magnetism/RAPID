@@ -15,6 +15,8 @@ class _Wire(FakeSerial):
         self.poll = b"# 10 0000 B012\r"
         self.release = None
 
+    refuse_torque = False
+
     def read_until(self, terminator):
         command = self.writes[-1].decode().strip().split(" ", 1)[1]
         if command == "0":
@@ -29,6 +31,8 @@ class _Wire(FakeSerial):
             return b"# 10 000C 0000 000A 0000 0009 FFFF FFFF FFFE 0003\r"
         if command == "12 9":
             return b"# 10 000C FFFF FFFA\r"
+        if command.startswith("149 ") and self.refuse_torque:
+            return b"! 10 0095 0004\r"
         if command.startswith("134 "):
             if self.release is not None:
                 self.release.wait(5)
@@ -46,6 +50,24 @@ class MotorDiagnosticsTests(GuiRig, unittest.TestCase):
         self.c.motors.client_factory = self.c._client
         settings = self.c.settings
         self.c.save_ports(settings.ports, dict.fromkeys(settings.addresses, 16))
+
+    def test_connect_sets_lift_torque_limits_like_vb6(self):
+        self.c.connect()
+        sent = {port: [w.decode().strip() for w in client._serial.writes]
+                for port, client in self.c.motors.clients.items()}
+        percent = self.c.station.motion.updown_torque_factor
+        native = percent * round(.01 * self.c.station.motion.updown_max_torque)
+        lift = self.c.station.axes["z"].port
+        self.assertIn(f"@16 149 {native} {native} {native} {native}", sent[lift])
+        for port, lines in sent.items():
+            if port != lift:
+                self.assertFalse(any(" 149 " in line for line in lines), port)
+
+    def test_refused_lift_torque_fails_connect_and_releases_ports(self):
+        with patch.object(_Wire, "refuse_torque", True):
+            with self.assertRaisesRegex(HardwareError, "149.*NAK"):
+                self.c.connect()
+        self.assertFalse(self.c.motors.bound)
 
     def test_status_disarmed_reads_only_and_survives_one_failed_word(self):
         w = self.window()

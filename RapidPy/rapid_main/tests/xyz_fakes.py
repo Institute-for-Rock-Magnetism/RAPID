@@ -69,6 +69,9 @@ class Motor:
             return int(self.rig.top)
         return int(bit != self.edge)
 
+    def set_torques(self, axis, *percent):
+        self.rig.__dict__.setdefault("torques", []).append((axis.motor_id, percent))
+
     def halt(self, axis):
         self.rig.halts.append(axis.motor_id)
         if self.rig.failed_port == self.port:

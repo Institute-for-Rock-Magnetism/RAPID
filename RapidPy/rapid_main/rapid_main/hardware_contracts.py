@@ -731,6 +731,8 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         motor_logger = getattr(self, "_motor_communication_logger", None)
         if motor_logger is not None:
             events.extend(motor_logger.transcript.events)
+        if hasattr(self, "_holder_logger"):
+            events.extend(self._holder_logger.transcript.events)
         for source in (
             self._bracketed,
             self._af_demag,
@@ -1094,12 +1096,11 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         service = HolderMeasurementService(self.read_squid, self._holder_store,
             recover=lambda validation: self.recover_flux_count_discontinuity(validation),
             averaging_cycles=averages,
+            **self._config.squid.holder_fit_options(),
             clock=getattr(self._acquisition_clock, 'now', None))
         outcome = service.measure(holder_id=geometry.context.sample_id, hole=geometry.context.hole,
                                   susceptibility=susceptibility)
-        self._last_holder_outcome = outcome
-        if not outcome.installed:
-            raise QueueAutomationError(outcome.rejection_reason)
+        self._record_holder_outcome(outcome)
         return outcome
 
     def _sample_height(self):
@@ -1142,8 +1143,8 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
     def _read_squid_unowned(self):
         """Return one coherent bracketed block, or fail.
 
-        A sample block requires a valid holder correction; a holder block
-        subtracts nothing, matching VB6 ``blankHolder``.
+        Validate any installed correction. A missing magnetic holder uses the
+        average baseline. Holder acquisition itself always uses a blank.
         """
         geometry = getattr(self, '_queue_specimen_geometry', None)
         if geometry is not None:
@@ -1165,7 +1166,7 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
             measurement = self._require_measurement()
             return measurement.read_squid()
         if not self._measuring_holder:
-            self._holder_store.require_valid(is_up=self._direction_up)
+            self._holder_store.require_valid(is_up=self._direction_up, allow_missing=True)
         return self._bracketed.read_squid()
 
     def _check_acquisition_geometry_stage(self):
@@ -1934,7 +1935,6 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
             return
         self._bracketed = BracketedSquidBackend(
             service,
-            holder_provider=self._holder_positions,
             direction_provider=lambda: self._direction_up,
             context_provider=self._block_context,
             simulated=self.simulated,
@@ -2005,15 +2005,13 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         if self._client is not None:
             self._client.telemetry_position = monitor.position if monitor is not None else None
 
-    def _holder_positions(self):
-        if self._measuring_holder:
-            return None
-        return self._holder_store.positions_for(self._direction_up)
-
     def _block_context(self):
         from .acquisition import BlockContext
 
-        current = self._holder_store.current
+        current = None if self._measuring_holder else self._holder_store.current
+        path = current.specimen_path if current else "none"
+        if current is None and not self._measuring_holder and self._config.squid.holder_model == "vb6_raw":
+            path = "vb6_raw"
         return BlockContext(
             sample_name=self._sample_name,
             treatment_label=self._treatment_label,
@@ -2023,6 +2021,9 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
             config_hash=config_fingerprint(self._config),
             holder_record_id=current.record_version if current is not None else "",
             holder_recorded_iso=current.measured_at_iso if current is not None else "",
+            holder_decision=path if not self._measuring_holder else "",
+            holder_moment_emu=current.fit.moment_emu if path == "subtracted" else (0., 0., 0.),
+            holder_positions=current.positions if current and path == "vb6_raw" else None,
             is_holder_block=self._measuring_holder,
             simulated=self.simulated,
         )
@@ -2096,6 +2097,7 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 self._holder_store,
                 recover=self._bracketed.recover_flux_count_discontinuity,
                 averaging_cycles=averages,
+                **self._config.squid.holder_fit_options(),
                 flux_discontinuity_retries=int(self._bracketed.flux_discontinuity_retries),
                 clock=getattr(self._acquisition_clock, "now", None),
             )
@@ -2107,9 +2109,15 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         finally:
             self._measuring_holder = False
             self._sample_name = previous_sample
+        self._record_holder_outcome(outcome)
+
+    def _record_holder_outcome(self, outcome: "HolderMeasurementOutcome") -> None:
         self._last_holder_outcome = outcome
         if not outcome.installed:
             raise QueueAutomationError(outcome.rejection_reason)
+        if not hasattr(self, "_holder_logger"):
+            self._holder_logger = CommunicationLogger("SQUID-holder", max_payload_chars=512)
+        self._holder_logger.info(outcome.summary.replace("\n", " | "), port=outcome.correction.holder_id)
 
     def _persist_holder_susceptibility_evidence(self, *, strict: bool) -> None:
         """Publish the latest holder bridge record beside the holder store.

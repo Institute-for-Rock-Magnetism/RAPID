@@ -4,6 +4,7 @@ import math
 from typing import Sequence
 
 from rapid_main.magnetometer import BracketedMeasurementBlock, Vector3, reduce_bracketed_measurement
+from rapid_main.specimen_reduction import reduce_specimen, specimen_path
 
 
 @dataclass(frozen=True)
@@ -45,8 +46,9 @@ def _angle(vector: Vector3) -> float:
     return math.atan2(vector[1], vector[0]) % (2 * math.pi)
 
 
-def block_collection_statistics(blocks: Sequence[BracketedMeasurementBlock]) -> BlockCollectionStatistics:
-    return _statistics(blocks)
+def block_collection_statistics(blocks: Sequence[BracketedMeasurementBlock], *,
+                                holder_collection=False) -> BlockCollectionStatistics:
+    return _statistics(blocks, holder_collection=holder_collection)
 
 
 def paired_block_statistics(up, down, *, legacy_up=False) -> BlockCollectionStatistics:
@@ -60,7 +62,7 @@ def paired_block_statistics(up, down, *, legacy_up=False) -> BlockCollectionStat
     return _statistics(up + down, split=len(up), legacy_up=legacy_up)
 
 
-def _statistics(blocks, *, split=None, legacy_up=False) -> BlockCollectionStatistics:
+def _statistics(blocks, *, split=None, legacy_up=False, holder_collection=False) -> BlockCollectionStatistics:
     """Reduce every block before combining; one rejected block rejects the set.
 
     Raw statistics follow MeasurementBlocks.cls: positions have equal weight,
@@ -96,7 +98,8 @@ def _statistics(blocks, *, split=None, legacy_up=False) -> BlockCollectionStatis
             raise ValueError("block collection acquisition context changed")
         if split is not None and len({audit.block_id for audit in audits}) != len(audits):
             raise ValueError('Paired acquisitions repeat a block identity.')
-    results = [reduce_bracketed_measurement(block) for block in blocks]
+    reducer = reduce_bracketed_measurement if holder_collection else reduce_specimen
+    results = [reducer(block) for block in blocks]
     positions = tuple(vector for result in results for vector in result.holder_frame_raw)
     count = len(positions)
     mean = _mean(positions)
@@ -119,11 +122,21 @@ def _statistics(blocks, *, split=None, legacy_up=False) -> BlockCollectionStatis
     up_mean = _mean(up) if up else (0., 0., 0.)
     down_mean = _mean(down) if down else (0., 0., 0.)
     down_magnitude = _norm(down_mean)
+    moment = tuple(value * gain * factor for value, gain in zip(mean, calibration))
+    sig_holder = _ratio(signal, holder)
+    if not holder_collection and any(specimen_path(block) == "subtracted" for block in blocks):
+        # Use corrected emu means directly, including when two sides used
+        # different holder records. Keep legacy-only collections bit-for-bit.
+        moment = _mean(tuple(result.moment_emu for result in results))
+        holder_emu = math.fsum(
+            (_norm(block.holder_moment_emu) if specimen_path(block) == "subtracted" else
+             _norm(tuple(v * c * factor for v, c in zip(result.holder_average_raw, calibration))))
+            / len(blocks) for block, result in zip(blocks, results))
+        sig_holder = _ratio(_norm(moment), holder_emu)
     statistics = BlockCollectionStatistics(
-        len(blocks), count, mean,
-        tuple(value * gain * factor for value, gain in zip(mean, calibration)),
+        len(blocks), count, mean, moment,
         sd, tuple(value * abs(gain * factor) for value, gain in zip(sd, calibration)),
-        fischer_sd, _ratio(signal, drift), _ratio(signal, holder), _ratio(signal, induced),
+        fischer_sd, _ratio(signal, drift), sig_holder, _ratio(signal, induced),
         _ratio(signal, _norm(sd)), _norm(up_mean) / down_magnitude if down_magnitude else 0.,
         math.degrees(_angle(up_mean) - _angle(down_mean)) if up and down else 0.,
     )

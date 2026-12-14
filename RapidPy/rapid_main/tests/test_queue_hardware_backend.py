@@ -25,7 +25,7 @@ from rapid_main.hardware_contracts import (
     config_fingerprint,
 )
 from rapid_main.holder_state import HolderStateError, HolderStateStore
-from rapid_main.magnetometer import reduce_bracketed_measurement
+from rapid_main.specimen_reduction import reduce_specimen, specimen_action
 
 from tests.acquisition_fakes import (
     FakeClock,
@@ -351,6 +351,8 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
         self.assertEqual(correction.config_hash, config_fingerprint(backend._config))
         self.assertGreater(correction.metrics.magnitude_raw, 0.0)
         self.assertTrue(backend.last_holder_outcome.installed)
+        logged, = [e.detail for e in backend.communication_events() if e.channel == "SQUID-holder"]
+        self.assertEqual(logged, correction.summary.replace("\n", " | "))
         status = backend.holder_status()
         self.assertTrue(status.present)
         self.assertTrue(status.valid)
@@ -376,10 +378,18 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
         self.assertEqual(self.holder_path.read_text(encoding="utf-8"), before)
         self.assertFalse(backend.last_holder_outcome.installed)
 
-    def test_sample_read_is_blocked_until_a_holder_exists(self) -> None:
+    def test_sample_without_magnetic_holder_uses_average_baseline(self) -> None:
         backend = self._backend()
 
-        with self.assertRaisesRegex(HolderStateError, "No holder correction"):
+        block = backend.read_squid()
+        self.assertEqual(specimen_action(block), "no holder; average baseline")
+        self.assertEqual(block.audit.holder_record_id, "")
+        self.assertGreater(reduce_specimen(block).moment_magnitude_emu, 0.)
+
+    def test_invalid_persisted_holder_is_not_a_missing_holder(self):
+        backend = self._backend()
+        self.holder_path.write_text("broken")
+        with self.assertRaises(HolderStateError):
             backend.read_squid()
 
     def test_sample_read_is_blocked_by_a_stale_holder(self) -> None:
@@ -393,7 +403,7 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
     def test_sample_block_subtracts_the_installed_holder(self) -> None:
         backend = self._backend()
         backend.holder(0)
-        holder_positions = self.store.current.positions
+        self.assertEqual(self.store.current.decision, "subtracted")
 
         backend._measurement = _StubSquidAdapter(FakeRawSquidClient(_observations()))
         backend._bracketed = None
@@ -402,7 +412,9 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
 
         block = backend.read_squid()
 
-        self.assertEqual(block.holder_positions, holder_positions)
+        self.assertFalse(any(map(any, block.holder_positions)))
+        self.assertEqual(block.holder_moment_emu, self.store.current.fit.moment_emu)
+        self.assertEqual(specimen_action(block), "holder subtracted")
         self.assertEqual(block.audit.sample_name, "RS01A")
         self.assertEqual(block.audit.treatment_label, "AF20")
         self.assertEqual(block.audit.run_id, "run-3")
@@ -410,9 +422,24 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
         self.assertFalse(block.audit.is_holder_block)
 
         # An identical holder block reduces to a zero sample moment.
-        result = reduce_bracketed_measurement(block)
+        result = reduce_specimen(block)
         for axis in result.mean_raw:
             self.assertAlmostEqual(axis, 0.0, places=9)
+
+    def test_installed_mode_is_frozen_at_holder_measurement(self):
+        for model, path in (("moment", "ignored"), ("vb6_raw", "vb6_raw")):
+            backend = self._backend(observations=_observations() * 2)
+            backend._config.squid.holder_model = model
+            backend._config.squid.holder_sigma_factor = 1000.
+            backend.holder(0)
+            backend._config.squid.holder_model = "moment" if model == "vb6_raw" else "vb6_raw"
+            block = backend.read_squid()
+            self.assertEqual(block.holder_decision, path)
+            self.assertEqual(block.holder_positions, self.store.positions_for())
+            if path == "ignored":
+                self.assertGreater(reduce_specimen(block).moment_magnitude_emu, 0.)
+            else:
+                self.assertAlmostEqual(reduce_specimen(block).moment_magnitude_emu, 0., delta=1e-18)
 
     def test_holder_block_itself_subtracts_nothing(self) -> None:
         backend = self._backend()

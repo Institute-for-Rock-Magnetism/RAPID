@@ -37,6 +37,10 @@ def restore_block(payload):
         payload[name] = _vector(payload[name])
     for name in ('positions', 'holder_positions'):
         payload[name] = _positions(payload[name])
+    # Earlier captures always used i/5, including an all-zero legacy holder.
+    if 'holder_decision' not in payload and 'holder_moment_emu' not in payload:
+        payload.update(holder_decision='vb6_raw', holder_moment_emu=(0., 0., 0.))
+    payload['holder_moment_emu'] = _vector(payload['holder_moment_emu'])
     observations = []
     for raw in payload['observations']:
         raw = dict(raw)

@@ -1,3 +1,4 @@
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -77,6 +78,21 @@ class MeasurementProgressTests(unittest.TestCase):
             self.assertEqual(restored.reference, store.reference)
             with self.assertRaises(ValueError):
                 restored.start_step(0)
+
+    def test_replay_uses_frozen_moment_or_average_baseline(self):
+        for path, holder, expected in (("subtracted", (0., 0., 2e-6), 8e-6),
+                                       ("ignored", (0., 0., 0.), 1e-5)):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
+                store = self.store(directory)
+                store.begin()
+                store.start_step(0)
+                source = replace(block(), holder_decision=path, holder_moment_emu=holder,
+                                 zero_after=(.01, 0., 0.) if path == "ignored" else (0., 0., 0.))
+                store.capture_step(0, blocks=[source], readings=[(0., 0., 1e-5 - holder[2])])
+                store.accept()
+                step, = self.store(directory).accepted_steps()
+                self.assertEqual(step["blocks"][0]["holder_decision"], path)
+                self.assertAlmostEqual(step["block_statistics"]["moment_emu"][2], expected, delta=1e-20)
 
     def test_distinct_sources_and_runs_never_replace_raw_acquisitions(self):
         with tempfile.TemporaryDirectory() as directory:

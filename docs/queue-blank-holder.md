@@ -33,7 +33,17 @@ bridge results retain scaled raw values without subtracting an earlier correctio
 `measure_bound_holder` acquires the bridge first when enabled, publishes its holder
 evidence, then acquires/reduces magnetic blocks and atomically installs a replacement
 correction through `HolderMeasurementService`. Each block/recovery has its own durable
-stage. Failed acquisition or reduction retains the prior correction. The exact owned
+stage. The default [moment model](holder-correction-model.md) subtracts the
+rod moment in emu after i/5 baseline reduction only if its magnitude exceeds
+both the median magnitude of the holder zero changes and three times the fit
+uncertainty. Set the two multipliers in **Settings → SQUID**. Fixed XY stays
+in the evidence. The rod stays fixed for Down, so its reported Y and Z change
+sign. A weaker or equal moment is recorded as ignored. Specimens then use the
+mean of the two bracketing zeros at every position, as they do without a holder.
+Both decisions preserve the raw blocks, the VB6 average and any bridge value.
+Select **Holder model → vb6_raw** before remeasuring for i/5 interpolation and
+legacy per-position subtraction. Failed acquisition or
+reduction retains the prior correction. The exact owned
 acquisition token may borrow already connected motor transports; it cannot reconnect
 after a lost connection or bypass a foreign pending operation.
 

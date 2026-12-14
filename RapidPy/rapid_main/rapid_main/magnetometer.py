@@ -252,6 +252,9 @@ class BracketedMeasurementBlock:
     axis_calibration: Vector3 = (1.0, 1.0, 1.0)
     observations: tuple[SquidObservation, ...] = ()
     audit: BlockAudit | None = None
+    # Frozen specimen reduction inputs for replay without the live holder store.
+    holder_decision: str = ""
+    holder_moment_emu: Vector3 = (0., 0., 0.)
 
     @property
     def simulated(self) -> bool:

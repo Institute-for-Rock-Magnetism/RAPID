@@ -391,6 +391,26 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         self.assertEqual(panel._sig_induced.text(), 'N/A')
         self.assertIn('RMS directional spread', panel._avg_csd.toolTip())
 
+    def test_specimen_line_reports_the_applied_decision(self):
+        from rapid_main.magnetometer import BracketedMeasurementBlock
+        from rapid_main.measurement_worker import _build_step
+        from rapid_main.specimen_reduction import reduce_specimen
+
+        panel = self._panel()
+        self.addCleanup(panel.deleteLater)
+        zero = (0., 0., 0.)
+        for path, vector, action, ratio in (
+            ("ignored", zero, "holder ignored (below drift); average baseline", "N/A"),
+            ("subtracted", (0., 0., 1e-5), "holder subtracted", "2.00"),
+        ):
+            block = BracketedMeasurementBlock(zero, ((1., 0., 3.),) * 4, zero,
+                holder_decision=path, holder_moment_emu=vector)
+            result = reduce_specimen(block)
+            step = _build_step("NRM", *result.moment_emu, "", datetime.now())
+            panel._on_step_complete(StepResult(step, 0., 0, 1, block_result=result))
+            self.assertEqual(panel._holder_summary.text(), f"NRM: {action}")
+            self.assertEqual(panel._sig_holder.text(), ratio)
+
     def test_absent_holder_is_shown_as_none_with_the_reason(self) -> None:
         from rapid_main.holder_state import HolderStateStore
 
@@ -403,6 +423,31 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         self.assertIn("No holder measurement", panel._holder_id.toolTip())
         self.assertEqual(panel._sig_holder.text(), "N/A")
         self.assertEqual(panel._sig_induced.text(), "N/A")
+
+    def test_weak_holder_decision_and_warnings_clear_with_status(self):
+        from rapid_main.holder_measurement import HolderMeasurementService
+        from rapid_main.holder_state import HolderStateStore
+        from rapid_main.magnetometer import BracketedMeasurementBlock
+
+        panel = self._panel()
+        self.addCleanup(panel.deleteLater)
+        store = HolderStateStore()
+        zero = (0., 0., 0.)
+        block = BracketedMeasurementBlock(zero, (zero,) * 4, zero)
+        outcome = HolderMeasurementService(lambda: block, store).measure(holder_id="empty")
+        panel.show_holder_status(store.status())
+        self.assertEqual(panel._holder_summary.text(), outcome.summary)
+        self.assertIn("Holder below drift", panel._holder_summary.text())
+        self.assertIn("ignored; specimens use the average baseline", panel._holder_summary.text())
+        self.assertIn("3σ", panel._holder_summary.text())
+        self.assertIn("3 blocks", panel._holder_summary.text())
+        strong = BracketedMeasurementBlock(zero, ((0., 0., 1.),) * 4, zero)
+        HolderMeasurementService(lambda: strong, store).measure(holder_id="strong")
+        panel.show_holder_status(store.status())
+        self.assertIn("Holder above drift", panel._holder_summary.text())
+        self.assertIn("subtracted from specimens", panel._holder_summary.text())
+        panel.show_holder_status(None)
+        self.assertEqual(panel._holder_summary.text(), "")
 
     def test_valid_holder_renders_identity_magnitude_and_age(self) -> None:
         from datetime import timedelta, timezone

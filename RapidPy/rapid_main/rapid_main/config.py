@@ -31,6 +31,8 @@ from typing import Any
 
 from rapidpy_common.af_relay_settings import AXIAL_RELAY_MASK, TRANSVERSE_RELAY_MASK, station_relay_masks
 from rapidpy_common.relay_wiring import load_relay_wiring, preserve_relay_migration
+from rapid_main.holder_model import (DEFAULT_DRIFT_FACTOR, DEFAULT_SIGMA_FACTOR,
+                                     DEFAULT_WARNING_FRACTION, HOLDER_MODELS)
 
 
 CONFIG_BACKUP_SCHEMA = "rapidpy.config.backup.v1"
@@ -127,9 +129,26 @@ class SquidConfig:
     motion_capture_turns:       bool = True
     motion_capture_ascent:      bool = True
     motion_capture_dir:         str  = ""
+    holder_model: str = "moment"
+    holder_drift_factor: float = DEFAULT_DRIFT_FACTOR
+    holder_sigma_factor: float = DEFAULT_SIGMA_FACTOR
+    holder_warning_fraction: float = DEFAULT_WARNING_FRACTION
 
     def __post_init__(self) -> None:
         self.range_label = normalize_squid_range_label(self.range_label)
+        # Includes the previous "physical" setting.
+        if self.holder_model not in HOLDER_MODELS:
+            self.holder_model = "moment"
+        for key, default in (("holder_drift_factor", DEFAULT_DRIFT_FACTOR),
+                             ("holder_sigma_factor", DEFAULT_SIGMA_FACTOR),
+                             ("holder_warning_fraction", DEFAULT_WARNING_FRACTION)):
+            value = getattr(self, key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                setattr(self, key, default)
+
+    def holder_fit_options(self) -> dict:
+        return dict(holder_model=self.holder_model, drift_factor=self.holder_drift_factor,
+                    sigma_factor=self.holder_sigma_factor, warning_fraction=self.holder_warning_fraction)
 
 
 @dataclass

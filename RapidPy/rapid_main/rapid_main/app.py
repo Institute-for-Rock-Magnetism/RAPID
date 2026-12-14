@@ -2424,6 +2424,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_position("Queue position: return / home")
         elif command.hole > 0:
             self.set_position(f"Hole {command.hole}")
+        if command_type == "Holder":
+            outcome = getattr(self._measurement_backend, "last_holder_outcome", None)
+            if outcome and outcome.installed:
+                self.log_event(outcome.summary)
+                self._measurement.show_holder_status(self._measurement_backend.holder_status())
+                self.set_status(outcome.summary.replace("\n", " · "))
+                return
         self.set_status(f"{details} completed.")
 
     def _return_queue_to_safe_state(self) -> None:

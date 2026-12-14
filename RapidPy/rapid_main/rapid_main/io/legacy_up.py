@@ -74,7 +74,7 @@ class LegacyUpBlock:
         vectors = _block_vectors(self)
         return BracketedMeasurementBlock(
             zero_before=vectors[0], positions=tuple(vectors[2:6]),
-            zero_after=vectors[1], holder_positions=tuple(vectors[6:10]),
+            zero_after=vectors[1], holder_positions=tuple(vectors[6:10]), holder_decision='vb6_raw',
             is_up=self.is_up, range_factor=float(range_factor), axis_calibration=calibration,
         )
 

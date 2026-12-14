@@ -78,8 +78,8 @@ from rapid_main.magnetometer import (
     FluxCountDiscontinuityError,
     MagnetometerReading,
     ObservationIntegrityError,
-    reduce_bracketed_measurement,
 )
+from rapid_main.specimen_reduction import reduce_specimen, specimen_action
 from rapid_main.status_codes import OperatorStatus, error_status, status_for_phase, warning_status
 from rapid_main.susceptibility import write_susceptibility_summary_json
 from rapid_main.susceptibility_acquisition import write_susceptibility_acquisition
@@ -123,6 +123,8 @@ class StepResult:
         self.block_result = block_result
         self.holder_status = holder_status
         self.collection_stats = collection_stats
+        block = getattr(block_result, "block", None)
+        self.holder_action = specimen_action(block) if block else ""
 
 
 T = TypeVar("T")
@@ -713,7 +715,7 @@ class MeasurementWorker(QtCore.QThread):
                         legacy_up=side.legacy_up is not None)
                     sdx, sdy, sdz = self._last_collection_stats.moment_emu
                     cycle_stats = reading_cycle_statistics([
-                        *(reduce_bracketed_measurement(block).moment_emu for block in up_blocks),
+                        *(reduce_specimen(block).moment_emu for block in up_blocks),
                         *self._cycle_readings])
                 step = _build_step(label, sdx, sdy, sdz, self._operator, datetime.now(),
                     error_angle=(self._last_collection_stats.fischer_sd_deg
@@ -763,6 +765,11 @@ class MeasurementWorker(QtCore.QThread):
                 holder_status=self._backend_holder_status(),
                 collection_stats=self._last_collection_stats,
             )
+            summary = getattr(result.holder_status, "summary", "")
+            if summary:
+                self._comm_info(summary.replace("\n", " | "))
+            if result.holder_action:
+                self._comm_info(f"{label}: {result.holder_action}")
             self._quicklook_steps.append(step)
             self.step_complete.emit(result)
             self._completed_labels.append(label)
@@ -1026,7 +1033,7 @@ class MeasurementWorker(QtCore.QThread):
         """Accept legacy tuple reads or calibrated magnetometer evidence."""
         quality_flags: tuple[str, ...] = ()
         if isinstance(reading, BracketedMeasurementBlock):
-            result = reduce_bracketed_measurement(reading)
+            result = reduce_specimen(reading)
             self._record_block_evidence(reading, result)
             self._cycle_blocks.append(reading)
             sdx, sdy, sdz = result.moment_emu

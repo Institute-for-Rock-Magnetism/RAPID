@@ -12,6 +12,7 @@ from rapid_main.config import (
     write_config_backup,
 )
 from rapid_main.legacy_ini import import_vb6_ini
+from rapid_main.holder_model import HOLDER_MODELS
 from rapidpy_common.af_relay_widget import RelayWiringSummary
 
 
@@ -170,6 +171,24 @@ class SettingsPanel(QtWidgets.QWidget):
         self._squid_samples.setRange(1, 64)
         self._squid_samples.setValue(4)
         fl.addRow("Samples per position:", self._squid_samples)
+
+        self._holder_model = QtWidgets.QComboBox()
+        self._holder_model.addItems(HOLDER_MODELS)
+        self._holder_model.setToolTip(
+            "Next holder measurement only. Moment subtracts only above both limits. "
+            "vb6_raw subtracts the full average for comparison.")
+        fl.addRow("Holder model:", self._holder_model)
+        self._holder_drift_factor = QtWidgets.QDoubleSpinBox()
+        self._holder_sigma_factor = QtWidgets.QDoubleSpinBox()
+        for label, control, quantity in (
+            ("Holder drift factor", self._holder_drift_factor, "median zero drift"),
+            ("Holder sigma factor", self._holder_sigma_factor, "fit uncertainty"),
+        ):
+            control.setDecimals(4)
+            control.setRange(0., 1e6)
+            control.setSingleStep(0.1)
+            control.setToolTip(f"Next moment-mode holder must exceed this multiple of {quantity}.")
+            fl.addRow(label + ":", control)
 
         self._squid_settle = QtWidgets.QDoubleSpinBox()
         self._squid_settle.setRange(0.0, 30.0)
@@ -698,6 +717,9 @@ class SettingsPanel(QtWidgets.QWidget):
         self._squid_baud.setCurrentText(str(sq.baud))
         self._squid_range.setCurrentText(sq.range_label)
         self._squid_samples.setValue(sq.samples_per_pos)
+        self._holder_model.setCurrentText(sq.holder_model)
+        self._holder_drift_factor.setValue(sq.holder_drift_factor)
+        self._holder_sigma_factor.setValue(sq.holder_sigma_factor)
         self._squid_settle.setValue(sq.settle_time)
 
         ia = cfg.irm_arm
@@ -847,6 +869,9 @@ class SettingsPanel(QtWidgets.QWidget):
         sq.baud            = int(self._squid_baud.currentText())
         sq.range_label     = self._squid_range.currentText()
         sq.samples_per_pos = self._squid_samples.value()
+        sq.holder_model = self._holder_model.currentText()
+        sq.holder_drift_factor = self._holder_drift_factor.value()
+        sq.holder_sigma_factor = self._holder_sigma_factor.value()
         sq.settle_time     = self._squid_settle.value()
 
         ia = cfg.irm_arm

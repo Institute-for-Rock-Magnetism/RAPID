@@ -904,11 +904,37 @@ class TestMeasurementWorkerPreflightTimeout(unittest.TestCase):
         self.assertEqual(workflow["final_phase"], "returning")
         self.assertIn("error", [row["phase"] for row in workflow["phases"]])
 
+    def test_worker_subtracts_rod_after_interpolating_and_publishes_corrected_moment(self):
+        class RodBackend(DeterministicBackend):
+            def read_squid(self):
+                # Down: sample (2,3,4) plus fixed rod (1,-2,1) in Up coordinates.
+                raw = ((3., 5., -3.), (-5., 3., -3.), (-3., -5., -3.), (5., -3., -3.))
+                return BracketedMeasurementBlock((0., 0., 0.),
+                    tuple((x + .01 * (k / 5), y, z) for k, (x, y, z) in enumerate(raw, 1)),
+                    (.01, 0., 0.), is_up=False, range_factor=1.,
+                    holder_decision="subtracted", holder_moment_emu=(1., -2., 1.))
+
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "ROD"
+            backend = RodBackend([("NRM", 1., 2., 3.)])
+            worker = MeasurementWorker(meta=_meta("ROD"), labels=["NRM"], output_dir=target, backend=backend)
+            results = []
+            worker.step_complete.connect(results.append)
+            worker.run()
+            result, = results
+            self.assertEqual(result.collection_stats.moment_emu, (2., 3., 4.))
+            self.assertEqual((result.step.sdx, result.step.sdy, result.step.sdz), (2., 3., 4.))
+            self.assertIn("NRM: holder subtracted", (target / "communication.tsv").read_text(encoding="utf-8"))
+
     def test_backend_transport_events_are_published_once(self) -> None:
         class TranscriptBackend(DeterministicBackend):
             def __init__(self) -> None:
                 super().__init__([("NRM", 1.0, 2.0, 3.0)])
                 self._events: list[CommunicationEvent] = []
+
+            def holder_status(self):
+                from rapid_main.holder_state import HolderStatus
+                return HolderStatus(True, True, summary="Holder below drift: |m| 0 emu → ignored; specimens use the average baseline\nMeasure at least 3 blocks")
 
             def read_squid(self):
                 self._events.extend((
@@ -929,7 +955,8 @@ class TestMeasurementWorkerPreflightTimeout(unittest.TestCase):
                         detail="counter axis=X latch_id=A-000001",
                     ),
                 ))
-                return super().read_squid()
+                return BracketedMeasurementBlock((0., 0., 0.), ((1., 2., 3.),) * 4,
+                    (.01, 0., 0.), holder_decision="ignored")
 
             def communication_events(self):
                 return tuple(self._events)
@@ -980,11 +1007,14 @@ class TestMeasurementWorkerPreflightTimeout(unittest.TestCase):
                 encoding="utf-8"
             )
 
+        self.assertIn("NRM: holder ignored (below drift); average baseline", transcript)
         self.assertEqual(transcript.count("\tSQUID-2G\tTX\tCOM7\tXSC\t"), 1)
         self.assertEqual(transcript.count("\tSQUID-2G\tRX\tCOM7\t12\t"), 1)
         self.assertEqual(transcript.count("\tVACUUM\tTX\tCOM8\t10MFF\t"), 1)
         self.assertEqual(transcript.count("\tVACUUM\tRX\tCOM8\tMOTOR-ON\t"), 1)
         self.assertIn("\tmeasurement-worker\tINFO\tTRANSCRIPT\t\tbundle initialized", transcript)
+        self.assertIn("\tmeasurement-worker\tINFO\tTRANSCRIPT\t\tHolder below drift: |m| 0 emu → ignored; specimens use the average baseline | Measure at least 3 blocks",
+                      transcript)
 
     def test_transport_recovery_records_are_retained_in_workflow_summary(self) -> None:
         class RecoveryEvidenceBackend(DeterministicBackend):

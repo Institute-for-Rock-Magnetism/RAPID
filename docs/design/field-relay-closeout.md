@@ -15,6 +15,14 @@ The [station wiring model](../../RapidPy/rapidpy_common/relay_wiring.py) convert
 
 DAC verification uses the drivers' acknowledgments. Digital readbacks are board indications. Neither measures contact position or residual coil current.
 
+## Direct relay identification (bench-untested)
+
+1. Keep amplifier drive disabled and the pulse/IRM supply off or disconnected. Stop sine capture, zero both DACs and select limited mode. Open **Relays → Relay Wiring Setup** in the tester, confirm isolation and arm **Raw relay test**.
+2. Watch each relay while commanding bit 0 through 5 individually LOW and HIGH. Compare the commanded and read-back words. Record which level engages the contact, assign its role and check **All released**. Unchecked lines use their saved off level during identification.
+3. Select **Save**, review the off and selection words, enter the operator name and complete both coil checks and every IRM and unused-line check. Verify **all released** on the relay box after saving.
+
+[The setup session](../../RapidPy/adwin_comms/adwin_comms/relay_wizard.py) holds the diagnostic lease through final verification and file replacement. It refuses pending work, an active IRM indication or unexpected output, nonzero DAC commands and running processes. It verifies both DAC zero acknowledgments without clearing the relays first. Each bit change passes through the current verified off word. Cancel, X and Esc restore the saved wiring. A failed final readback blocks publication. A failed recovery retains the existing unverified-close warning and pending journal. The separate pulse supply requires operator isolation.
+
 ## Exit paths
 
 | App and path | Before | After |

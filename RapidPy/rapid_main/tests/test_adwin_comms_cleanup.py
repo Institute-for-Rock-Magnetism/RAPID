@@ -6,8 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from PySide6.QtTest import QTest
-
 from adwin_comms import app as comms
 from rapidpy_common.adwin_af import AdwinBoardConfig, AdwinError
 from rapidpy_common.af_diagnostic_safety import station_profile
@@ -43,7 +41,8 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
     def wait_for(self, condition):
         deadline = time.monotonic() + 3
         while not condition() and time.monotonic() < deadline:
-            QTest.qWait(5)
+            self.app.processEvents()
+            time.sleep(.005)  # Yield the GIL to the Python worker between Qt events.
         self.assertTrue(condition(), "Tester worker failed to settle.")
 
     def make_window(self, *, startup=True):
@@ -232,6 +231,192 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
                 window._cleanup_selftest()
                 window._cleanup_worker()
                 self.ctrl.recover_safe_field.side_effect = None
+
+    def sine_fixture(self):
+        from tests.test_relay_wiring import FakeAdwin
+
+        wiring = RelayWiring(active_low=(0, 1)).confirmed_in_tester()
+        save_relay_wiring(wiring)
+        fake = FakeAdwin(AdwinBoardConfig.for_station())
+        fake.word = wiring.safe_off_word
+        ctrl = fake.controller
+        ctrl.boot_board = Mock()
+        ctrl.load_process = Mock()
+        ctrl.set_par, ctrl.set_fpar = Mock(), Mock()
+        ctrl.get_fpar = Mock(side_effect={6: .001, 7: 200.}.__getitem__)
+        ctrl.get_data_long = Mock(return_value=[32768, 33000])
+        fake.process_status.update({4: 7, 5: 12, 6: 12, 7: 0, 8: 1})
+        fake.dll.ADB_Stop.return_value = 0
+        ctrl.run_dense_loopback = Mock(wraps=ctrl.run_dense_loopback)
+        self.enterContext(patch.dict(os.environ, RAPID_AF_HISTORY_DISABLED="1"))
+        self.enterContext(patch("rapidpy_common.adwin_af.time", Mock(monotonic=time.monotonic)))
+        window = self.make_window(startup=False)
+        window._ctrl = ctrl
+        window._spin_amp.setValue(.5)
+        return window, fake, wiring
+
+    def test_loopback_coil_follows_complete_logical_readback_only(self):
+        window, fake, wiring = self.sine_fixture()
+        combo = window._combo_sig_coil
+        self.assertEqual([combo.itemText(i) for i in range(combo.count())],
+                         ["None (relays released)", "Axial AF", "Transverse AF"])
+        self.assertEqual(combo.currentData(), "off")
+        for logical, coil in [(3, "axial"), (5, "transverse"), (1, "off"), (7, "off"), (0, "off")]:
+            fake.word = wiring.physical_word(logical)
+            window._read_digout()
+            self.assertEqual(combo.currentData(), coil)
+            expected = wiring.safe_off_word if coil == "off" else fake.word
+            self.assertIn(f"0x{expected:02X}", window._lbl_sig_word.text())
+
+    def test_loopback_keeps_verified_coil_and_lease_across_ui_handoff_until_close(self):
+        window, fake, wiring = self.sine_fixture()
+        window._select_af_relay("axial")
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertEqual(window._combo_sig_coil.currentData(), "axial")
+        for run in range(2):
+            window._run_sig()
+            self.assertFalse(window._combo_sig_coil.isEnabled())
+            self.wait_for(lambda: not window._has_active_work())
+            self.assertEqual(window._lbl_sig_status.text(), "Done.", window._console.toPlainText())
+            self.assertTrue(window._combo_sig_coil.isEnabled())
+            self.assertEqual(fake.controller.run_dense_loopback.call_count, run + 1)
+            request = fake.controller.run_dense_loopback.call_args.args[0]
+            self.assertEqual(request.active_coil, "axial")
+            self.assertIsNone(request.diagnostic_ceiling_v)
+            self.assertEqual(fake.word, wiring.axial_word)
+            self.assertEqual(window._digout_state, wiring.axial_word)
+            self.assertEqual([b.isChecked() for b in window._relay_btns[:3]], [True, True, False])
+            self.assertEqual(fake.controller._dac_values, {1: 0., 2: 0.})
+            self.assertTrue(fake.controller.last_safe_field_recovery["outputs_zero_confirmed"])
+            self.assertTrue(window._outputs_owned())
+            self.assertEqual(self.store.pending()["plan"]["initial_request"]["request"]["active_coil"], "axial")
+            with self.assertRaises(comms.HardwareSafetyError), self.store.operation_lease():
+                self.fail("Coil held without a lease")
+        self.assertEqual(window._console.toPlainText().count(
+            "coil=axial written=0x00 readback=0x00 mode=amplifier_connected amplitude=0.5 V"), 2)
+        window.close()
+        self.wait_for(lambda: window._close_verified)
+        self.assertEqual(fake.word, wiring.safe_off_word)
+        self.assertIsNone(self.store.pending())
+
+    def test_loopback_clean_stop_holds_but_failed_stop_releases(self):
+        window, fake, wiring = self.sine_fixture()
+        entered, resume = threading.Event(), threading.Event()
+
+        def start(*args):
+            entered.set()
+            resume.wait(3)
+            return 0
+
+        fake.dll.ADB_Start.side_effect = start
+        for code in (0, 9):
+            fake.dll.ADB_Stop.return_value = code
+            entered.clear()
+            resume.clear()
+            window._combo_sig_coil.setCurrentIndex(2)
+            window._run_sig()
+            try:
+                self.wait_for(entered.is_set)
+                self.assertFalse(window._combo_sig_coil.isEnabled())
+                window._stop_sig()
+            finally:
+                resume.set()
+            self.wait_for(lambda: not window._has_active_work())
+            self.assertEqual(window._lbl_sig_status.text(), "Stopped." if code == 0 else "Error.")
+            self.assertEqual(window._outputs_owned(), code == 0)
+            self.assertEqual(fake.word, wiring.transverse_word if code == 0 else wiring.safe_off_word)
+            self.assertEqual(window._digout_state, fake.word)
+            self.assertEqual(fake.controller._dac_values, {1: 0., 2: 0.})
+        self.assertIsNone(self.store.pending())
+
+    def test_loopback_post_capture_mismatch_or_zero_failure_runs_full_cutoff(self):
+        window, fake, wiring = self.sine_fixture()
+        recover = fake.controller.recover_safe_field
+        for fault in ("readback", "zero"):
+            def cleanup(*, clear_relays=True):
+                result = recover(clear_relays=clear_relays)
+                if not clear_relays:
+                    if fault == "readback":
+                        fake.word = wiring.transverse_word
+                    else:
+                        fake.controller.last_safe_field_recovery["outputs_zero_confirmed"] = False
+                return result
+
+            fake.controller.recover_safe_field = Mock(side_effect=cleanup)
+            window._combo_sig_coil.setCurrentIndex(1)
+            window._run_sig()
+            self.wait_for(lambda: not window._has_active_work())
+            self.assertEqual(window._lbl_sig_status.text(), "Error.")
+            self.assertFalse(window._outputs_owned())
+            self.assertTrue(fake.controller.last_safe_field_recovery["safe_state_confirmed"])
+            self.assertEqual(fake.word, wiring.safe_off_word)
+            self.assertFalse(any(b.isChecked() for b in window._relay_btns))
+            self.assertIsNone(self.store.pending())
+
+    def test_loopback_failed_capture_and_failed_release_keep_recovery_pending(self):
+        window, fake, wiring = self.sine_fixture()
+
+        def fail_capture(*args):
+            fake.dll.Get_Digout.side_effect = lambda device: wiring.axial_word
+            raise AdwinError("Capture failed")
+
+        fake.controller.get_data_long.side_effect = fail_capture
+        window._combo_sig_coil.setCurrentIndex(1)
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertFalse(window._booted)
+        self.assertFalse(window._btn_run_sig.isEnabled())
+        self.assertFalse(window._outputs_owned())
+        self.assertEqual(fake.word, wiring.safe_off_word)
+        self.assertEqual(window._digout_state, wiring.axial_word)
+        self.assertIsNotNone(self.store.pending())
+        fake.dll.Get_Digout.side_effect = lambda device: fake.word
+
+    def test_loopback_refuses_excess_coil_ramp_before_process_start(self):
+        window, fake, wiring = self.sine_fixture()
+        fake.controller.limits.trans_ramp_max = .25
+        window._combo_sig_coil.setCurrentIndex(2)
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertIn("configured ramp limit", window._console.toPlainText())
+        fake.controller.boot_board.assert_not_called()
+        fake.dll.ADB_Start.assert_not_called()
+        self.assertEqual(fake.word, wiring.safe_off_word)
+        self.assertIsNone(self.store.pending())
+
+    def test_loopback_full_range_forces_none_and_coil_limit_cannot_be_bypassed(self):
+        window, fake, wiring = self.sine_fixture()
+        window._combo_sig_coil.setCurrentIndex(1)
+        self.assertEqual(window._spin_amp.maximum(), .8)
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertEqual(fake.word, wiring.axial_word)
+        fake.controller.run_dense_loopback.reset_mock()
+        window._spin_drive_limit.setValue(.4)
+        self.assertEqual(window._spin_amp.maximum(), .4)
+        with patch.object(window, "_confirm_full_range", return_value=True):
+            window._combo_drive_mode.setCurrentIndex(1)
+        self.assertEqual(window._drive_mode, comms.LIMITED_MODE)
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertEqual(fake.word, wiring.safe_off_word)
+        self.assertIsNone(self.store.pending())
+        self.assertFalse(window._combo_sig_coil.isEnabled())
+        self.assertEqual(window._combo_sig_coil.currentData(), "off")
+        window._spin_amp.setValue(2.)
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertEqual(window._lbl_sig_status.text(), "Done.")
+        self.assertEqual(fake.controller.run_dense_loopback.call_args.args[0].active_coil, "off")
+        self.assertEqual(fake.word, wiring.safe_off_word)
+        self.assertIsNone(self.store.pending())
+        for mode, volts in [(comms.FULL_RANGE_MODE, .1), (comms.LIMITED_MODE, .81)]:
+            worker = comms.SineLoopbackWorker(fake.controller, 5, volts, 1, 1000, 1, 1,
+                                             active_coil="axial", drive_mode=mode, drive_limit_v=9.999)
+            failures = []
+            worker.failed.connect(failures.append)
+            worker.run()
+            self.assertTrue(failures)
+        fake.controller.run_dense_loopback.assert_called_once()
 
     def test_manual_commands_share_ownership_until_all_outputs_are_off(self):
         window = self.make_window(startup=False)

@@ -69,8 +69,9 @@ class Motor:
             return int(self.rig.top)
         return int(bit != self.edge)
 
-    def set_torques(self, axis, *percent):
+    def set_torques(self, axis, *percent, check_reply=True):
         self.rig.__dict__.setdefault("torques", []).append((axis.motor_id, percent))
+        return "# 10 0095"
 
     def halt(self, axis):
         self.rig.halts.append(axis.motor_id)

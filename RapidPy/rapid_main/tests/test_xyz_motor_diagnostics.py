@@ -63,11 +63,20 @@ class MotorDiagnosticsTests(GuiRig, unittest.TestCase):
             if port != lift:
                 self.assertFalse(any(" 149 " in line for line in lines), port)
 
-    def test_refused_lift_torque_fails_connect_and_releases_ports(self):
+    def test_lift_torque_is_sent_before_the_first_lift_read_like_vb6(self):
+        self.c.connect()
+        lift = self.c.motors.clients[self.c.station.axes["z"].port]._serial
+        lines = [w.decode().strip() for w in lift.writes]
+        first_149 = next(i for i, line in enumerate(lines) if " 149 " in line)
+        self.assertEqual(lines[:first_149], ["@255 173 416"])
+
+    def test_refused_lift_torque_is_reported_but_connect_continues_like_vb6(self):
+        notes = []
+        self.c.home_trace = notes.append
         with patch.object(_Wire, "refuse_torque", True):
-            with self.assertRaisesRegex(HardwareError, "149.*NAK"):
-                self.c.connect()
-        self.assertFalse(self.c.motors.bound)
+            self.c.connect()
+        self.assertTrue(self.c.motors.bound)
+        self.assertTrue(any("lift torque" in note and "refused" in note for note in notes), notes)
 
     def test_status_disarmed_reads_only_and_survives_one_failed_word(self):
         w = self.window()

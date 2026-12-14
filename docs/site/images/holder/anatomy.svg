@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 534" width="720" height="534" role="img">
+<title>Anatomy of one holder   ·   JP1</title><desc>8 Dec 2026   /   14:45:57     •     raw SQUID units (×10⁻³)</desc>
+<style>
+svg { color: #1A1A1A; font-family: Arial, sans-serif; }
+text { fill: currentColor; }
+.paper { fill: #FFFFFF; }
+.muted { color: #555; }
+.accent { color: #7B1628; }
+.second { color: #2E7D32; }
+.gold { color: #FFCD34; }
+.grid { color: #555; opacity: .22; }
+@media (prefers-color-scheme: dark) {
+  svg { color: #F5F0E8; }
+  .paper { fill: #1A1A1A; }
+  .muted, .grid { color: #EBE4D4; }
+  .accent { color: #FFE07A; }
+  .second { color: #E8F5E9; }
+}
+</style><rect class="paper" width="100%" height="100%"/>
+<text x="24.00" y="33.00" class="" font-size="21" font-weight="700" text-anchor="start">Anatomy of one holder   ·   JP1</text>
+<text x="24.00" y="57.00" class="muted" font-size="15" font-weight="400" text-anchor="start">8 Dec 2026   /   14:45:57     •     raw SQUID units (×10⁻³)</text>
+<text x="24.00" y="92.00" class="" font-size="16" font-weight="700" text-anchor="start">Instrument XY</text>
+<text x="324.00" y="92.00" class="" font-size="16" font-weight="700" text-anchor="start">XY amplitude</text>
+<path d="M147.00 109.00L147.00 291.00" class="muted" stroke="currentColor" stroke-width="1"/>
+<path d="M40.00 200.00L253.00 200.00" class="muted" stroke="currentColor" stroke-width="1"/>
+<text x="260.00" y="205.00" class="" font-size="15" font-weight="400" text-anchor="start">X</text>
+<text x="157.00" y="121.00" class="" font-size="15" font-weight="400" text-anchor="start">Y</text>
+<path d="M147.00 200.00L81.38 243.04" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M81.38 243.04L91.29 241.74" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M81.38 243.04L86.52 234.46" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<text x="66.38" y="252.04" class="accent" font-size="16" font-weight="700" text-anchor="middle">1</text>
+<path d="M147.00 200.00L178.47 212.99" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M178.47 212.99L171.80 205.54" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M178.47 212.99L168.48 213.58" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<text x="193.47" y="224.99" class="accent" font-size="16" font-weight="700" text-anchor="middle">2</text>
+<path d="M147.00 200.00L145.12 130.16" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M145.12 130.16L141.01 139.28" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M145.12 130.16L149.71 139.04" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<text x="132.12" y="127.16" class="accent" font-size="16" font-weight="700" text-anchor="middle">3</text>
+<path d="M147.00 200.00L68.74 169.14" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M68.74 169.14L75.52 176.49" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<path d="M68.74 169.14L78.71 168.40" class="accent" stroke="currentColor" stroke-width="2.5"/>
+<text x="53.74" y="165.14" class="accent" font-size="16" font-weight="700" text-anchor="middle">4</text>
+<path d="M200.00 274.00L259.00 274.00" class="muted" stroke="currentColor" stroke-width="2"/>
+<text x="230.00" y="266.00" class="muted" font-size="14" font-weight="400" text-anchor="middle">1.0</text>
+<text x="324.00" y="135.00" class="muted" font-size="16" font-weight="400" text-anchor="start">c₀    Fixed</text>
+<rect x="454.00" y="121.00" width="81.64" height="18.00" class="muted" opacity="1" fill="currentColor"/>
+<text x="691.00" y="135.00" class="muted" font-size="16" font-weight="700" text-anchor="end">0.520</text>
+<text x="324.00" y="179.00" class="accent" font-size="16" font-weight="700" text-anchor="start">c₊₁  With rod</text>
+<rect x="454.00" y="165.00" width="164.48" height="18.00" class="accent" opacity="1" fill="currentColor"/>
+<text x="691.00" y="179.00" class="accent" font-size="16" font-weight="700" text-anchor="end">1.048</text>
+<text x="324.00" y="223.00" class="muted" font-size="16" font-weight="400" text-anchor="start">c₋₁  Reverse</text>
+<rect x="454.00" y="209.00" width="13.40" height="18.00" class="muted" opacity="1" fill="currentColor"/>
+<text x="691.00" y="223.00" class="muted" font-size="16" font-weight="700" text-anchor="end">0.085</text>
+<text x="324.00" y="267.00" class="muted" font-size="16" font-weight="400" text-anchor="start">c₂    Two-fold</text>
+<rect x="454.00" y="253.00" width="15.00" height="18.00" class="muted" opacity="1" fill="currentColor"/>
+<text x="691.00" y="267.00" class="muted" font-size="16" font-weight="700" text-anchor="end">0.096</text>
+<path d="M24.00 304.00L696.00 304.00" class="grid" stroke="currentColor" stroke-width="1"/>
+<text x="24.00" y="333.00" class="" font-size="16" font-weight="700" text-anchor="start">Z by position</text>
+<rect x="185.00" y="321.00" width="14.00" height="14.00" class="accent" opacity="1" fill="currentColor"/>
+<text x="207.00" y="333.00" class="" font-size="15" font-weight="400" text-anchor="start">14:45:57</text>
+<circle cx="316.00" cy="328.00" r="5" class="second" fill="currentColor"/>
+<text x="328.00" y="333.00" class="" font-size="15" font-weight="400" text-anchor="start">14:50:05</text>
+<path d="M439.00 328.00L471.00 328.00" class="" stroke="currentColor" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="481.00" y="333.00" class="" font-size="15" font-weight="400" text-anchor="start">−2.8 × (1 − i/5)</text>
+<path d="M67.00 371.00L683.00 371.00" class="muted" stroke="currentColor" stroke-width="1"/>
+<text x="54.00" y="376.00" class="" font-size="15" font-weight="400" text-anchor="end">0</text>
+<path d="M67.00 423.00L683.00 423.00" class="grid" stroke="currentColor" stroke-width="1"/>
+<text x="54.00" y="428.00" class="" font-size="15" font-weight="400" text-anchor="end">-1</text>
+<path d="M67.00 475.00L683.00 475.00" class="grid" stroke="currentColor" stroke-width="1"/>
+<text x="54.00" y="480.00" class="" font-size="15" font-weight="400" text-anchor="end">-2</text>
+<rect x="122.00" y="371.00" width="56.00" height="115.44" class="accent" opacity="0.62" fill="currentColor"/>
+<circle cx="150.00" cy="356.74" r="5" class="second" fill="currentColor"/>
+<text x="150.00" y="518.00" class="" font-size="15" font-weight="400" text-anchor="middle">Pos. 1</text>
+<rect x="272.00" y="371.00" width="56.00" height="90.06" class="accent" opacity="0.62" fill="currentColor"/>
+<circle cx="300.00" cy="359.87" r="5" class="second" fill="currentColor"/>
+<text x="300.00" y="518.00" class="" font-size="15" font-weight="400" text-anchor="middle">Pos. 2</text>
+<rect x="422.00" y="371.00" width="56.00" height="66.41" class="accent" opacity="0.62" fill="currentColor"/>
+<circle cx="450.00" cy="371.70" r="5" class="second" fill="currentColor"/>
+<text x="450.00" y="518.00" class="" font-size="15" font-weight="400" text-anchor="middle">Pos. 3</text>
+<rect x="572.00" y="371.00" width="56.00" height="36.68" class="accent" opacity="0.62" fill="currentColor"/>
+<circle cx="600.00" cy="374.83" r="5" class="second" fill="currentColor"/>
+<text x="600.00" y="518.00" class="" font-size="15" font-weight="400" text-anchor="middle">Pos. 4</text>
+<path d="M150.00 487.48L600.00 400.12" class="" stroke="currentColor" stroke-width="2.5" stroke-dasharray="6 4"/>
+</svg>

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 386" width="720" height="386" role="img">
+<title>Which signals turn with the rod?</title><desc>Ratio to |c₊₁|   ·   dimensionless, log scale   ·   1 means equal amplitude</desc>
+<style>
+svg { color: #1A1A1A; font-family: Arial, sans-serif; }
+text { fill: currentColor; }
+.paper { fill: #FFFFFF; }
+.muted { color: #555; }
+.accent { color: #7B1628; }
+.second { color: #2E7D32; }
+.gold { color: #FFCD34; }
+.grid { color: #555; opacity: .22; }
+@media (prefers-color-scheme: dark) {
+  svg { color: #F5F0E8; }
+  .paper { fill: #1A1A1A; }
+  .muted, .grid { color: #EBE4D4; }
+  .accent { color: #FFE07A; }
+  .second { color: #E8F5E9; }
+}
+</style><rect class="paper" width="100%" height="100%"/>
+<text x="24.00" y="33.00" class="" font-size="21" font-weight="700" text-anchor="start">Which signals turn with the rod?</text>
+<text x="24.00" y="57.00" class="muted" font-size="15" font-weight="400" text-anchor="start">Ratio to |c₊₁|   ·   dimensionless, log scale   ·   1 means equal amplitude</text>
+<path d="M205.00 80.00L205.00 324.00" class="grid" stroke="currentColor" stroke-width="1"/>
+<text x="205.00" y="344.00" class="muted" font-size="14" font-weight="400" text-anchor="middle">0.001</text>
+<path d="M310.00 80.00L310.00 324.00" class="grid" stroke="currentColor" stroke-width="1"/>
+<text x="310.00" y="344.00" class="muted" font-size="14" font-weight="400" text-anchor="middle">0.01</text>
+<path d="M415.00 80.00L415.00 324.00" class="grid" stroke="currentColor" stroke-width="1"/>
+<text x="415.00" y="344.00" class="muted" font-size="14" font-weight="400" text-anchor="middle">0.1</text>
+<path d="M520.00 80.00L520.00 324.00" class="muted" stroke="currentColor" stroke-width="1"/>
+<text x="520.00" y="344.00" class="muted" font-size="14" font-weight="400" text-anchor="middle">1</text>
+<path d="M625.00 80.00L625.00 324.00" class="grid" stroke="currentColor" stroke-width="1"/>
+<text x="625.00" y="344.00" class="muted" font-size="14" font-weight="400" text-anchor="middle">10</text>
+<text x="698.00" y="84.00" class="muted" font-size="14" font-weight="400" text-anchor="end">Median</text>
+<text x="22.00" y="126.00" class="" font-size="16" font-weight="700" text-anchor="start">Reverse</text>
+<text x="119.00" y="111.00" class="second" font-size="15" font-weight="400" text-anchor="start">Strong</text>
+<path d="M236.14 106.00L345.49 106.00" class="second" stroke="currentColor" stroke-width="2"/>
+<rect x="258.72" y="98.00" width="58.87" height="16.00" class="second" opacity="0.36" fill="currentColor"/>
+<path d="M288.53 96.00L288.53 116.00" class="second" stroke="currentColor" stroke-width="4"/>
+<text x="698.00" y="111.00" class="second" font-size="15" font-weight="700" text-anchor="end">0.0062</text>
+<text x="119.00" y="141.00" class="accent" font-size="15" font-weight="400" text-anchor="start">Holder</text>
+<path d="M378.22 136.00L520.59 136.00" class="accent" stroke="currentColor" stroke-width="2"/>
+<rect x="416.62" y="128.00" width="81.11" height="16.00" class="accent" opacity="0.36" fill="currentColor"/>
+<path d="M461.60 126.00L461.60 146.00" class="accent" stroke="currentColor" stroke-width="4"/>
+<text x="698.00" y="141.00" class="accent" font-size="15" font-weight="700" text-anchor="end">0.2778</text>
+<text x="22.00" y="212.00" class="" font-size="16" font-weight="700" text-anchor="start">Two-fold</text>
+<text x="119.00" y="197.00" class="second" font-size="15" font-weight="400" text-anchor="start">Strong</text>
+<path d="M214.98 192.00L334.87 192.00" class="second" stroke="currentColor" stroke-width="2"/>
+<rect x="246.52" y="184.00" width="61.06" height="16.00" class="second" opacity="0.36" fill="currentColor"/>
+<path d="M281.09 182.00L281.09 202.00" class="second" stroke="currentColor" stroke-width="4"/>
+<text x="698.00" y="197.00" class="second" font-size="15" font-weight="700" text-anchor="end">0.0053</text>
+<text x="119.00" y="227.00" class="accent" font-size="15" font-weight="400" text-anchor="start">Holder</text>
+<path d="M372.26 222.00L504.78 222.00" class="accent" stroke="currentColor" stroke-width="2"/>
+<rect x="406.05" y="214.00" width="73.25" height="16.00" class="accent" opacity="0.36" fill="currentColor"/>
+<path d="M447.16 212.00L447.16 232.00" class="accent" stroke="currentColor" stroke-width="4"/>
+<text x="698.00" y="227.00" class="accent" font-size="15" font-weight="700" text-anchor="end">0.2024</text>
+<text x="22.00" y="298.00" class="" font-size="16" font-weight="700" text-anchor="start">Z range</text>
+<text x="119.00" y="283.00" class="second" font-size="15" font-weight="400" text-anchor="start">Strong</text>
+<path d="M309.08 278.00L391.60 278.00" class="second" stroke="currentColor" stroke-width="2"/>
+<rect x="327.09" y="270.00" width="38.07" height="16.00" class="second" opacity="0.36" fill="currentColor"/>
+<path d="M343.53 268.00L343.53 288.00" class="second" stroke="currentColor" stroke-width="4"/>
+<text x="698.00" y="283.00" class="second" font-size="15" font-weight="700" text-anchor="end">0.0209</text>
+<text x="119.00" y="313.00" class="accent" font-size="15" font-weight="400" text-anchor="start">Holder</text>
+<path d="M414.79 308.00L558.10 308.00" class="accent" stroke="currentColor" stroke-width="2"/>
+<rect x="451.52" y="300.00" width="72.12" height="16.00" class="accent" opacity="0.36" fill="currentColor"/>
+<path d="M488.19 298.00L488.19 318.00" class="accent" stroke="currentColor" stroke-width="4"/>
+<text x="698.00" y="313.00" class="accent" font-size="15" font-weight="700" text-anchor="end">0.4978</text>
+<text x="24.00" y="373.00" class="" font-size="15" font-weight="400" text-anchor="start">Lines span the 10th–90th percentiles. Boxes show the middle 50%. Ticks mark medians.</text>
+</svg>

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Holder correction: what changed from VB6 | RapidPy</title>
+  <meta name="description" content="See how baseline drift enters RAPID holder measurements and how the new correction affects two weak JP1 specimens." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --maroon: #7B1628;
+      --maroon-dark: #5A0F1C;
+      --gold: #FFCD34;
+      --gold-light: #FFE07A;
+      --cream: #F5F0E8;
+      --cream-dark: #EBE4D4;
+      --text: #1A1A1A;
+      --text-muted: #555;
+      --white: #FFFFFF;
+      --radius-md: 16px;
+    }
+    body { margin: 0; background: var(--white); color: var(--text); font: 1rem/1.7 Inter, system-ui, sans-serif; }
+    a { color: var(--maroon); text-underline-offset: .2em; }
+    a:hover { text-decoration-thickness: 2px; }
+    nav, .nav-logo, .nav-links, footer { display: flex; align-items: center; gap: 1.6rem; }
+    nav, footer { justify-content: space-between; padding: 0 clamp(1rem, 5vw, 4rem); font-size: .9rem; }
+    nav { min-height: 64px; background: var(--white); position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--cream-dark); }
+    .nav-logo { font-weight: 700; font-size: 1.15rem; gap: 10px; text-decoration: none; }
+    .nav-logo-badge { color: var(--gold); background: var(--maroon); font-size: .7rem; font-weight: 800; letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; }
+    .nav-links { list-style: none; padding: 0; }
+    .nav-links a { color: var(--text-muted); font-weight: 500; text-decoration: none; }
+    .nav-links a:hover { color: var(--maroon); }
+    .hero, footer { background: linear-gradient(135deg, var(--maroon-dark), var(--maroon) 55%, #9E2040); color: white; }
+    .hero { padding: clamp(2.5rem, 7vw, 5rem) 0; }
+    .hero-content, main { width: min(100% - 2.5rem, 784px); margin: auto; }
+    .hero-eyebrow, .section-eyebrow { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; }
+    .hero-eyebrow, .hero a, footer a { color: var(--gold-light); }
+    h1, h2 { letter-spacing: -.03em; line-height: 1.12; margin: .6rem 0 1.2rem; text-wrap: balance; }
+    h1 { font-size: clamp(2.2rem, 6vw, 4rem); font-weight: 800; }
+    h1 span { color: var(--gold-light); }
+    .hero p { font-size: 1.13rem; max-width: 64ch; }
+    section { padding: 3rem 0; border-bottom: 1px solid var(--cream-dark); scroll-margin-top: 64px; }
+    h2 { font-size: clamp(1.65rem, 4vw, 2.25rem); }
+    .section-eyebrow { color: var(--maroon); }
+    figure { margin: 1.75rem 0; border-radius: var(--radius-md); border: 1px solid var(--cream-dark); overflow: hidden; }
+    figure a { display: block; overflow-x: auto; background: var(--white); }
+    figure a:focus-visible { outline-offset: -3px; }
+    img { display: block; width: 100%; min-width: 620px; height: auto; margin: auto; }
+    figcaption, .note { background: var(--cream); padding: 1rem 1.4rem; font-size: .95rem; }
+    figcaption, .sources { color: var(--text-muted); }
+    .note { border-left: 4px solid var(--gold); }
+    code { font: .9em 'JetBrains Mono', monospace; overflow-wrap: anywhere; }
+    li + li { margin-top: .65rem; }
+    .nav-links li { margin: 0; }
+    footer { padding-block: 2rem; flex-wrap: wrap; }
+    @media (max-width: 740px) {
+      .nav-links li:not(:last-child) { display: none; }
+      section { padding: 2rem 0; }
+      figure { margin-inline: -.6rem; }
+    }
+    @media (max-width: 640px) {
+      figure a::before { content: "Scroll across or tap to enlarge →"; display: block; padding: .65rem 1rem 0; font-size: .85rem; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { color-scheme: dark; --white: #1A1A1A; --text: #F5F0E8; --text-muted: #EBE4D4; --cream: #292425; --cream-dark: #514749; }
+      a, .nav-links a:hover, .section-eyebrow { color: var(--gold-light); }
+    }
+  </style>
+</head>
+<body>
+  <nav aria-label="Main">
+    <a class="nav-logo" href="index.html"><span class="nav-logo-badge">RAPID</span>RapidPy</a>
+    <ul class="nav-links">
+      <li><a href="index.html#manuals-transition">Manuals</a></li>
+      <li><a href="index.html#modules">Modules</a></li>
+      <li><a href="architecture.html">System map ↗</a></li>
+      <li><a href="apps/index.html#rapid-v4-main-shell">RAPID main</a></li>
+    </ul>
+  </nav>
+  <header class="hero">
+    <div class="hero-content">
+      <div class="hero-eyebrow">RAPID main &nbsp; / &nbsp; Live measurement</div>
+      <h1>Holder correction: <span>what changed from VB6</span></h1>
+      <p>On a weak specimen, subtracting a noisy empty-holder measurement can turn the apparent direction by more than 90°. RapidPy now checks whether the holder signal clears the baseline drift.</p>
+      <strong>Implemented, bench-untested.</strong> The first baseline dry run is pending.
+      <p><a href="#rule">Read the log and settings ↓</a></p>
+    </div>
+  </header>
+  <main>
+    <section>
+      <div class="section-eyebrow">01 &nbsp; / &nbsp; The measurement</div>
+      <h2>One zero can affect many specimens</h2>
+      <p>VB6 measures the empty holder over several blocks. In each block, two zero readings bracket four quarter-turn positions. At position <em>i</em>, VB6 subtracts a baseline weighted by how far the reading is from each zero.</p>
+      <figure>
+        <a href="images/holder/block.svg"><img src="images/holder/block.svg" alt="Z1, four readings from 0 to 270 degrees, then Z2. The influence of Z1 decreases with every turn." /></a>
+        <figcaption>A first zero that reads too high leaves a negative error. Its size drops from 80% of the initial error to 20% by the last position.</figcaption>
+      </figure>
+      <p>VB6 averages each position separately. It then subtracts those four vectors from every Up and Down specimen until the next holder measurement. RapidPy originally followed the same steps. A baseline error can therefore be reused as part of the holder correction.</p>
+    </section>
+    <section>
+      <div class="section-eyebrow">02 &nbsp; / &nbsp; Archive evidence</div>
+      <h2>Four minutes apart, the Z pattern changed</h2>
+      <p>In the JP1 records on 8 December 2026, the first correction has a strong slope along the rod axis. By the next specimen, all four Z readings are near zero.</p>
+      <figure>
+        <a href="images/holder/anatomy.svg"><img src="images/holder/anatomy.svg" loading="lazy" alt="JP1 holder XY vectors and amplitudes. At 14:45:57 Z rises from −2.22 to −0.71 in thousandths of a raw unit. At 14:50:05 it ranges from +0.27 to −0.07." /></a>
+        <figcaption>In <code>Iron_Formation/JP1-/TT 687.UP</code> the bars follow the pattern expected if the first zero was high by about 2.8 × 10⁻³. The archive lacks the original holder zeros. The dry run must test whether the first zero settles after the counter reset.</figcaption>
+      </figure>
+      <h2>The change is large compared with the holder</h2>
+      <p>Across 1,060 distinct installed corrections the median size was <strong>1.35 × 10⁻³</strong> raw SQUID units. For 846 consecutive pairs less than three hours apart, the median change was <strong>0.986 × 10⁻³</strong>. The median specimen zero drift was larger than either at <strong>3.32 × 10⁻³</strong>.</p>
+      <figure>
+        <a href="images/holder/repeatability.svg"><img src="images/holder/repeatability.svg" loading="lazy" alt="Holder sizes and short-interval changes through 2026 compared with the middle half of the zero drift distribution." /></a>
+        <figcaption>Each size averages four vector lengths. Each change averages the lengths of four position-by-position differences. The median change was 67% of the preceding size when calculated pair by pair. Raw ranges can differ between runs.</figcaption>
+      </figure>
+      <h2>A real moment turns with the rod</h2>
+      <p>XY should turn a quarter turn at each reading while Z stays constant. A fixed XY contribution can also occur. Separating the four rotation patterns shows which way the rod turns. In 10,798 of 10,802 strong blocks, the positive rotation (c₊₁) beats the reverse rotation.</p>
+      <figure>
+        <a href="images/holder/modes.svg"><img src="images/holder/modes.svg" loading="lazy" alt="Median reverse and two-fold amplitudes are about 28% and 20% of the turning component in holders and below 1% in strong specimens." /></a>
+        <figcaption>The two-fold part alternates every quarter turn. The Z range spans the highest and lowest readings. Both are much larger relative to the turning signal in holders, consistent with residual drift.</figcaption>
+      </figure>
+    </section>
+    <section id="rule">
+      <div class="section-eyebrow">03 &nbsp; / &nbsp; Operator settings</div>
+      <h2>When does RapidPy use the holder?</h2>
+      <p>RapidPy fits the turning XY part and mean Z of each holder block in the rod frame. The calibrated moment must exceed <strong>both</strong> limits in emu.</p>
+      <ul>
+        <li><code>holder_drift_factor</code> × the median change between the two zeros of each holder block. The default factor is 1.0.</li>
+        <li><code>holder_sigma_factor</code> × the uncertainty from scatter between holder blocks. The default factor is 3.</li>
+      </ul>
+      <p>Above both limits, RapidPy reduces the specimen with the interpolated baseline, converts the holder moment to the correct Up or Down frame and subtracts it in emu. This accounts for different SQUID ranges.</p>
+      <p class="note"><strong><code>holder ignored (below drift)</code></strong> means at least one limit was not exceeded. RapidPy used the mean of the specimen zeros at all four positions and skipped holder subtraction. The specimen was still reduced.</p>
+      <p>For comparison runs, set <code>holder_model = vb6_raw</code> to restore the exact VB6 per-position treatment.</p>
+    </section>
+    <section>
+      <div class="section-eyebrow">04 &nbsp; / &nbsp; Weak specimens</div>
+      <h2>Two Down measurements change direction</h2>
+      <p>We estimated the holder moment from saved H rows in <code>Iron_Formation/JP1-/TT 685.UP</code>. The original holder blocks are missing, so we used each specimen’s own zero drift as a proxy, assumed equal scales and omitted the scatter test.</p>
+      <figure>
+        <a href="images/holder/weak.svg"><img src="images/holder/weak.svg" loading="lazy" alt="For JP1-3b the two resulting vectors are 124.6 degrees apart. For JP1-4a they are 92.3 degrees apart." /></a>
+        <figcaption>Both drift estimates (2.38 and 3.93) exceed the fitted holder magnitude (1.92), in 10⁻³ raw SQUID units. Both examples switch to the mean zero and skip the holder. The angles show sensitivity to the rule. Neither direction is independently verified.</figcaption>
+      </figure>
+      <h2>What the dry run must check</h2>
+      <p>Repeat the holder across runs, check how the first zero settles after the counter reset and count how often the holder clears both limits.</p>
+      <div class="sources">
+        <p><strong>Archive scope.</strong> The 14 December 2026 snapshot covers 10,870 dated blocks since 1 January, including repeated exports. Each distinct four-vector holder counts once at first use. Strong blocks have either rotating amplitude at least 0.01 raw units before holder subtraction.</p>
+        <p><strong>Source guide.</strong> See <code>docs/holder-correction-evidence.md</code> and <code>tools/holder_evidence.py</code> in the RAPID repository. The original calculation is in <code>VB6/MeasurementBlock.cls</code>, <code>VB6/MeasurementBlocks.cls</code> and <code>VB6/modMeasure.bas</code>. For the Python reduction see <code>RapidPy/rapid_main/rapid_main/magnetometer.py</code>.</p>
+        <a href="architecture.html#view=measurement-path">Follow the measurement block in the system map ↗</a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>RAPID Lab · UC Berkeley / IRM Minnesota · GPLv3</span>
+    <a href="index.html">← Back to homepage</a>
+  </footer>
+</body>
+</html>

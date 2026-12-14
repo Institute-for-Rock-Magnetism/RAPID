@@ -151,7 +151,8 @@ class DCMotorOperationTests(unittest.TestCase):
         native.config.meas_pos = -97500
         native.read_position = Mock(return_value=-1000)
         native.check_internal_status = Mock(return_value=0)
-        native.move_motor = Mock()
+        # Both passes travel but miss the switch. A stall now fails immediately.
+        native.move_motor = Mock(side_effect=[MoveResult(195000, -500, True), MoveResult(195000, -100, True)])
         native.zero_target_pos = Mock()
         with self.assertRaisesRegex(HardwareError, 'did not hit switch'):
             native.home_to_top(self.backend._axes['Up/Down'])

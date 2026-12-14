@@ -38,6 +38,16 @@ You can disable any axis. Its row reads **Not configured**. With turn disabled, 
 4. For rotation, check the physical reference before selecting **Set turn zero** and confirming. This relabels the stationary encoder at its current orientation. It does not seek a physical index.
 5. Select a motion using the controls below. Disarm when finished. Arming and references are never restored from a saved layout.
 
+## If homing does nothing
+
+Keep motion disarmed while investigating. If you cannot confirm standstill, use **STOP ALL** and follow the station’s emergency procedure. Check motor power, the emergency stop (e-stop) state and the drive LEDs. Record any fault light or blink pattern. A working serial connection can still return positions when the motor has no drive power.
+
+While connected and idle, select **Motor status** in the header. It works without arming, including after a failed home. It only reads the drives and leaves faults and references unchanged. Use **Copy** in **Console** to save the trace and the status lines before disconnecting.
+
+Each axis line identifies the port and address. The hexadecimal polling and internal words come from commands 0 and 20. The switch labels use the [VB6 homing checks](../VB6/frmDCMotors.frm). Z top is hit when bit 4 is set. X negative and home are hit when bits 4 and 5 respectively are clear. Y uses bits 5 and 6 the same way. Compare the reported switches with the physical position. The other fields show actual and target counts, both velocity readings, position error and estimated torque in controller units. `n/a` means torque was unavailable. Save the raw words for drive-specific fault interpretation.
+
+During **Home** or **Home all**, `TX` shows what XYZ sent and `RX` shows the reply for the indicated axis. A reply starting with `!` is a refusal (NAK). A missing reply leaves command acceptance unknown. **Did not move** means the encoder changed by fewer than 20 counts during a search and the requested switch was still missing. XYZ reports the start and end counts, the move reply and both status words before ending the search. An unavailable word includes the read error. Check the cause and follow the fault or recovery banner before attempting another home.
+
 ## Read and control the twin
 
 The top strip keeps **STOP ALL**, the arming switch, connection, top switch and aligned slot visible. The header displays motion and reference status. Amber banners explain refusals and pending recovery. The motion card lists actual and target encoder counts and the reference state of each axis. Drag card headers or dividers to rearrange the workspace. **Reset layout** restores its default arrangement. Layout and window geometry are saved on close.

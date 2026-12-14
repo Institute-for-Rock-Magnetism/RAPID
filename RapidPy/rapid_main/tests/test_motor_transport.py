@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from rapidpy_common.hardware import HardwareError, MotorAxisConfig, MotorSerialClient
+from rapidpy_common.hardware import HardwareError, MotorAxisConfig, MotorSerialClient, MoveResult
 
 
 class _FakeSerial:
@@ -37,6 +37,101 @@ class MotorTransportEvidenceTests(unittest.TestCase):
         client._serial = serial
         client._port = "COM3"
         return client, serial, events
+
+    def test_motion_rejects_nak_and_missing_replies_before_position_reads(self):
+        axis = MotorAxisConfig("UpDown", 3, 16)
+        ack = b"@16 ACK 0000\r"
+        for raw in (b"! 10 0086 0004\r", b"", b" \r"):
+            with self.subTest(raw=raw):
+                client, serial, events = self._client([ack, ack, raw])
+                with self.assertRaises(HardwareError) as caught:
+                    client.move_motor(axis, 195000, 1000, stop_enable=-1, stop_condition=1)
+                message = str(caught.exception)
+                self.assertIn("UpDown", message)
+                self.assertIn("@16 134 195000 96637 1000 -1 1", message)
+                self.assertIn("! 10 0086 0004" if raw.startswith(b"!") else "no reply", message)
+                if not raw.strip():
+                    self.assertIn(repr(raw), message)
+                self.assertEqual(len(serial.writes), 3)
+                self.assertEqual(events[-1][1], raw.decode())
+
+    def test_relative_move_refusal_preserves_nak_and_never_waits(self):
+        client, serial, _ = self._client([b"# 10 0000 F000\r", b"ACK\r", b"! 10 0087 0002\r"])
+        with self.assertRaisesRegex(HardwareError, r"ChangerY.*@16 135 -300 483184 1000 -2 0.*! 10 0087 0002"):
+            client.move_motor(MotorAxisConfig("ChangerY", 4, 16), -300, 1000,
+                              stop_enable=-2, relative_mode=True)
+        self.assertEqual(len(serial.writes), 3)
+
+    def test_nak_code_cannot_become_a_switch_or_torque_value(self):
+        client, _, _ = self._client([b"! 10 0014 0010\r", b"! 10 000C 0004\r"])
+        axis = MotorAxisConfig("UpDown", 3, 16)
+        with self.assertRaisesRegex(HardwareError, "NAK"):
+            client.check_internal_status(axis, 4)
+        with self.assertRaisesRegex(HardwareError, "NAK"):
+            client.read_registers(axis, (9,))
+
+    def test_poll_or_clear_nak_prevents_move(self):
+        for replies in ([b"! 10 0000 0001\r"], [b"# 10 0000 1234\r", b"! 10 0001 0004\r"]):
+            client, serial, _ = self._client(replies)
+            with self.assertRaisesRegex(HardwareError, "NAK"):
+                client.move_motor(MotorAxisConfig("X", 1, 16), -1000, 1000, relative_mode=True)
+            self.assertEqual(len(serial.writes), len(replies))
+
+    def test_stop_halt_and_zero_log_replies_without_changing_behavior(self):
+        axis = MotorAxisConfig("X", 1, 16)
+        nak = b"! 10 0000 0004\r"
+        client, serial, _ = self._client([nak, nak, nak, b"# 10 000C 0000 0001\r"])
+        with self.assertLogs("rapidpy_common.hardware", "DEBUG") as log:
+            self.assertEqual(client.stop(axis), nak.decode().strip())
+            self.assertEqual(client.halt(axis), nak.decode().strip())
+            self.assertIsNone(client.zero_target_pos(axis))
+        self.assertEqual(sum("! 10 0000 0004" in item for item in log.output), 3)
+        self.assertEqual(serial.writes, [b"@16 3 0\r\n", b"@16 2\r\n", b"@16 145\r\n", b"@16 12 1\r\n"])
+
+    def _home_client(self, hit):
+        start = b"# 10 000C 0000 0009\r"
+        released = b"# 10 0014 0000\r"
+        switch = b"# 10 0014 0010\r" if hit else released
+        ack = b"@16 ACK 0000\r"
+        tail = [switch, start, ack, start] if hit else [b"# 10 0000 A502\r", b"# 10 0014 0040\r"]
+        client, serial, _ = self._client([
+            released, start, ack, ack, b"# 10 0086\r",
+            start, start, start, ack, start, switch, *tail,
+        ])
+        client.config.meas_pos = -97500
+        return client, serial
+
+    @mock.patch("rapidpy_common.hardware.time.sleep", return_value=None)
+    def test_stalled_lift_reports_move_reply_and_both_words_without_retry(self, _sleep):
+        client, serial = self._home_client(hit=False)
+        with self.assertRaises(HardwareError) as caught:
+            client.home_to_top(MotorAxisConfig("UpDown", 3, 16))
+        self.assertEqual(str(caught.exception),
+                         "Lift did not move (start 9, end 9). Motor replied # 10 0086; "
+                         "polling status 0xA502; internal status 0x0040.")
+        self.assertEqual(serial.writes[-2:], [b"@16 0\r\n", b"@16 20\r\n"])
+        self.assertEqual(sum(b" 134 " in command for command in serial.writes), 1)
+        self.assertNotIn(b"@16 145\r\n", serial.writes)
+
+    @mock.patch("rapidpy_common.hardware.time.sleep", return_value=None)
+    def test_short_lift_travel_with_switch_preserves_successful_wire_sequence(self, _sleep):
+        client, serial = self._home_client(hit=True)
+        self.assertTrue(client.home_to_top(MotorAxisConfig("UpDown", 3, 16)).success)
+        self.assertEqual([line.decode().strip() for line in serial.writes], [
+            "@16 20", "@16 12 1", "@16 0", "@16 1 65535", "@16 134 195000 96637 4000000 -1 1",
+            "@16 12 1", "@16 12 1", "@16 12 1", "@16 3 0", "@16 12 1",
+            "@16 20", "@16 20", "@16 12 1", "@16 145", "@16 12 1",
+        ])
+
+    def test_stalled_slow_retry_keeps_first_read_failure_and_second_word(self):
+        client, serial, _ = self._client([b"! 10 0000 0004\r", b"@16 ACK 0040\r"])
+        client.check_internal_status = mock.Mock(return_value=0)
+        client.read_position = mock.Mock(return_value=0)
+        client.move_motor = mock.Mock(side_effect=[
+            MoveResult(100, 20, True, "ACK"), MoveResult(100, 39, True, "# 10 0086")])
+        with self.assertRaisesRegex(HardwareError, r"start 20, end 39.*# 10 0086.*unavailable.*! 10.*0x0040"):
+            client.home_to_top(MotorAxisConfig("UpDown", 3, 16))
+        self.assertEqual(len(serial.writes), 2)
 
     def test_query_records_exact_command_and_cr_terminated_reply(self) -> None:
         client, serial, events = self._client([b"@1 ACK 0000\r"])

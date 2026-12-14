@@ -849,6 +849,7 @@
         ],
         launch: "conda activate paleomag\npython RapidPy/system_shell/main.py",
         notes: [
+          "<strong>RAPID main measurement · implemented, bench-untested.</strong> The first baseline dry run is pending. In rapid-main, the log entry <code>holder ignored (below drift)</code> means the reduction used the mean of the two zeros and skipped holder subtraction. <a href='../holder-correction.html'>See the holder correction evidence and comparison settings</a>.",
           "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> In rapid-main, startup attempts only Clean Coils and DC Motors recovery, using connected backends in Hardware mode while idle. Follow the banner to the named app or panel. Queue and treatment recovery require operator action. A pending RAPID record can prompt for Retry, Close anyway or Cancel on shutdown. After Close anyway, have the station operator verify outputs before use. In System Shell, select Open on the banner to launch the owning app.",
           "For integrated diagnostics, install RapidPy and launch rapid-main. In Hardware mode with the station INI and MCC Universal Library for Windows, open Diagnostics → Vacuum and choose Release / all vacuum outputs OFF. Secure any specimen independently before release.",
           "<strong>Supervised tray NRM · simulated hardware only so far.</strong> In the reviewed rapid-main source, use Sample Queue → Run Queue. With both pulse axes disabled, no pulse relay board and no IRM role in confirmed wiring, a named operator can confirm supply isolation for each NRM-only run. Other queues still require native pulse cutoff. ARM and AF shutdown checks remain mandatory.",
@@ -863,6 +864,7 @@
         ],
         links: [
           ["App source folder", "RapidPy/system_shell", "https://github.com/duserzym/RAPID/tree/main/RapidPy/system_shell"],
+          ["Holder correction", "What changed from VB6 in RAPID main measurements", "../holder-correction.html"],
           ["README", "RapidPy/system_shell/README.md", "https://github.com/duserzym/RAPID/blob/main/RapidPy/system_shell/README.md"],
           ["MCC vacuum release and DAQ readback", "Operator instructions for rapid-main", "https://github.com/duserzym/RAPID/blob/main/docs/queue-vacuum-binding.md"],
           ["Supervised tray NRM bench plan", "Offline port setup, approvals and pickup checks", "https://github.com/duserzym/RAPID/blob/main/docs/monday-nrm-bench-plan-2026-12-14.md"],

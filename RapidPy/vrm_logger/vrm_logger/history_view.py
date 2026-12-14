@@ -264,10 +264,6 @@ class HistoryView(QtWidgets.QWidget):
         self._current_report: SessionReport | None = None
         self._fallback_summary_state: tuple[str, str, str, str | None, Path | None] | None = None
         self._collapsed_sections: set[str] = set()
-        self._plot_times: list[float] = []
-        self._plot_x: list[float] = []
-        self._plot_y: list[float] = []
-        self._plot_z: list[float] = []
 
         self._archiving = False
         self._archive_thread: threading.Thread | None = None
@@ -564,8 +560,8 @@ class HistoryView(QtWidgets.QWidget):
         self.plot_mode_overlay_btn = self.plot_panel.overlay_btn
         self.plot_auto_btn = self.plot_panel.auto_btn
 
-        plot_hdr.addWidget(self.plot_panel.auto_btn)
-        plot_hdr.addWidget(self.plot_panel.mode_toggle_frame)
+        for control in self.plot_panel.header_widgets():
+            plot_hdr.addWidget(control)
         plot_hdr.addWidget(self.unit_toggle_frame)
         plot_lay.addLayout(plot_hdr)
 
@@ -1057,11 +1053,6 @@ class HistoryView(QtWidgets.QWidget):
         self._fallback_summary_state = None
         self.copy_summary_btn.setEnabled(True)
 
-        self._plot_times = [float(row["time_s"]) for row in data.rows]
-        self._plot_x = [float(row["x_volts"]) - float(row["x_baseline_v"]) for row in data.rows]
-        self._plot_y = [float(row["y_volts"]) - float(row["y_baseline_v"]) for row in data.rows]
-        self._plot_z = [float(row["z_volts"]) - float(row["z_baseline_v"]) for row in data.rows]
-
         self._render_plot()
 
         if summary.status == "open/interrupted":
@@ -1072,10 +1063,7 @@ class HistoryView(QtWidgets.QWidget):
         self._render_summary()
 
     def _clear_plot(self) -> None:
-        self._plot_times.clear()
-        self._plot_x.clear()
-        self._plot_y.clear()
-        self._plot_z.clear()
+        self._selected_data = None
         self._render_plot()
 
     def _moment_calibration(self) -> tuple[float, float, float, float]:
@@ -1099,20 +1087,38 @@ class HistoryView(QtWidgets.QWidget):
     def _render_plot(self) -> None:
         unit = self.display_unit()
         self._using_current_calibration = False
-        xs, ys, zs = self._plot_x, self._plot_y, self._plot_z
+        rows = self._selected_data.rows if self._selected_data else []
+        times = [float(row["time_s"]) for row in rows]
+        factors = (1.0, 1.0, 1.0)
         if unit == "Moment":
-            if self._selected_data is not None:
+            if any(row["display_unit"] != unit for row in rows):
                 cx, cy, cz, rf = self._moment_calibration()
-                xs = [v * cx * rf for v in xs]
-                ys = [v * cy * rf for v in ys]
-                zs = [v * cz * rf for v in zs]
+                factors = (cx * rf, cy * rf, cz * rf)
             badge = "Moment - current calibration" if self._using_current_calibration else "Moment (emu)"
         else:
             badge = "Volts - Baseline (V)"
+
+        # Units can change during recording. Use the display columns directly
+        # for matching rows. To recover volts from moment, use raw - baseline
+        # rather than dividing by a possibly zero or changed calibration.
+        def components(axis: str, factor: float) -> list[float]:
+            display, volts, baseline = f"{axis}_display", f"{axis}_volts", f"{axis}_baseline_v"
+            values = []
+            for row in rows:
+                value = float(row[display])
+                if row["display_unit"] != unit and math.isfinite(value):
+                    if unit == "Moment":
+                        value *= factor
+                    else:
+                        value = float(row[volts]) - float(row[baseline])
+                values.append(value)
+            return values
+
+        xs, ys, zs = (components(axis, factor) for axis, factor in zip("xyz", factors))
         self.unit_badge.setText(badge)
         self.plot_panel.set_unit(unit)
         QtWidgets.QToolTip.hideText()
-        self.plot_panel.set_data(self._plot_times, xs, ys, zs, reset_view=True)
+        self.plot_panel.set_data(times, xs, ys, zs, reset_view=True)
 
     def _update_archive_button(self) -> None:
         if self._archiving:

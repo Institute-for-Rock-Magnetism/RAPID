@@ -302,6 +302,8 @@ Both axes zoom and pan together — they share the same ViewBox, so panning the 
 
 All three traces update in real time as each sample arrives. The view auto-ranges on both X and Y to keep all data visible.
 
+Select **Total |M|** in Live or History to show the magnitude √(X² + Y² + Z²) of the baseline-subtracted readings in the selected unit (V or emu). It appears in the live readouts and hover tooltip, with a teal trace on its own linked plot in **Separate axes** or on the shared plot in **Overlay**. Missing readings leave gaps. The toggle starts off and both views remember the last choice. You can switch it during logging without changing the recording or CSV columns.
+
 **Pan & Zoom:**
 - **Right-click + drag** — pan
 - **Scroll wheel** — zoom X and Y simultaneously

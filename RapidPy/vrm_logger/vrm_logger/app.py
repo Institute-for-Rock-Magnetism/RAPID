@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import sys
 import threading
 import time
@@ -608,6 +609,10 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.history_view.set_display_unit(self.display_unit())
         self.history_view.unit_combo.currentTextChanged.connect(self.set_display_unit)
+        live_total = self.plot_panel.total_btn
+        history_total = self.history_view.plot_panel.total_btn
+        live_total.toggled.connect(history_total.setChecked)
+        history_total.toggled.connect(live_total.setChecked)
         self._view_stack.addWidget(self.history_view)
         if self._simulated and self._persist_layout:
             # Practice launches must never read or overwrite live instrument settings.
@@ -1777,6 +1782,11 @@ class MainWindow(QtWidgets.QMainWindow):
     @QtCore.Slot(object)
     def _handle_sample(self, sample: MeasurementSample) -> None:
         unit = self.display_unit()
+        if None in (sample.x_volts, sample.y_volts, sample.z_volts):
+            sample = replace(sample, **{
+                axis: math.nan for axis in ("x_volts", "y_volts", "z_volts")
+                if getattr(sample, axis) is None
+            })
         # Subtract baseline (always in volts before any unit conversion)
         bx, by, bz = self._baseline_raw if self._baseline_raw else (0.0, 0.0, 0.0)
         x, y, z = sample.x_volts - bx, sample.y_volts - by, sample.z_volts - bz
@@ -1873,6 +1883,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._design_hooks.on_baseline_updated((xd, yd, zd), unit)
 
     def _on_mouse_moved(self, evt: tuple) -> None:
+        if hasattr(self, "plot_panel"):
+            self.plot_panel._on_mouse_moved(self.plot, evt)
+            return
         pos = evt[0]
         if not self.plot.sceneBoundingRect().contains(pos):
             QtWidgets.QToolTip.hideText()
@@ -2033,6 +2046,8 @@ def main() -> int:
         return 2
 
     app = QtWidgets.QApplication([sys.argv[0], *qt_args])
+    from rapidpy_common import gui_gc
+    gui_gc.install(app)  # acquisition and history-scan threads must never free cyclic Qt garbage
     apply_window_bounds_guard(app)
     if selected_design is None:
         apply_glassmorphism_theme(app)

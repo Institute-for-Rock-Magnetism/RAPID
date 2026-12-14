@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Mapping, Sequence
 
 from rapidpy_common.plots import pg
+from rapidpy_common.tokens import TOKENS
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .. import dock_utils
@@ -97,6 +98,7 @@ class UmnSoftPalette:
     trace_x: str
     trace_y: str
     trace_z: str
+    trace_total: str
     readout_x_bg: str
     readout_x_border: str
     readout_y_bg: str
@@ -202,6 +204,7 @@ LIGHT_PALETTE = UmnSoftPalette(
     trace_x="#882D40",  # Muted Maroon (~8.1:1 on #FCF9F4)
     trace_y="#32678F",  # Slate Blue (~5.8:1 on #FCF9F4)
     trace_z="#946616",  # Deep Ochre (~4.8:1 on #FCF9F4)
+    trace_total=TOKENS.secondary,
     readout_x_bg="#FBF5F6",
     readout_x_border="#E4CFD4",
     readout_y_bg="#F3F7FA",
@@ -303,6 +306,7 @@ DARK_PALETTE = UmnSoftPalette(
     trace_x="#CC7B8A",  # Desaturated Maroon/Rose (~5.5:1 on #1B1718)
     trace_y="#7BAFD4",  # Soft Slate Blue (~7.3:1 on #1B1718)
     trace_z="#DFB85C",  # Soft Ochre/Gold (~9.1:1 on #1B1718)
+    trace_total="#65D1BD",
     readout_x_bg="#2E2427",
     readout_x_border="#594148",
     readout_y_bg="#222930",
@@ -858,6 +862,14 @@ def build_stylesheet(palette: UmnSoftPalette) -> str:
             color: {p.text_primary};
             border: 1px solid {p.readout_z_border};
             border-left: 4px solid {p.trace_z};
+            border-radius: 10px;
+            padding: 7px 11px;
+        }}
+        QLabel#axisReadoutTotal {{
+            background: {p.card};
+            color: {p.text_primary};
+            border: 1px solid {p.card_border};
+            border-left: 4px solid {p.trace_total};
             border-radius: 10px;
             padding: 7px 11px;
         }}
@@ -1577,16 +1589,26 @@ def _wrap_dock_body(
 
 
 class _LivePlotBody(QtWidgets.QFrame):
-    """Keep all three numeric readouts in view as the splitter narrows."""
+    """Keep the numeric readouts in view as the splitter narrows."""
 
     def __init__(self):
         super().__init__()
-        self.readouts = QtWidgets.QHBoxLayout()
+        self.readouts = QtWidgets.QGridLayout()
+        self._columns = 0
+
+    def arrange_readouts(self):
+        labels = [self.readouts.itemAt(i).widget() for i in range(self.readouts.count())]
+        count = len(labels) - int(labels[-1].isHidden())
+        available = self.width() // 210
+        columns = count if available >= count else 2 if count == 4 and available >= 2 else 1
+        if columns != self._columns:
+            self._columns = columns
+            for i, label in enumerate(labels):
+                self.readouts.addWidget(label, i // columns, i % columns)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = QtWidgets.QBoxLayout.Direction
-        self.readouts.setDirection(direction.TopToBottom if self.width() < 550 else direction.LeftToRight)
+        self.arrange_readouts()
 
 
 def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
@@ -1936,11 +1958,13 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
     mono_val.setBold(True)
     value_row = plot_body.readouts
     value_row.setSpacing(8)
-    for lbl, obj_name in (
+    window.value_total = QtWidgets.QLabel()
+    for col, (lbl, obj_name) in enumerate((
         (window.value_x, "axisReadoutX"),
         (window.value_y, "axisReadoutY"),
         (window.value_z, "axisReadoutZ"),
-    ):
+        (window.value_total, "axisReadoutTotal"),
+    )):
         lbl.setObjectName(obj_name)
         lbl.setFont(mono_val)
         lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft)
@@ -1948,7 +1972,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
             QtWidgets.QSizePolicy.Policy.Ignored,
             QtWidgets.QSizePolicy.Policy.Fixed,
         )
-        value_row.addWidget(lbl)
+        value_row.addWidget(lbl, 0, col)
     view_layout.addLayout(value_row)
 
     plot_panel = MultiAxisPlotWidget(
@@ -1962,6 +1986,24 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
         persist_mode=bool(getattr(window, "_persist_layout", True)),
         handle_overlay_hover=False,
     )
+
+    def _show_total(checked: bool) -> None:
+        window.value_total.setVisible(checked)
+        window.value_total.setText(plot_panel.total_readout())
+        plot_body.arrange_readouts()
+
+    plot_panel.total_btn.toggled.connect(_show_total)
+    _show_total(plot_panel.total_btn.isChecked())
+
+    # Keep the controls together without widening the dock title at 960 px
+    # with the session sidebar open. Auto can appear without moving this row.
+    plot_controls = QtWidgets.QHBoxLayout()
+    plot_controls.setSpacing(6)
+    plot_controls.addStretch()
+    plot_controls.addWidget(plot_panel.total_btn)
+    plot_controls.addWidget(plot_panel.mode_toggle_frame)
+    plot_controls.addWidget(unit_toggle_frame)
+    view_layout.addLayout(plot_controls)
 
     plot_frame = QtWidgets.QFrame()
     plot_frame.setObjectName("plotFrame")
@@ -1977,11 +2019,7 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
         live_dock_window,
         icon_color=palette.text_secondary,
         grip_color=palette.dock_grip,
-        extra_title_widgets=(
-            plot_panel.auto_btn,
-            plot_panel.mode_toggle_frame,
-            unit_toggle_frame,
-        ),
+        extra_title_widgets=(plot_panel.auto_btn,),
     )
 
     # Let the title yield space before any readouts or plot controls clip.
@@ -2058,6 +2096,8 @@ def build_ui(window: "MainWindow", abs_axis: pg.AxisItem) -> DesignHooks:
 
     def _on_series_changed(times, xs, ys, zs, _unit, reset_view) -> None:
         plot_panel.set_data(times, xs, ys, zs, reset_view=reset_view)
+        if plot_panel.total_btn.isChecked():
+            window.value_total.setText(plot_panel.total_readout())
 
     def _on_units(unit: str) -> None:
         plot_panel.set_unit(unit)

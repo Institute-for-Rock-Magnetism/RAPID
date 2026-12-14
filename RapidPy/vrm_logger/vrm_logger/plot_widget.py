@@ -19,6 +19,8 @@ PLOT_MODE_SEPARATE: str = "separate"
 PLOT_MODE_OVERLAY: str = "overlay"
 PLOT_MODES: tuple[str, str] = (PLOT_MODE_SEPARATE, PLOT_MODE_OVERLAY)
 DEFAULT_PLOT_MODE: str = PLOT_MODE_SEPARATE
+TOTAL_KEY = "plot/umn_soft/show_total"
+TOTAL_LABEL = "Total |M|"
 
 DEFAULT_Y_PADDING: float = 0.06
 DEFAULT_X_PADDING: float = 0.02
@@ -143,29 +145,33 @@ def compute_time_bounds(
     return (lo - pad, hi + pad)
 
 
+def _axis_value(values: Sequence[float], index: int) -> float:
+    try:
+        value = float(values[index])
+    except (IndexError, TypeError, ValueError):
+        return math.nan
+    return value if math.isfinite(value) else math.nan
+
+
 def _sanitize_samples(
     times: Sequence[float],
     xs: Sequence[float],
     ys: Sequence[float],
     zs: Sequence[float],
 ) -> tuple[list[float], list[float], list[float], list[float]]:
-    """Drop non-finite timestamps and replace +/-inf Y values with NaN for safe plotting."""
-    n = min(len(times), len(xs), len(ys), len(zs))
+    """Keep each timestamp aligned, leaving gaps for missing or non-finite axes."""
     out_t: list[float] = []
     out_x: list[float] = []
     out_y: list[float] = []
     out_z: list[float] = []
-    for i in range(n):
-        t = float(times[i])
+    for i, time in enumerate(times):
+        t = float(time)
         if not math.isfinite(t):
             continue
-        x = float(xs[i])
-        y = float(ys[i])
-        z = float(zs[i])
         out_t.append(t)
-        out_x.append(x if math.isfinite(x) else math.nan)
-        out_y.append(y if math.isfinite(y) else math.nan)
-        out_z.append(z if math.isfinite(z) else math.nan)
+        out_x.append(_axis_value(xs, i))
+        out_y.append(_axis_value(ys, i))
+        out_z.append(_axis_value(zs, i))
     return out_t, out_x, out_y, out_z
 
 
@@ -209,7 +215,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
     """Switchable 3-axis plot panel supporting Separate axes (default) and Overlay modes.
 
     Features:
-    - Separate axes: vertically stacked X, Y, Z plots sharing a linked X axis (time)
+    - Separate axes: vertically stacked X, Y, Z and optional |M| plots sharing a linked X axis (time)
       with independent auto-scaling Y axes so a large step on one channel never squashes
       the others.
     - Overlay: single shared-Y plot with legend.
@@ -254,6 +260,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
         self._xs: list[float] = []
         self._ys: list[float] = []
         self._zs: list[float] = []
+        self._totals: list[float] = []
 
         self._applying_auto_range: bool = True
         self._auto_range_paused: bool = False
@@ -279,6 +286,15 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
         self.auto_btn.clicked.connect(self.reset_auto_range)
         self.auto_btn.setVisible(False)
 
+        self.total_btn = QtWidgets.QPushButton(TOTAL_LABEL)
+        self.total_btn.setCheckable(True)
+        self.total_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.total_btn.setAccessibleName("Show total vector magnitude")
+        self.total_btn.setToolTip("Show the magnitude of X, Y and Z in the selected display unit")
+        if self._persist_mode and self._settings_key:
+            store = settings if settings is not None else dock_utils.make_layout_settings()
+            self.total_btn.setChecked(store.value(TOTAL_KEY, False, type=bool))
+
         self.mode_toggle_frame = QtWidgets.QFrame()
         self.mode_toggle_frame.setObjectName("plotToggleFrame")
         toggle_lay = QtWidgets.QHBoxLayout(self.mode_toggle_frame)
@@ -288,11 +304,11 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
         self.separate_btn = QtWidgets.QPushButton("Separate axes", self.mode_toggle_frame)
         self.separate_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.separate_btn.setToolTip(
-            "Stack X, Y, and Z on separate Y axes with a linked time axis"
+            "Stack traces on separate Y axes with a linked time axis"
         )
         self.overlay_btn = QtWidgets.QPushButton("Overlay", self.mode_toggle_frame)
         self.overlay_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        self.overlay_btn.setToolTip("Overlay X, Y, and Z on a single shared Y axis")
+        self.overlay_btn.setToolTip("Overlay traces on a single shared Y axis")
 
         toggle_lay.addWidget(self.separate_btn)
         toggle_lay.addWidget(self.overlay_btn)
@@ -307,7 +323,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
         self.stack = QtWidgets.QStackedWidget(self)
         outer.addWidget(self.stack, stretch=1)
 
-        # Page 0: Separate axes (three vertically stacked plots with linked X)
+        # Page 0: Separate axes with linked time
         self.separate_page = QtWidgets.QWidget(self.stack)
         self.separate_page.setObjectName("scrollHost")
         sep_lay = QtWidgets.QVBoxLayout(self.separate_page)
@@ -338,12 +354,15 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
 
         self.plot_z = pg.PlotWidget()
         self.plot_z.getPlotItem().hideAxis("top")
+        self.plot_total = pg.PlotWidget()
+        self.plot_total.getPlotItem().hideAxis("top")
 
         self.plot_x.getPlotItem().setContentsMargins(4, 4, 12, 1)
         self.plot_y.getPlotItem().setContentsMargins(4, 1, 12, 1)
         self.plot_z.getPlotItem().setContentsMargins(4, 1, 12, 4)
+        self.plot_total.getPlotItem().setContentsMargins(4, 1, 12, 4)
 
-        for p in (self.plot_x, self.plot_y, self.plot_z):
+        for p in (self.plot_x, self.plot_y, self.plot_z, self.plot_total):
             p.setMinimumHeight(48)
             p.getPlotItem().hideButtons()
 
@@ -354,19 +373,15 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
         self.curve_x_sep = self.plot_x.plot([], [], pen=pg.mkPen(cx, width=2.3))
         self.curve_y_sep = self.plot_y.plot([], [], pen=pg.mkPen(cy, width=2.3))
         self.curve_z_sep = self.plot_z.plot([], [], pen=pg.mkPen(cz, width=2.3))
+        self.curve_total_sep = self.plot_total.plot([], [], connect="finite")
 
-        # Link X axes across all three stacked plots.
-        self.plot_y.setXLink(self.plot_x)
-        self.plot_z.setXLink(self.plot_x)
+        for plot in (self.plot_y, self.plot_z, self.plot_total):
+            plot.setXLink(self.plot_x)
 
-        if self._sep_abs_axis is not None:
-            sep_lay.addWidget(self.plot_x, stretch=11)
-            sep_lay.addWidget(self.plot_y, stretch=10)
-            sep_lay.addWidget(self.plot_z, stretch=13)
-        else:
-            sep_lay.addWidget(self.plot_x, stretch=10)
-            sep_lay.addWidget(self.plot_y, stretch=10)
-            sep_lay.addWidget(self.plot_z, stretch=14)
+        sep_lay.addWidget(self.plot_x, stretch=11 if self._sep_abs_axis is not None else 10)
+        sep_lay.addWidget(self.plot_y, stretch=10)
+        sep_lay.addWidget(self.plot_z, stretch=10)
+        sep_lay.addWidget(self.plot_total, stretch=13)
         self.stack.addWidget(self.separate_page)
 
         # Page 1: Overlay plot (single shared-Y plot)
@@ -395,15 +410,14 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
             self.curve_y_overlay = self.plot_overlay.plot([], [], pen=pg.mkPen(cy, width=2.3), name="Y Axis")
             self.curve_z_overlay = self.plot_overlay.plot([], [], pen=pg.mkPen(cz, width=2.3), name="Z Axis")
 
+        # Manage the legend entry explicitly so disabling the trace removes its row.
+        self.curve_total_overlay = self.plot_overlay.plot([], [], connect="finite")
         self.plot_overlay.getPlotItem().hideButtons()
         ov_lay.addWidget(self.plot_overlay, stretch=1)
         self.stack.addWidget(self.overlay_page)
 
         # Enable initial auto-range state before hooking ViewBox signals.
-        self.plot_overlay.getViewBox().enableAutoRange(x=True, y=True)
-        self.plot_x.getViewBox().enableAutoRange(x=True, y=True)
-        self.plot_y.getViewBox().enableAutoRange(x=False, y=True)
-        self.plot_z.getViewBox().enableAutoRange(x=False, y=True)
+        self._enable_viewbox_auto_flags()
 
         # Connect manual zoom/pan detection & double-click re-fit on all plots.
         self._hover_proxies: list[pg.SignalProxy] = []
@@ -425,18 +439,22 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
 
         self.apply_palette(palette)
         self._apply_mode_ui(self._mode)
+        self._apply_total_visibility(self.total_btn.isChecked())
+        self.total_btn.toggled.connect(self._apply_total_visibility)
+        self.total_btn.toggled.connect(self._save_total_visibility)
 
     @property
     def mode(self) -> str:
         return self._mode
 
     @property
-    def separate_plots(self) -> tuple[pg.PlotWidget, pg.PlotWidget, pg.PlotWidget]:
-        return (self.plot_x, self.plot_y, self.plot_z)
+    def separate_plots(self) -> tuple[pg.PlotWidget, ...]:
+        axes = (self.plot_x, self.plot_y, self.plot_z)
+        return (*axes, self.plot_total) if self.total_btn.isChecked() else axes
 
     @property
     def all_plots(self) -> tuple[pg.PlotWidget, ...]:
-        return (self.plot_x, self.plot_y, self.plot_z, self.plot_overlay)
+        return (self.plot_x, self.plot_y, self.plot_z, self.plot_total, self.plot_overlay)
 
     @property
     def auto_range_paused(self) -> bool:
@@ -447,8 +465,57 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
         return not self._auto_range_paused
 
     def header_widgets(self) -> tuple[QtWidgets.QWidget, ...]:
-        """Return compact controls (Auto re-fit button + mode toggle) for a plot header."""
-        return (self.auto_btn, self.mode_toggle_frame)
+        """Return the shared plot header controls in display order."""
+        return (self.auto_btn, self.total_btn, self.mode_toggle_frame)
+
+    def _save_total_visibility(self, checked: bool) -> None:
+        if self._persist_mode and self._settings_key:
+            store = self._settings if self._settings is not None else dock_utils.make_layout_settings()
+            # The other view mirrors the same toggle and shares this key.
+            if store.value(TOTAL_KEY, False, type=bool) != checked:
+                store.setValue(TOTAL_KEY, checked)
+                store.sync()
+
+    def _apply_total_visibility(self, checked: bool) -> None:
+        QtWidgets.QToolTip.hideText()
+        self.total_btn.setObjectName("plotToggleActive" if checked else "plotToggleInactive")
+        self.total_btn.style().unpolish(self.total_btn)
+        self.total_btn.style().polish(self.total_btn)
+        self.plot_z.getPlotItem().showAxis("bottom", show=not checked)
+        bottom_stretch = 13 if self._sep_abs_axis is not None else 14
+        self.separate_page.layout().setStretchFactor(self.plot_z, 10 if checked else bottom_stretch)
+        self.plot_total.setVisible(checked)
+        self.curve_total_sep.setVisible(checked)
+        self.curve_total_overlay.setVisible(checked)
+        legend = self.plot_overlay.getPlotItem().legend
+        if legend is not None:
+            if checked:
+                legend.addItem(self.curve_total_overlay, TOTAL_LABEL)
+            else:
+                legend.removeItem(self.curve_total_overlay)
+        self._update_total()
+        if not self._auto_range_paused:
+            self.reset_auto_range()
+        elif checked:
+            # Fit the newly revealed plot without disturbing the operator's zoom.
+            bounds = compute_axis_bounds(self._totals, padding=self._y_padding)
+            if bounds is not None:
+                self.plot_total.setYRange(*bounds, padding=0)
+
+    def _update_total(self) -> None:
+        if self.total_btn.isChecked():
+            self._totals = list(map(math.hypot, self._xs, self._ys, self._zs))
+            self.curve_total_sep.setData(self._times, self._totals)
+            self.curve_total_overlay.setData(self._times, self._totals)
+        elif self._totals:
+            self._totals.clear()
+            self.curve_total_sep.clear()
+            self.curve_total_overlay.clear()
+
+    def total_readout(self, index: int = -1) -> str:
+        value = self._totals[index] if self._totals else math.nan
+        text = f"{value:.6g}" if math.isfinite(value) else "--"
+        return f"|M|: {text} {self._unit_suffix}"
 
     def _apply_mode_ui(self, mode: str) -> None:
         if mode == PLOT_MODE_SEPARATE:
@@ -494,6 +561,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
             (self.plot_x, "X", p.trace_x),
             (self.plot_y, "Y", p.trace_y),
             (self.plot_z, "Z", p.trace_z),
+            (self.plot_total, "|M|", p.trace_total),
         ):
             sep_left_style = {
                 "font-size": "9.5pt",
@@ -503,6 +571,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
             plot.setLabel("left", f"{axis_name} ({self._unit_suffix})", **sep_left_style)
 
         self.plot_z.setLabel("bottom", "Elapsed Time (s)", **bottom_style)
+        self.plot_total.setLabel("bottom", "Elapsed Time (s)", **bottom_style)
         self.plot_overlay.setLabel("left", self._overlay_left_label, **overlay_left_style)
         self.plot_overlay.setLabel("bottom", "Elapsed Time (s)", **bottom_style)
 
@@ -512,12 +581,13 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
         tick_font = choose_ui_font(8.5)
         top_tick_font = choose_ui_font(8.0)
 
-        # Style the 3 stacked separate plots.
+        # Style the stacked plots, including the optional magnitude.
         for idx, (plot, curve, trace_color) in enumerate(
             (
                 (self.plot_x, self.curve_x_sep, palette.trace_x),
                 (self.plot_y, self.curve_y_sep, palette.trace_y),
                 (self.plot_z, self.curve_z_sep, palette.trace_z),
+                (self.plot_total, self.curve_total_sep, palette.trace_total),
             )
         ):
             plot.setBackground(palette.plot_bg)
@@ -565,8 +635,8 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
                 ax.setStyle(tickFont=tick_font, tickTextOffset=6)
 
         for curve, color in zip(
-            (self.curve_x_overlay, self.curve_y_overlay, self.curve_z_overlay),
-            palette.trace_colors,
+            (self.curve_x_overlay, self.curve_y_overlay, self.curve_z_overlay, self.curve_total_overlay),
+            (*palette.trace_colors, palette.trace_total),
         ):
             curve.setPen(pg.mkPen(color, width=2.3))
 
@@ -608,6 +678,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
             self.curve_x_overlay.setData(clean_t, clean_x)
             self.curve_y_overlay.setData(clean_t, clean_y)
             self.curve_z_overlay.setData(clean_t, clean_z)
+            self._update_total()
 
             if reset_view:
                 self._enable_viewbox_auto_flags()
@@ -625,19 +696,15 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
     def _enable_viewbox_auto_flags(self) -> None:
         self.plot_overlay.getViewBox().enableAutoRange(x=True, y=True)
         self.plot_x.getViewBox().enableAutoRange(x=True, y=True)
-        self.plot_y.getViewBox().enableAutoRange(x=False, y=True)
-        self.plot_z.getViewBox().enableAutoRange(x=False, y=True)
+        for plot in (self.plot_y, self.plot_z, self.plot_total):
+            plot.getViewBox().enableAutoRange(x=False, y=True)
 
     def _apply_auto_ranges_unlocked(self) -> None:
         x_bounds = compute_time_bounds(self._times)
 
         # Always keep the visible mode tightly fitted (and keep the inactive mode in sync
         # when finite data exists so switching never reveals stale ranges).
-        for plot, values in (
-            (self.plot_x, self._xs),
-            (self.plot_y, self._ys),
-            (self.plot_z, self._zs),
-        ):
+        for plot, values in zip(self.separate_plots, (self._xs, self._ys, self._zs, self._totals)):
             vb = plot.getViewBox()
             y_bounds = compute_axis_bounds(values, padding=self._y_padding)
             kwargs: dict[str, object] = {"padding": 0.0, "disableAutoRange": False}
@@ -651,7 +718,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
 
         ov_vb = self.plot_overlay.getViewBox()
         ov_y_bounds = compute_axis_bounds(
-            (*self._xs, *self._ys, *self._zs),
+            (*self._xs, *self._ys, *self._zs, *self._totals),
             padding=self._y_padding,
         )
         ov_kwargs: dict[str, object] = {"padding": 0.0, "disableAutoRange": False}
@@ -703,7 +770,7 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
             if vb is self.plot_x.getViewBox():
                 if auto_x is False or auto_y is False:
                     self._set_auto_range_paused(True)
-            elif vb is self.plot_y.getViewBox() or vb is self.plot_z.getViewBox():
+            elif vb in (self.plot_y.getViewBox(), self.plot_z.getViewBox(), self.plot_total.getViewBox()):
                 if auto_y is False:
                     self._set_auto_range_paused(True)
         else:
@@ -743,6 +810,8 @@ class MultiAxisPlotWidget(QtWidgets.QWidget):
             self._zs[idx],
             self._unit_suffix,
         )
+        if self.total_btn.isChecked():
+            tip += "\n" + self.total_readout(idx)
         global_pos = plot.mapToGlobal(plot.mapFromScene(pos))
         QtWidgets.QToolTip.showText(global_pos, tip, plot)
 

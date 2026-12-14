@@ -205,8 +205,9 @@ def _csv_rows(
                 row = dict(zip(fields, values))
                 datetime.fromisoformat(row["datetime_local"])
                 for key in _NUMERIC_COLUMNS:
-                    value = float(row[key])
-                    if not math.isfinite(value):
+                    # A missing channel is a plot gap, not a missing sample time.
+                    value = float(row[key].strip() or "nan")
+                    if math.isinf(value) or (key == "time_s" and math.isnan(value)):
                         raise ValueError(f"Non-finite {key}")
                     row[key] = value
                 if row["time_s"] < 0:
@@ -509,16 +510,25 @@ def session_report(data: VrmSessionData) -> SessionReport:
     if baseline is None and rows:
         baseline = [rows[0][f"{axis}_baseline_v"] for axis in _AXES]
 
-    center = mean(times) if times else 0.0
-    offsets = [time - center for time in times]
-    variance = sum(offset * offset for offset in offsets)
     axes = []
     for index, axis in enumerate(_AXES):
         baseline_v = float(baseline[index]) if baseline is not None else None
-        values = [float(row[f"{axis}_volts"]) for row in rows]
+        if baseline_v is not None and not math.isfinite(baseline_v):
+            baseline_v = None
+        # Fit each channel against only the timestamps where it has a reading.
+        values, axis_times = [], []
+        column = f"{axis}_volts"
+        for t, row in zip(times, rows):
+            value = float(row[column])
+            if math.isfinite(value):
+                values.append(value)
+                axis_times.append(t)
         if not values:
             axes.append(AxisStats(axis, baseline_v))
             continue
+        center = mean(axis_times)
+        offsets = [time - center for time in axis_times]
+        variance = sum(offset * offset for offset in offsets)
         average = mean(values)
         drift = None
         if variance:

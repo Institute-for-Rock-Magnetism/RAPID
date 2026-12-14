@@ -6,7 +6,9 @@ from unittest.mock import Mock, patch
 
 from rapid_main.arm_bias import ArmBiasBackend
 from rapid_main.pulse_circuit import PulseCircuit
-from rapid_main.queue_field_outputs import QueueFieldOutputs
+from rapid_main.queue_field_outputs import QueueFieldOutputs, SessionFieldOutputs
+from rapid_main.config import AppConfig
+from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.adwin_af import AdwinAFController, AdwinBoardConfig, AdwinCoilLimits
 from rapidpy_common.hardware_safety import HardwareSafetyError
 from rapidpy_common.mcc_daq import MccDaq, MccError
@@ -76,6 +78,125 @@ class QueueFieldOutputsTests(QueueLiftFixture, unittest.TestCase):
     def off(self, **kwargs):
         with self.session.claim(): return self.fields.verify_off(self.session, **kwargs)
 
+    def session_fields(self):
+        cfg = AppConfig()
+        cfg.irm_arm, cfg.pulse_irm = self.arm.cfg, self.pulse.cfg
+        backend = SimpleNamespace(_config=cfg, _af_demag=SimpleNamespace(_controller=self.af),
+            _arm_bias=self.arm, _pulse_irm=SimpleNamespace(make_circuit=lambda: self.pulse),
+            _safety_store=HardwareSafetyStore(self.path.with_name("idle.json")))
+        fields = SessionFieldOutputs(backend)
+        backend._af_demag._controller = backend._arm_bias = backend._pulse_irm = None
+        return fields
+
+    def test_session_retains_original_handles_and_verifies_shared_word_last(self):
+        fields = self.session_fields()
+        self.dll.Get_Digout.side_effect = lambda dev: self.commands.append(('read', self.relay_word)) or self.relay_word
+        fields.verify_off()
+        first_clear = self.commands.index(('relays', 0))
+        before = self.commands[:first_clear]
+        self.assertLess(before.index(('mcc_dac', 0, 0)), before.index(('bit', 0, 1)))
+        self.assertIn(('bit_read', 0), before)
+        self.assertIn(('bit', 1, 1), before)
+        self.assertIn(('bit_read', 1), before)
+        self.assertIn(('bit_read', 3), before)
+        self.assertIn(('bit', 3, int(self.pulse.cfg.trim_on_high)), before)
+        self.assertIn(('mcc_dac', 1, 0), before)
+        self.assertEqual(before.count(('capacitor_read', 0.)), 3)
+        self.assertEqual({c[1] for c in before if c[0] == 'adwin_dac'}, {1, 2})
+        self.assertEqual(self.commands[-2:], [('relays', 0), ('read', 0)])
+        self.dll.ADboot.assert_not_called()
+        self.dll.ADBload.assert_not_called()
+
+    def test_session_failed_discharge_cannot_fall_through_to_af_reset(self):
+        fields = self.session_fields()
+        self.cap_voltage = .5
+        with self.assertRaisesRegex(HardwareSafetyError, "discharge"):
+            fields.verify_off()
+        self.dll.Set_Digout.assert_not_called()
+        self.assertEqual(self.bits[0], 1)
+
+    def test_session_does_not_take_over_pending_outputs(self):
+        fields = self.session_fields()
+        fields.store.begin("pulse", {}, {})
+        with self.assertRaisesRegex(HardwareSafetyError, "unfinished"):
+            fields.verify_off()
+        self.assertEqual(self.commands, [])
+
+    def test_matching_treatment_cutoff_does_not_settle_or_replace_the_latch(self):
+        fields = self.session_fields()
+        fields.store.begin("pulse", {}, {"station": 1})
+        pending = fields.store.pending()
+        with self.assertRaises(HardwareSafetyError):
+            fields.verify_off(treatment=pending, profile={"station": 2})
+        self.assertEqual(self.commands, [])
+        fields.verify_off(treatment=pending, profile={"station": 1})
+        self.assertEqual(self.relay_word, 0)
+        self.assertEqual(fields.store.pending(), pending)
+
+    def test_halt_with_lost_motor_transport_still_checks_fields(self):
+        from rapid_main.hardware_contracts import QueueHardwareBackend
+        fields = self.session_fields()
+        backend = SimpleNamespace(_safety_store=fields.store, _config=fields.config,
+            _connected=False, _client=Mock(), field_outputs=fields, has_unresolved_rotation_fault=False)
+        QueueHardwareBackend.return_to_safe_state(backend)
+        self.assertEqual(self.relay_word, 0)
+        self.assertEqual(self.bits[0], 1)
+        self.dll.Get_Digout.assert_called()
+        self.assertEqual(backend._client.mock_calls, [])
+
+    def test_missing_configured_bias_withholds_clear_but_still_discharges(self):
+        fields = self.session_fields()
+        fields.arm = None
+        with self.assertRaisesRegex(HardwareSafetyError, "Bias zero"):
+            fields.verify_off()
+        self.assertEqual(self.commands.count(('capacitor_read', 0.)), 3)
+        self.dll.Set_Digout.assert_not_called()
+
+    def test_configured_pulse_missing_does_not_assume_an_empty_capacitor(self):
+        fields = self.session_fields()
+        fields.pulse = None
+        with self.assertRaisesRegex(HardwareSafetyError, "Pulse discharge unavailable"):
+            fields.verify_off()
+        self.assertIn(("bit_read", 0), self.commands)
+        self.assertEqual({row[1] for row in self.commands if row[0] == "adwin_dac"}, {1, 2})
+        self.dll.Set_Digout.assert_not_called()
+
+    def test_disabled_pulse_af_only_session_and_changed_binding(self):
+        cfg = AppConfig()
+        backend = SimpleNamespace(_config=cfg, _af_demag=SimpleNamespace(_controller=self.af),
+            _arm_bias=None, _pulse_irm=None, _safety_store=HardwareSafetyStore(self.path.with_name("idle.json")))
+        fields = SessionFieldOutputs(backend)
+        fields.verify_off()
+        self.assertEqual(self.relay_word, 0)
+        self.dll.Get_Digout.assert_called()
+        self.commands.clear()
+        cfg.pulse_irm.axial_enabled = True
+        with self.assertRaisesRegex(HardwareSafetyError, "bindings changed"):
+            fields.verify_off()
+        self.assertEqual(self.commands, [])
+
+    def test_failed_fire_inhibit_readback_still_discharges_but_blocks_relay_clear(self):
+        read = self.mcc.cbDBitIn.side_effect
+        self.mcc.cbDBitIn.side_effect = lambda b, p, bit, out: 0 if bit == 1 else read(b, p, bit, out)
+        with self.assertRaisesRegex(HardwareSafetyError, "bit 1 output is unverified"):
+            self.session_fields().verify_off()
+        self.assertEqual(self.commands.count(('capacitor_read', 0.)), 3)
+        self.dll.Set_Digout.assert_not_called()
+
+    def test_direct_pulse_recovery_never_clears_with_unverified_af_dac(self):
+        self.dll.Set_DAC.side_effect = RuntimeError("DAC timeout")
+        with self.assertRaisesRegex(RuntimeError, "DAC timeout"):
+            self.pulse.recover_safe_state(sample_id="manual", run_id="r")
+        self.assertEqual(self.commands.count(('capacitor_read', 0.)), 3)
+        self.dll.Set_Digout.assert_not_called()
+
+    def test_native_bias_clear_checks_gate_on_treatment_cleanup(self):
+        self.mcc.cbDBitIn.side_effect = None
+        self.mcc.cbDBitIn.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "remains enabled"):
+            self.arm.clear_bias()
+        self.assertFalse(self.arm.last_off_record.safe_state_confirmed)
+
     def test_journal_precedes_native_off_commands_and_all_evidence_is_linked(self):
         native = self.mcc.cbAOut.side_effect
         def observed(*args):
@@ -95,7 +216,8 @@ class QueueFieldOutputsTests(QueueLiftFixture, unittest.TestCase):
         first_relay = next(index for index, command in enumerate(self.commands) if command[0] == 'relays')
         before_relay = self.commands[:first_relay]
         self.assertEqual(len([command for command in before_relay if command[0] == 'stop']), 10)
-        self.assertEqual(len([command for command in before_relay if command[0] == 'adwin_dac']), 2)
+        # Pulse recovery also rechecks zero after discharge before clearing.
+        self.assertEqual([command[1] for command in before_relay if command[0] == 'adwin_dac'], [1, 2, 1, 2])
         self.assertTrue(record['af']['initial_output_cutoff']['outputs_zero_confirmed'])
         self.assertFalse(any(command[0] == 'bit' and command[1] == 1 and command[2] == 0 for command in self.commands))
         self.assertFalse(any(command[0] == 'mcc_dac' and command[2] != 0 for command in self.commands))
@@ -111,8 +233,8 @@ class QueueFieldOutputsTests(QueueLiftFixture, unittest.TestCase):
         self.assertEqual(self.store.pending()['stage']['status'], 'pending')
 
     def test_failed_arm_gate_readback_keeps_stage_pending_but_cleans_other_circuits(self):
-        self.mcc.cbDBitIn.side_effect = None
-        self.mcc.cbDBitIn.return_value = 7
+        read = self.mcc.cbDBitIn.side_effect
+        self.mcc.cbDBitIn.side_effect = lambda b, p, bit, out: 7 if bit == 0 else read(b, p, bit, out)
         with self.assertRaisesRegex(HardwareSafetyError, 'cbDBitIn'): self.off()
         self.assertTrue(self.fields.last_record.pulse['safe_state_confirmed'])
         self.assertTrue(self.fields.last_record.af['safe_state_confirmed'])
@@ -222,9 +344,11 @@ class QueueFieldOutputsTests(QueueLiftFixture, unittest.TestCase):
         with self.assertRaisesRegex(HardwareSafetyError, 'remains enabled'): self.off()
         self.assertEqual(self.fields.last_record.arm['gate_readback'], 0)
 
-    def test_failed_arm_dac_still_disconnects_gate_and_checks_other_circuits(self):
+    def test_failed_arm_dac_withholds_relays_but_still_discharges_and_zeros_af(self):
         self.mcc.cbAOut.side_effect = lambda board, channel, vrange, raw: 7 if channel == 0 else 0
         with self.assertRaisesRegex(HardwareSafetyError, 'cbAOut'): self.off()
-        self.assertEqual(self.bits[0], 1)
-        self.assertTrue(self.fields.last_record.pulse['safe_state_confirmed'])
-        self.assertTrue(self.fields.last_record.af['safe_state_confirmed'])
+        self.assertNotIn(0, self.bits)
+        self.dll.Set_Digout.assert_not_called()
+        self.assertTrue(self.fields.last_record.pulse['discharged'])
+        self.assertTrue(self.fields.last_record.af['outputs_zero_confirmed'])
+        self.assertFalse(self.fields.last_record.safe_state_confirmed)

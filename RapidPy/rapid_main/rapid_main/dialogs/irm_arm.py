@@ -34,7 +34,7 @@ class IrmArmDialog(QtWidgets.QDialog):
         parent: QtWidgets.QWidget | None = None,
         backend: IrmArmBackend | None = None,
         manual_arm=None,
-        *, admit_treatments=None, recovery_only=False,
+        *, admit_treatments=None, recovery_only=False, verify_close=None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("glassDialog")
@@ -50,6 +50,8 @@ class IrmArmDialog(QtWidgets.QDialog):
         self._task_error = None
         self._cancel = threading.Event()
         self._close_pending = False
+        self._verify_close = verify_close
+        self._checking_off = False
         self._build_ui()
 
     # ── UI ─────────────────────────────────────────────────────────────────
@@ -251,8 +253,10 @@ class IrmArmDialog(QtWidgets.QDialog):
             msg = self._backend.reset_field()
         except Exception as exc:
             msg = str(exc)
+            self._task_error = msg or type(exc).__name__
             level = "error"
         else:
+            self._task_error = None
             level = "ready"
         self._set_status(msg, level)
 
@@ -286,8 +290,31 @@ class IrmArmDialog(QtWidgets.QDialog):
         self._irm_grp.setEnabled(True)
         self._sample_row.setEnabled(True)
         self._cancel_btn.setEnabled(False)
-        if self._close_pending:
+        if self._checking_off:
+            self._checking_off = False
+            self._close_pending = False
+            if self._task_error is None:
+                super().done(self._close_result)
+            else:
+                self._offer_cutoff_retry()
+        elif self._close_pending:
             self.reject()
+
+    def _check_off(self):
+        self._checking_off = True
+        self._start_task(self._verify_close)
+        self._cancel_btn.setEnabled(False)
+        self._set_status("Verifying field outputs off before closing.", "active")
+
+    def _offer_cutoff_retry(self):
+        choice = ask_close_unverified(self, f"Outputs NOT verified off. {self._task_error}")
+        if choice == "retry":
+            self._check_off()
+        elif choice == "close_anyway":
+            super().done(self._close_result)
+        else:
+            self._task_error = None
+            self.shutdown_blocked.emit("IRM / ARM field recovery still needs attention.")
 
     def _cancel_treatment(self):
         self._cancel.set()
@@ -309,10 +336,12 @@ class IrmArmDialog(QtWidgets.QDialog):
             self.shutdown_blocked.emit("IRM / ARM field recovery still needs attention.")
         return decision == "close_anyway"
 
-    def reject(self):
+    def done(self, result):
+        if self._checking_off:
+            return
         if self._can_dismiss():
-            super().reject()
-
-    def accept(self):
-        if self._can_dismiss():
-            super().accept()
+            if self._verify_close is not None and self._task_error is None:
+                self._close_result = result
+                self._check_off()
+            else:
+                super().done(result)

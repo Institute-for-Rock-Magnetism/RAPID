@@ -44,6 +44,14 @@ def plan_arm_bias(bias_mT, cfg):
     return voltage
 
 
+def reset_after_bias(adapter, bias, *, recovery=False):
+    """Stop AF even when a failed bias zero prevents switching the relay word."""
+    if isinstance(bias, ArmBiasBackend) and bias.bias_zero_confirmed is not True:
+        adapter._controller.recover_safe_field(clear_relays=False)
+        raise RuntimeError("AF relay clear withheld because ARM DAC zero is unverified.")
+    return adapter.recover_field() if recovery else adapter.reset_field()
+
+
 class ArmBiasBackend:
     simulated = False
 
@@ -51,6 +59,7 @@ class ArmBiasBackend:
         self._twin_feed = twin_feed
         plan_arm_bias(0, cfg)
         self.cfg = cfg
+        self.bias_zero_confirmed = False
         self.controller = controller if controller is not None else MccDaq(cfg.arm_board)
         if getattr(self.controller, "simulated", False) is True:
             raise ValueError("A simulated DAQ cannot supply live ARM bias.")
@@ -77,6 +86,7 @@ class ArmBiasBackend:
         self.logger.received(str(result), detail="MCC output acknowledged; physical field readback pending")
 
     def _voltage(self, voltage):
+        self.bias_zero_confirmed = False
         self._write(f"DAC channel={self.cfg.arm_dac_channel} voltage={voltage:g}",
                     lambda: self.controller.analog_output(self.cfg.arm_dac_channel, voltage, self.cfg.arm_voltage_range))
 
@@ -127,27 +137,33 @@ class ArmBiasBackend:
             self.clear_bias()
 
     def clear_bias(self):
+        if isinstance(self.controller, MccDaq):
+            record = self.clear_bias_verified()
+            if not record.safe_state_confirmed:
+                raise RuntimeError(record.error)
+            return
         with scope(self, Channel.ARM_BIAS, "bias_clear") as operation_id:
             if operation_id is not None:
                 field_event(self, "clear_started", FieldKind.ARM_BIAS, FieldPhase.RESET, operation_id)
             self._clear_bias(operation_id)
 
     def _clear_bias(self, operation_id):
-        errors = []
-        for operation in (lambda: self._voltage(0), lambda: self._wait(.5, cancellable=False), lambda: self._gate(True)):
-            try:
-                operation()
-            except Exception as exc:
-                errors.append(str(exc))
-        if errors:
+        self.bias_zero_confirmed = False
+        try:
+            self._voltage(0)
+            self._wait(.5, cancellable=False)
+            self.bias_zero_confirmed = True
+            self._gate(True)
+        except Exception as exc:
             field_event(self, "fault", FieldKind.ARM_BIAS, FieldPhase.FAULT, operation_id,
-                        ok=False, detail="; ".join(errors))
-            raise RuntimeError("ARM bias cleanup failed: " + "; ".join(errors))
+                        ok=False, detail=str(exc))
+            raise RuntimeError(f"ARM bias cleanup failed: {exc}") from exc
         field_event(self, "clear_ack", FieldKind.ARM_BIAS, FieldPhase.RESET, operation_id,
                     kind=ValueKind.REQUESTED, bias_mT=0., detail="DAC-zero and gate-off writes acknowledged")
 
     def clear_bias_verified(self):
         """Zero the DAC, disconnect the active-low gate and read that gate back."""
+        self.bias_zero_confirmed = False
         with scope(self, Channel.ARM_BIAS, "bias_off_verify") as operation_id:
             return self._verify_bias_off(operation_id)
 
@@ -156,7 +172,7 @@ class ArmBiasBackend:
         if not isinstance(self.controller, MccDaq) or self.controller.board != self.cfg.arm_board:
             raise ValueError('ARM off verification requires the original native MCC board.')
         try:
-            self.clear_bias()
+            self._clear_bias(operation_id)
         except Exception as exc:
             errors.append(str(exc))
         try:

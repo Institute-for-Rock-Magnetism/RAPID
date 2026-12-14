@@ -135,6 +135,20 @@ class RrmTreatmentTests(unittest.TestCase):
         self.vertical.home_to_top.assert_not_called()
         self.turning.spin.assert_not_called()
 
+    def test_rrm_recovery_stops_without_switching_after_failed_bias_zero(self):
+        from rapid_main.arm_bias import ArmBiasBackend
+        from tests.test_arm_bias import bias_config
+        service = self.fixture("RRM50/5@0.05")
+        daq = Mock(simulated=False)
+        daq.analog_output.side_effect = OSError("bias zero failed")
+        service.bias_adapter = ArmBiasBackend(bias_config(), controller=daq)
+        with self.assertRaises(AfTreatmentError):
+            service.recover(self.plan, sample_id="S1", run_id="R1")
+        self.adapter._controller.recover_safe_field.assert_called_once_with(clear_relays=False)
+        self.adapter.reset_field.assert_not_called()
+        self.turning.stop_spin.assert_called_once()
+        self.vertical.home_to_top.assert_not_called()
+
     def test_optional_bias_uses_independent_cleanup_and_is_retained(self):
         service = self.fixture("RRM50/5@0.05")
         bias = Mock(simulated=False)

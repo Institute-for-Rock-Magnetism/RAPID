@@ -143,6 +143,7 @@ class _AfLifecycleTests:
 
     def test_close_via_exit_verifies_pending_outputs_before_accepting(self):
         window = self.show_window()
+        window._connect_backend()
         self.begin()
         exit_action = window._file_menu.actions()[0]
         exit_action.trigger()
@@ -152,6 +153,7 @@ class _AfLifecycleTests:
 
     def test_close_failure_retry_and_close_anyway_keep_the_record(self):
         window = self.show_window()
+        window._connect_backend()
         token = self.begin()
         self.controller.recover_safe_field.side_effect = AdwinError("Relay clear was not verified.")
         messages = []
@@ -168,6 +170,51 @@ class _AfLifecycleTests:
         self.assertEqual(self.controller.recover_safe_field.call_count, 2)
         self.assertEqual(len(messages), 2)
         self.assertTrue(all("Relay clear was not verified" in message for message in messages))
+        self.assertEqual(self.store.pending()["token"], token)
+
+    def test_idle_close_after_failed_reconnect_uses_original_board_without_boot(self):
+        window = self.show_window()
+        self.assertIn("controls OFF", window.relay_status.text())
+        window._connect_backend()
+        self.factory.side_effect = AdwinError("disconnected")
+        window._connect_backend()
+        self.assertIsNone(window._ctrl)
+        window.close()
+        self.wait_for(window.isHidden)
+        self.controller.recover_safe_field.assert_called_once_with()
+        self.controller.boot_board.assert_not_called()
+        self.assertEqual(self.factory.call_count, 2)
+        self.assertTrue(self.store.read()["record"]["safe_state_confirmed"])
+
+    def test_changed_board_keeps_both_original_devices_for_closeout(self):
+        window = self.show_window()
+        first, second = Mock(), Mock()
+        for controller in (first, second):
+            controller.test_version.return_value = 9
+            controller.get_digout.return_value = 0
+            controller.get_adc.return_value = 0.
+        def connect(*, board, limits):
+            controller = first if board.board_num == 3 else second
+            controller.board, controller.limits = board, limits
+            return controller
+        self.factory.side_effect = connect
+        window._connect_backend()
+        window.board_num.setValue(4)
+        window._connect_backend()
+        window.close()
+        self.wait_for(window.isHidden)
+        for controller in (first, second):
+            controller.recover_safe_field.assert_called_once_with()
+            controller.boot_board.assert_not_called()
+
+    def test_never_connected_does_not_open_a_board_on_close_even_with_new_pending_record(self):
+        window = self.show_window()
+        token = self.begin()
+        with patch.object(safety_ui, "ask_close_unverified", return_value="close_anyway") as ask:
+            window.close()
+            self.wait_for(window.isHidden)
+        ask.assert_called_once()
+        self.factory.assert_not_called()
         self.assertEqual(self.store.pending()["token"], token)
 
     def test_failed_startup_keeps_record_until_explicit_recovery(self):

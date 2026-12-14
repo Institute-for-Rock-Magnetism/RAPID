@@ -481,6 +481,9 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 return PulseIrmBackend(cfg,getattr(self._af_demag,"_controller",None))
             self._pulse_irm = self._build_component("Pulse IRM",pulse_builder,config.pulse_irm,nocomm=False)
 
+        from .queue_field_outputs import SessionFieldOutputs
+        self.field_outputs = SessionFieldOutputs(self) if not nocomm else None
+
         self._connected = False
         self._last_hole = 1
         self._last_flip = False
@@ -2241,9 +2244,15 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 self._af_treatment_records.append(exc.record)
                 raise HardwareError(f"RRM stop recovery failed; lift return inhibited: {exc}") from exc
             self._af_treatment_records.append(recovery)
+        fields = getattr(self, "field_outputs", None)
         bias = getattr(self, "_arm_bias", None)
         bias_error = ""
-        if bias is not None and callable(getattr(bias, "clear_bias", None)):
+        if fields:
+            try:
+                fields.verify_off()
+            except Exception as exc:
+                bias_error = f"Field cutoff failed: {exc}"
+        elif bias is not None and callable(getattr(bias, "clear_bias", None)):
             try:
                 bias.clear_bias()
             except Exception as exc:
@@ -2255,12 +2264,19 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         errors: list[str] = [bias_error] if bias_error else []
         try:
             reset_af = getattr(self._af_demag, "reset_field", None)
-            if callable(reset_af):
+            if fields:
+                thermal = getattr(self._af_demag, '_thermal', None)
+                if thermal and not thermal.cooler_active and not thermal.cooler_run_owned:
+                    try:
+                        thermal.verify_cooler_off()
+                    except Exception as exc:
+                        errors.append(f"Cooler reset failed: {exc}")
+            elif callable(reset_af):
                 try:
                     reset_af()
                 except Exception as exc:
                     errors.append(f"AF reset failed: {exc}")
-            if self._sample_loaded:
+            if self._sample_loaded and not errors:
                 try:
                     dropoff = self._client.sample_dropoff(self._axes["updown"])
                     self._require_motion_success("safe-state sample dropoff", dropoff)
@@ -2343,7 +2359,10 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
             raise HardwareError("The latched RRM station is unavailable for stop recovery.")
         # Reset on the existing ADwin board: booting could switch relays while
         # an unknown process is still running. No treatment command is sent.
-        self._af_demag.recover_field()
+        if plan.bias_mT is not None:
+            self._af_demag._controller.recover_safe_field(clear_relays=False)
+        else:
+            self._af_demag.recover_field()
         if not _to_bool_connected(self._client.is_connected):
             station = self._config.motor_station
             self._client.connect(self._config.changer.port, baudrate=station.baud)
@@ -2351,6 +2370,8 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         # The recovery service independently verifies stop before returning
         # reference/lift. Route its reset to the non-booting recovery method.
         class RecoveryAdapter:
+            _controller = getattr(self._af_demag, "_controller", None)
+
             def reset_field(_self):
                 return self._af_demag.recover_field()
         service = RrmTreatmentService(RecoveryAdapter(), MotorVerticalController(self._client, self._axes["updown"]),
@@ -2425,7 +2446,9 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 errors.append(f"{name}: {exc}")
         if pending["family"] == "arm":
             action("bias_clear", lambda: self._arm_bias.clear_bias())
-        action("field_recovery", lambda: self._af_demag.recover_field())
+        from .arm_bias import reset_after_bias
+        bias = self._arm_bias if pending["family"] == "arm" else None
+        action("field_recovery", lambda: reset_after_bias(self._af_demag, bias, recovery=True))
         recover_cooler = getattr(self._af_demag, "recover_cooler", None)
         if callable(recover_cooler):
             action("cooler_off", recover_cooler)

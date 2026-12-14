@@ -443,6 +443,55 @@ class SafetyUiTests(unittest.TestCase):
         window.show()
         return window, banner, lifecycle.closeout, log
 
+    def test_direct_qt_exit_and_ctrl_c_both_wait_for_window_verification(self):
+        import signal
+        previous = signal.getsignal(signal.SIGINT)
+        for direct in (True, False):
+            window, _, closeout, _ = self.guard_window(
+                CloseoutResult(False, True, "Settling worker"),
+                CloseoutResult(True, False, "Outputs verified off."),
+            )
+            def request():
+                if direct:
+                    self.app.exit(7)
+                else:
+                    signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+            QtCore.QTimer.singleShot(0, request)
+            status = safety_ui.exec_with_closeout(window)
+            self.assertEqual(status, 7 if direct else 0)
+            self.assertTrue(window.isHidden())
+            self.assertEqual(closeout.call_count, 2)
+            self.assertIs(signal.getsignal(signal.SIGINT), previous)
+
+    def test_direct_qt_exit_waits_for_modal_worker_before_releasing_owner(self):
+        steps = []
+
+        class Dialog(QtWidgets.QDialog):
+            def closeEvent(self, event):
+                event.ignore()
+                steps.append("stop")
+                QtCore.QTimer.singleShot(10, self.settled)
+
+            def settled(self):
+                steps.append("verified")
+                self.reject()
+
+        dialog = Dialog()
+        self.addCleanup(dialog.deleteLater)
+        def launch():
+            QtCore.QTimer.singleShot(0, lambda: self.app.exit(7))
+            safety_ui.exec_with_closeout(dialog, modal=True)
+            steps.append("released")
+        QtCore.QTimer.singleShot(0, launch)
+        self.app.exec()
+        self.assertEqual(steps, ["stop", "verified", "released"])
+
+        steps.clear()
+        dialog.show()
+        QtCore.QTimer.singleShot(0, lambda: self.app.exit(7))
+        safety_ui.exec_with_closeout(dialog)
+        self.assertEqual(steps, ["stop", "verified"])
+
     def test_closeout_guard_waits_then_retries_on_operator_request(self):
         window, _, closeout, log = self.guard_window(
             CloseoutResult(False, True, "Waiting for this app's work to stop."),

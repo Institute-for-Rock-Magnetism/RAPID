@@ -107,6 +107,46 @@ class MainStartupCloseoutTests(unittest.TestCase):
             self.assertTrue(window.close())
         ask.assert_not_called()
 
+    def test_idle_shutdown_retries_off_thread_and_does_not_reopen_hardware(self):
+        window = self.main_window()
+        threads = []
+        def cutoff():
+            threads.append(threading.get_ident())
+            if len(threads) == 1:
+                raise RuntimeError("Relay readback high")
+        window._session_fields = Mock(verify_off=cutoff)
+        with patch.object(main_app, "ask_close_unverified", return_value="retry") as ask:
+            self.assertTrue(window.close())
+        self.assertIn("Relay readback high", ask.call_args.args[1])
+        self.assertEqual(len(threads), 2)
+        self.assertNotIn(threading.get_ident(), threads)
+
+    def test_session_failure_cancel_then_explicit_unverified_close(self):
+        window = self.main_window()
+        window._session_fields = Mock()
+        window._session_fields.verify_off.side_effect = OSError("Board gone")
+        with patch.object(main_app, "ask_close_unverified", side_effect=["cancel", "close_anyway"]):
+            self.assertFalse(window.close())
+            self.assertTrue(window.close())
+        self.assertEqual(window._session_fields.verify_off.call_count, 2)
+
+    def test_no_comm_cannot_discard_unverified_session_handles(self):
+        window = self.main_window()
+        window.config.general.nocomm = False
+        fields = window._session_fields = Mock()
+        fields.verify_off.side_effect = OSError("Gate still low")
+        with (patch.object(window, "_operating_mode_change_blocker", return_value=""),
+              patch.object(window, "_rebuild_diagnostic_backends") as rebuild,
+              patch.object(window, "set_status") as status,
+              patch.object(AppConfig, "save") as save):
+            window._on_nocomm_toggled(True)
+        fields.verify_off.assert_called_once_with()
+        self.assertIn("Gate still low", status.call_args.args[0])
+        self.assertIs(window._session_fields, fields)
+        self.assertFalse(window.config.general.nocomm)
+        rebuild.assert_not_called()
+        save.assert_not_called()
+
     def test_foreign_startup_names_app_and_control_without_hardware_calls(self):
         window = self.main_window()
         window.config.general.nocomm = False
@@ -199,6 +239,19 @@ class MainStartupCloseoutTests(unittest.TestCase):
             self.wait_for(lambda: dialog._task is None and not dialog.isVisible())
         self.assertEqual(manual.reset.call_count, 2)
         self.assertEqual(ask.call_count, 2)
+
+    def test_manual_dialog_direct_done_retries_cutoff_without_motion_reset(self):
+        verify = Mock(side_effect=[OSError("gate low"), None])
+        manual = Mock()
+        dialog = irm_arm.IrmArmDialog(manual_arm=manual, verify_close=verify)
+        self.addCleanup(self.dispose, dialog)
+        dialog.show()
+        with patch.object(irm_arm, "ask_close_unverified", return_value="retry") as ask:
+            dialog.done(QtWidgets.QDialog.DialogCode.Accepted)
+            self.wait_for(dialog.isHidden)
+        ask.assert_called_once()
+        self.assertEqual(verify.call_count, 2)
+        manual.reset.assert_not_called()
 
     def test_parent_close_waits_for_the_irm_arm_worker_to_finish(self):
         window = self.main_window()

@@ -604,6 +604,18 @@ class RelayWizardTests(unittest.TestCase):
         self.assertEqual(self.fake.word, 0)
         self.assertFalse(relay_wiring_path().exists())
 
+    def test_direct_done_with_bit_held_verifies_zero_before_dismissal(self):
+        self.start("Identify each output")
+        self.click("Switch on bit 0 alone")
+        self.assertEqual(self.fake.word, 1)
+        self.fake.dll.reset_mock()
+        self.dialog.done(QtWidgets.QDialog.DialogCode.Accepted)
+        self.wait(lambda: not self.dialog.isVisible())
+        self.assertTrue(self.dialog.outputs_verified_off)
+        self.assertEqual(self.fake.word, 0)
+        self.fake.dll.Get_Digout.assert_called()
+        self.fake.dll.ADboot.assert_not_called()
+
     def test_close_failure_offers_retry_and_logs_close_anyway(self):
         with patch.object(self.fake.controller, "recover_safe_field", side_effect=AdwinError("Board unreachable")):
             self.click("Cancel")

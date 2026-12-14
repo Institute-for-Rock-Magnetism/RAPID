@@ -333,6 +333,7 @@ class AfTunerWorkerSafetyTests(AfDiagnosticFixture, unittest.TestCase):
         from types import SimpleNamespace
         backend = self.tuner.BackendConfig(process_file="sineout.T91")
         return SimpleNamespace(_backend_config=backend, _ctrl=None, _worker=None, _connected=False, _last_version=0,
+                               _safety=Mock(),
                                _build_backend_from_widgets=lambda: backend, _runtime_limits=lambda: AdwinCoilLimits(),
                                _active_coil_name=lambda: "axial", _set_backend_status=Mock(), _append=Mock(),
                                _update_comm_snapshot=Mock(), _set_comm_summary=Mock(), _set_relay_status=Mock())
@@ -343,6 +344,7 @@ class AfTunerWorkerSafetyTests(AfDiagnosticFixture, unittest.TestCase):
         self.controller.get_digout.return_value = 0
         self.tuner.MainWindow._connect_backend(window)
         self.assertTrue(window._connected)
+        window._safety.remember.assert_called_with(self.controller)
         self.controller.boot_board.assert_not_called()
         self.controller.set_af_relays.assert_not_called()
         self.controller.recover_safe_field.assert_not_called()

@@ -19,6 +19,7 @@ import uuid
 from typing import Callable
 
 from rapid_main.config import AfDemagConfig
+from .arm_bias import reset_after_bias
 from rapidpy_common.af_history import firing_context
 from rapidpy_common.af_relay_settings import valid_relay_masks
 from .twin.model import Channel, ValueKind, WorkflowReading
@@ -442,7 +443,7 @@ class AfTreatmentService:
                 if motion_started:
                     if self.bias_adapter is not None:
                         cleanup("bias_clear", self.bias_adapter.clear_bias)
-                    cleanup("field_reset", self.adapter.reset_field)
+                    cleanup("field_reset", lambda: reset_after_bias(self.adapter, self.bias_adapter))
                     cleanup("home_after", self.vertical.home_to_top, motion=True)
             finally:
                 if cooler_started:

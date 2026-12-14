@@ -198,58 +198,154 @@ class QueueFieldOutputs:
         return self._perform_cutoff(session, operation, root['run_id'])
 
     def _perform_cutoff(self, session, operation, run_id):
-        errors, arm_record, pulse_record, af_record = [], None, None, None
-        # ARM cutoff is independent and attempted even if capacitor discharge fails.
-        try:
-            arm_record = self.arm.clear_bias_verified().to_dict()
-            if arm_record['safe_state_confirmed'] is not True:
-                errors.append('ARM cutoff: ' + arm_record['error'])
-        except Exception as exc:
-            errors.append('ARM cutoff: ' + str(exc))
-        # Stop AF processes and zero both DACs before pulse recovery can switch
-        # shared relays. Capacitor charge is still unknown at this boundary.
-        af_zero = False
-        try:
-            self.af.recover_safe_field(clear_relays=False)
-            af_record = copy.deepcopy(self.af.last_safe_field_recovery)
-            af_zero = af_record['outputs_zero_confirmed'] is True
-        except Exception as exc:
-            af_record = copy.deepcopy(getattr(self.af, 'last_safe_field_recovery', None))
-            errors.append('AF cutoff: ' + str(exc))
-        initial_af_record = copy.deepcopy(af_record)
-        pulse_safe = False
-        if self.pulse is None:
-            self._validate(session)
-            pulse_safe = True  # Operator isolation only. No capacitor measurement.
-        else:
-            try:
-                pulse_record = self.pulse.recover_safe_state(sample_id='queue-field-cutoff',
-                    run_id=run_id, clear_relays=af_zero).to_dict()
-                pulse_safe = pulse_record['safe_state_confirmed'] is True and pulse_record['simulated'] is False
-            except PulseCircuitError as exc:
-                pulse_record = exc.record.to_dict()
-                errors.append('Pulse discharge: ' + str(exc))
-            except Exception as exc:
-                errors.append('Pulse discharge: ' + str(exc))
-        if af_zero and pulse_safe:
-            try:
-                self.af.recover_safe_field(clear_relays=True)
-                af_record = copy.deepcopy(self.af.last_safe_field_recovery)
-            except Exception as exc:
-                af_record = copy.deepcopy(getattr(self.af, 'last_safe_field_recovery', None))
-                errors.append('AF cutoff: ' + str(exc))
-        else:
-            errors.append('AF relay cutoff withheld until AF outputs and pulse discharge are verified.')
-        if af_record is not None:
-            af_record['initial_output_cutoff'] = initial_af_record
+        errors, arm_record, pulse_record, af_record = cutoff_fields(
+            self.af, self.arm, self.pulse, run_id=run_id, sample_id='queue-field-cutoff',
+            verify_isolation=lambda: self._validate(session))
         try:
             self._validate(session)
         except Exception as exc:
             errors.append(str(exc))
-        safe = not errors and pulse_safe and arm_record is not None and af_record is not None
+        safe = not errors and arm_record is not None and af_record is not None
         context = dict(schema='rapidpy.queue_field_off_state.v1', queue_token=session.token,
             instance_id=self.instance_id, evidence_id=uuid.uuid4().hex, phase='off' if safe else 'unverified')
         record = QueueFieldOutputsRecord(operation, copy.deepcopy(self.profile), arm_record, pulse_record,
                                           af_record, tuple(errors), safe, context)
         self.last_record = record
         return record
+
+
+def cutoff_fields(af, arm, pulse, *, run_id, sample_id, verify_isolation, arm_required=True):
+    """Off-only sequence shared by queue evidence and the original live session."""
+    errors, arm_record, pulse_record, af_record = [], None, None, None
+    bias_zero = arm is None and not arm_required
+    if arm is None and arm_required:
+        errors.append('ARM cutoff unavailable. Bias zero is unverified.')
+    if arm is not None:
+        try:
+            arm_record = arm.clear_bias_verified().to_dict()
+            bias_zero = arm.bias_zero_confirmed is True
+            if arm_record['safe_state_confirmed'] is not True:
+                errors.append('ARM cutoff: ' + arm_record['error'])
+        except Exception as exc:
+            errors.append('ARM cutoff: ' + str(exc))
+
+    # The independent ARM gate can open after its own DAC settles. The shared
+    # relay word must wait for both AF DACs and the capacitor as well.
+    af_zero = False
+    if af is not None:
+        try:
+            af.recover_safe_field(clear_relays=False)
+            af_record = copy.deepcopy(af.last_safe_field_recovery)
+            af_zero = af_record['outputs_zero_confirmed'] is True
+        except Exception as exc:
+            af_record = copy.deepcopy(getattr(af, 'last_safe_field_recovery', None))
+            errors.append('AF cutoff: ' + str(exc))
+    initial_af_record = copy.deepcopy(af_record)
+    pulse_safe = False
+    if pulse is None:
+        verify_isolation()
+        pulse_safe = True
+    else:
+        try:
+            pulse_record = pulse.recover_safe_state(sample_id=sample_id, run_id=run_id,
+                clear_relays=af_zero and bias_zero).to_dict()
+            pulse_safe = pulse_record['safe_state_confirmed'] is True and pulse_record['simulated'] is False
+        except PulseCircuitError as exc:
+            pulse_record = exc.record.to_dict()
+            errors.append('Pulse discharge: ' + str(exc))
+        except Exception as exc:
+            errors.append('Pulse discharge: ' + str(exc))
+    if af_zero and bias_zero and pulse_safe:
+        try:
+            af.recover_safe_field(clear_relays=True)
+            af_record = copy.deepcopy(af.last_safe_field_recovery)
+            if af_record['safe_state_confirmed'] is not True:
+                errors.append('AF relay clear was not verified.')
+        except Exception as exc:
+            af_record = copy.deepcopy(getattr(af, 'last_safe_field_recovery', None))
+            errors.append('AF cutoff: ' + str(exc))
+    elif af is not None or pulse is not None:
+        errors.append('AF relay cutoff withheld until DAC zero and pulse discharge are verified.')
+    if af_record is not None:
+        af_record['initial_output_cutoff'] = initial_af_record
+    return errors, arm_record, pulse_record, af_record
+
+
+class SessionFieldOutputs:
+    """Keep the probed circuits even if an adapter subsequently loses its connection."""
+
+    def __init__(self, backend):
+        self.store = backend._safety_store
+        self.boards = {}
+        self.remember(backend._af_demag)
+        self.arm = backend._arm_bias
+        self.pulse = backend._pulse_irm.make_circuit() if backend._pulse_irm is not None else None
+        self.config = backend._config
+        self.bindings = self._bindings()
+
+    def remember(self, adapter):
+        controller = getattr(adapter, '_controller', None)
+        if isinstance(controller, AdwinAFController):
+            self.boards.setdefault(controller.board.board_num, controller)
+
+    def __bool__(self):
+        return bool(self.boards or self.arm is not None or self.pulse is not None)
+
+    def _bindings(self):
+        cfg = self.config
+        return copy.deepcopy((cfg.irm_arm, cfg.pulse_irm, cfg.vacuum.mcc_outputs, cfg.af_demag.cooler_output))
+
+    def _validate(self):
+        arm, pulse, vacuum, cooler = self.bindings
+        if (self._bindings() != self.bindings
+                or any(key != ctrl.board.board_num for key, ctrl in self.boards.items())):
+            raise HardwareSafetyError('Field bindings changed. Restore the original station before cutoff.')
+        reserved = {tuple(value) for value in vacuum.values()}
+        reserved.add(tuple(cooler))
+        if self.arm is not None:
+            gate = (arm.arm_board, arm.arm_digital_port, arm.arm_gate_bit)
+            if (gate in reserved or self.arm.cfg != arm or self.arm.controller.board != arm.arm_board):
+                raise HardwareSafetyError('ARM cutoff requires the original independent gate and DAC.')
+            reserved.add(gate)
+        if self.pulse is not None:
+            validate_pulse_bindings(pulse, require_irm=False)
+            if (self.pulse.cfg != pulse or self.pulse.daq.board != pulse.board
+                    or self.boards.get(pulse.relay_board) is not self.pulse.relays
+                    or any((pulse.board, pulse.digital_port, bit) in reserved for bit in (pulse.fire_bit, pulse.trim_bit))
+                    or (self.arm is not None and arm.arm_board == pulse.board and arm.arm_dac_channel == pulse.dac_channel)):
+                raise HardwareSafetyError('Pulse cutoff requires the original independent outputs.')
+
+    def _no_pulse(self):
+        cfg = self.config.pulse_irm
+        if self.boards and (cfg.axial_enabled or cfg.transverse_enabled or cfg.relay_board != -1):
+            raise HardwareSafetyError('Pulse discharge unavailable. Relay clear withheld.')
+
+    def verify_off(self, *, treatment=None, profile=None):
+        if not self:
+            return
+        with self.store.operation_lease():
+            pending = self.store.pending()
+            if treatment is not None:
+                from rapidpy_common.startup_closeout import owner_of
+                # Off-only retry on the original treatment. No motor recovery,
+                # journal settlement or bypass of the operator warning.
+                if (pending != treatment or pending['family'] not in {'pulse', 'af', 'arm', 'rrm'}
+                        or owner_of(pending).app_id != 'rapid_main' or profile is None
+                        or self.store.pending(profile) != pending):
+                    raise HardwareSafetyError('The original treatment or station binding has changed.')
+            elif pending is not None:
+                raise HardwareSafetyError('Recover the original unfinished operation before field cutoff.')
+            self._validate()
+            boards = dict(self.boards)
+            first = self.pulse.cfg.relay_board if self.pulse is not None else next(iter(boards), None)
+            errors, _, _, _ = cutoff_fields(boards.pop(first, None), self.arm, self.pulse,
+                sample_id='session-field-cutoff', run_id='', verify_isolation=self._no_pulse,
+                arm_required=self.config.irm_arm.arm_enabled)
+            # The IRM diagnostic may have probed a second ADwin device number.
+            for controller in boards.values():
+                try:
+                    controller.recover_safe_field(clear_relays=not errors)
+                except Exception as exc:
+                    errors.append(f'ADwin cutoff: {exc}')
+            if errors:
+                raise HardwareSafetyError('; '.join(errors))

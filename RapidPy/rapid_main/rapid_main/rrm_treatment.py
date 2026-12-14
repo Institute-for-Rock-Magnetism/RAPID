@@ -13,6 +13,7 @@ import uuid
 
 from .af_treatment import (AfTreatmentRecord, AfTreatmentPhase, AfTreatmentError,
                            CalibratedAfRamp, plan_calibrated_af_ramp)
+from .arm_bias import reset_after_bias
 
 
 @dataclass(frozen=True)
@@ -156,7 +157,8 @@ class RrmTreatmentService:
         finally:
             if started:
                 bias_cleanup = (("bias_clear", self.bias_adapter.clear_bias, False),) if self.bias_adapter is not None else ()
-                for name, action, native in (*bias_cleanup, ("field_reset", self.adapter.reset_field, False),
+                reset = lambda: reset_after_bias(self.adapter, self.bias_adapter)
+                for name, action, native in (*bias_cleanup, ("field_reset", reset, False),
                                             ("spin_stop_verified", self.turning.stop_spin, True)):
                     try: phase(name, action, native=native)
                     except Exception as exc: errors.append(f"{name}: {exc}")
@@ -179,7 +181,8 @@ class RrmTreatmentService:
         """Independently clear field and stop turning before any lift motion."""
         phases, errors = [], []
         bias_cleanup = (("bias_clear", self.bias_adapter.clear_bias),) if self.bias_adapter is not None else ()
-        for name, action in (*bias_cleanup, ("field_reset", self.adapter.reset_field), ("spin_stop_verified", self.turning.stop_spin)):
+        reset = lambda: reset_after_bias(self.adapter, self.bias_adapter)
+        for name, action in (*bias_cleanup, ("field_reset", reset), ("spin_stop_verified", self.turning.stop_spin)):
             try:
                 value = action()
                 if name == "spin_stop_verified" and not value.success:

@@ -42,12 +42,24 @@ class ArmBiasTests(unittest.TestCase):
         self.assertAlmostEqual(sum(self.clock.slept), 2.5)
         self.assertEqual(len(adapter.communication_events()), 10)
 
-    def test_bias_failure_still_attempts_gate_disconnection(self):
+    def test_bias_zero_failure_withholds_gate_switch(self):
         adapter = self.adapter()
         self.controller.analog_output.side_effect = RuntimeError("DAC fault")
         with self.assertRaisesRegex(RuntimeError, "DAC fault"):
             adapter.clear_bias()
-        self.controller.digital_output.assert_called_once_with(1,0,True)
+        self.controller.digital_output.assert_not_called()
+
+    def test_failed_bias_zero_in_treatment_cannot_fall_through_to_relay_reset(self):
+        adapter = self.adapter()
+        self.controller.analog_output.side_effect = RuntimeError("DAC fault")
+        af = Mock(simulated=False)
+        service = AfTreatmentService(af, Mock(), Mock(), bias_adapter=adapter, bias_mT=.5,
+                                     sleep=self.clock.sleep, clock=self.clock.now)
+        with self.assertRaises(AfTreatmentError):
+            service.execute(plan_af_treatment("AFZ50", configured_af(), 3000), sample_id="S1", run_id="R1")
+        af._controller.recover_safe_field.assert_called_once_with(clear_relays=False)
+        af.reset_field.assert_not_called()
+        self.controller.digital_output.assert_not_called()
 
     def test_af_ramp_remains_unchanged_and_bias_is_cleared_before_return(self):
         adapter = self.adapter()

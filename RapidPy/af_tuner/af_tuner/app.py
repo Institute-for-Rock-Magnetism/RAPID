@@ -609,6 +609,7 @@ class AutoTuneWorker(QtCore.QObject):
                          "step_hz": self._step, "hold_ms": self._hold_ms, "io_rate_hz": self._io_rate_hz,
                          "ramp_peak_v": self._ramp_peak_v, "monitor_peak_v": self._monitor_peak_v}
             with af_diagnostic_operation(controller, operation) as observations:
+                self.session_controller = controller
                 for request, guard in sweep:
                     if self._abort:
                         raise InterruptedError("Auto-tune stopped by operator.")
@@ -728,6 +729,7 @@ class DenseCaptureWorker(QtCore.QObject):
                 )
             operation = {"action": "dense_capture", "owner_app": APP_ID, "coil": self._coil, "request": asdict(request)}
             with af_diagnostic_operation(controller, operation) as observations:
+                self.session_controller = controller
                 with firing_context(step=self._label):
                     capture = run_observed(controller, controller.run_dense_loopback, request, source="af_tuner",
                                            operation="dense_capture", should_stop=lambda: self._stop, guard=guard,
@@ -801,7 +803,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_coil_locked(False, announce=False)
         self._set_backend_status("Not connected", "#6c5a53")
         self._set_comm_summary("Communication check not run yet.", "#6c5a53")
-        self._set_relay_status("Relay state unknown.", "#6c5a53")
+        self._set_relay_status("Relay controls OFF. Board not yet read.", "#6c5a53")
         self._reset_plot_view()
 
         compact_font = QtGui.QFont(self.font())
@@ -1926,11 +1928,13 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             try:
                 version = controller.test_version()
+                self._safety.remember(controller)
             except Exception:
                 version = 0
             # Connecting probes the existing board. Relay/boot/output actions
             # require a journaled diagnostic operation, never an eager connect.
             relay_word = controller.get_digout()
+            self._safety.remember(controller)
             self._last_version = version
             self._ctrl = controller
             self._connected = True
@@ -2008,6 +2012,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._ctrl.reload_confirmed_wiring(operation_active=self._worker is not None)
             board = ramp_board(self._build_backend_from_widgets())
             board.require_confirmed_wiring()
+            if board.board_num != self._ctrl.board.board_num:
+                self._connect_backend()
+                if self._ctrl is None:
+                    return
             if board != self._ctrl.board:
                 self._ctrl.board = board
             self._ctrl.limits = self._runtime_limits()
@@ -2371,10 +2379,10 @@ class MainWindow(QtWidgets.QMainWindow):
         return False
 
     def closeEvent(self, event) -> None:
+        event.ignore()
         if self._worker_thread is not None:
             MainWindow._stop_workers(self)
             self._append("Stopping diagnostic; waiting for verified output cleanup before closing.")
-            event.ignore()
             return
         self._safety.closeout.handle_close(event)
         self._close_after_cleanup = False
@@ -2513,4 +2521,5 @@ def main() -> int:
     window = MainWindow()
     set_app_icon(window, "af_tuner_icon.ico", _assets_dir())
     window.show()
-    return app.exec()
+    from rapidpy_common.safety_ui import exec_with_closeout
+    return exec_with_closeout(window)

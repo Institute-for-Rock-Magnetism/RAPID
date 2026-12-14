@@ -7,12 +7,14 @@ import time
 import uuid
 
 from rapidpy_common.adwin_af import AdwinAFController, AdwinBoardConfig
+from rapidpy_common.mcc_daq import MccDaq
 from rapidpy_common.relay_wiring import load_relay_wiring, require_confirmed_wiring
 
 from .twin.model import Channel, FieldKind, FieldPhase, ValueKind
 from .twin.producers import field_event, scope, pin_epoch
 
 from .pulse_irm import plan_pulse_irm
+from .dac import write_verified_bit
 
 
 def validate_pulse_bindings(cfg, *, require_irm=True):
@@ -109,6 +111,18 @@ class PulseCircuit:
             self.relays.verify_relay_setup_ready(require_zero=False)
         return word
 
+    def _clear_discharged_relays(self):
+        # Standalone treatment recovery may be the first call after interruption.
+        # A discharged capacitor alone says nothing about the shared AF DACs.
+        if isinstance(self.relays, AdwinAFController):
+            return self.relays.recover_safe_field()
+        return self.relays.set_digout(0)
+
+    def _off_bit(self, bit, high):
+        if isinstance(self.daq, MccDaq):
+            return write_verified_bit(self.daq, self.cfg.digital_port, bit, high)
+        return self.daq.digital_output(self.cfg.digital_port, bit, high)
+
     @pin_epoch
     def recover_safe_state(self,*,sample_id,run_id,clear_relays=True):
         """Zero/bleed only: never charge or assert the active-low fire switch."""
@@ -138,8 +152,8 @@ class PulseCircuit:
             errors.append(str(exc))
         else:
             action("recovery_charge_zero",lambda:self.daq.analog_output(self.cfg.dac_channel,0,self.cfg.voltage_range))
-            action("recovery_fire_inhibit",lambda:self.daq.digital_output(self.cfg.digital_port,self.cfg.fire_bit,True))
-            action("recovery_trim_on",lambda:self.daq.digital_output(self.cfg.digital_port,self.cfg.trim_bit,self.cfg.trim_on_high))
+            action("recovery_fire_inhibit", lambda: self._off_bit(self.cfg.fire_bit, True))
+            action("recovery_trim_on", lambda: self._off_bit(self.cfg.trim_bit, self.cfg.trim_on_high))
             deadline,stable = self.monotonic()+self.cfg.discharge_timeout_s,0
             try:
                 while stable<3:
@@ -160,7 +174,7 @@ class PulseCircuit:
             if not clear_relays:
                 errors.append('Recovery relay clear withheld until participating AF outputs are verified stopped and zero.')
             if discharged and not errors:
-                action("recovery_relay_clear",lambda:self.relays.set_digout(0))
+                action("recovery_relay_clear", self._clear_discharged_relays)
                 actual = action("recovery_relay_readback",self.relays.get_digout)
                 if actual!=0:
                     errors.append("Recovery relay clear was not verified.")
@@ -340,7 +354,11 @@ class PulseCircuit:
             error = f"{type(exc).__name__}: {exc}"
         finally:
             if started:
-                for name,operation in (("charge_zero",lambda:voltage(0)),("fire_off",lambda:fire(True)),("trim_on",lambda:trim(True))):
+                for name, operation in (
+                    ("charge_zero", lambda: voltage(0)),
+                    ("fire_off", lambda: self._off_bit(self.cfg.fire_bit, True)),
+                    ("trim_on", lambda: self._off_bit(self.cfg.trim_bit, self.cfg.trim_on_high)),
+                ):
                     try:
                         phase("cleanup_"+name,operation)
                     except Exception as exc:
@@ -352,7 +370,7 @@ class PulseCircuit:
                     cleanup.append(f"discharge: {exc}")
                 if discharged and not cleanup:
                     try:
-                        phase("relay_clear",lambda:self.relays.set_digout(0))
+                        phase("relay_clear", self._clear_discharged_relays)
                         actual = phase("relay_clear_readback",self.relays.get_digout)
                         if actual != 0:
                             raise RuntimeError("Pulse relays did not return to zero.")

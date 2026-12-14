@@ -621,6 +621,7 @@ class AutoClipWorker(QtCore.QObject):
             operation = {"action": "clipping_scan", "owner_app": APP_ID,
                          "coil": self._coil, "config": asdict(self._config)}
             with af_diagnostic_operation(controller, operation) as observations:
+                self.session_controller = controller
                 for pass_name, sweep in (("up", amplitudes), ("down", list(reversed(amplitudes)))):
                     point_total = len(sweep)
                     for index, amplitude in enumerate(sweep, start=1):
@@ -729,7 +730,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_coil_locked(False, announce=False)
         self._set_backend_status("Not connected", "#6c5a53")
         self._set_comm_summary("Communication check not run yet.", "#6c5a53")
-        self._set_relay_status("Relay state unknown.", "#6c5a53")
+        self._set_relay_status("Relay controls OFF. Board not yet read.", "#6c5a53")
         self._clear_plot_state()
 
         set_app_icon(self, "af_clip_test_icon.ico", _assets_dir())
@@ -1750,11 +1751,13 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             try:
                 version = controller.test_version()
+                self._safety.remember(controller)
             except Exception:
                 version = 0
             # Connecting probes the existing board. Relay/boot/output actions
             # require a journaled diagnostic operation, never an eager connect.
             relay_word = controller.get_digout()
+            self._safety.remember(controller)
             self._last_version = version
             self._ctrl = controller
             self._connected = True
@@ -1830,6 +1833,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._ctrl.reload_confirmed_wiring(operation_active=self._worker is not None)
             board = ramp_board(self._build_backend_from_widgets())
             board.require_confirmed_wiring()
+            if board.board_num != self._ctrl.board.board_num:
+                self._connect_backend()
+                if self._ctrl is None:
+                    return
             if board != self._ctrl.board:
                 self._ctrl.board = board
             self._ctrl.limits = self._runtime_limits()
@@ -1977,10 +1984,10 @@ class MainWindow(QtWidgets.QMainWindow):
         return False
 
     def closeEvent(self, event) -> None:
+        event.ignore()
         if self._worker_thread is not None:
             self._stop_workers()
             self._append("Stopping clipping test; waiting for verified output cleanup before closing.")
-            event.ignore()
             return
         self._safety.closeout.handle_close(event)
         self._close_after_cleanup = False
@@ -2114,4 +2121,5 @@ def main() -> int:
     window = MainWindow()
     set_app_icon(window, "af_clip_test_icon.ico", _assets_dir())
     window.show()
-    return app.exec()
+    from rapidpy_common.safety_ui import exec_with_closeout
+    return exec_with_closeout(window)

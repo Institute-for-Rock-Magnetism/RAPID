@@ -173,6 +173,16 @@ class Usb234LifecycleTests(unittest.TestCase):
             call.digital_output(AUXPORT, 2, True),
         ])
 
+    def test_close_does_not_open_a_different_pending_board(self):
+        self._show()
+        token = self._seed_own_record()
+        with patch("rapidpy_common.safety_ui.ask_close_unverified", return_value="close_anyway") as ask:
+            self.dialog.close()
+            wait_until(lambda: not self.dialog.isVisible())
+        ask.assert_called_once()
+        self.assertEqual(self.opened, [])
+        self.assertEqual(self.store.pending()["token"], token)
+
     def test_close_releases_live_hold(self):
         self._arm()
         self._activate(4)

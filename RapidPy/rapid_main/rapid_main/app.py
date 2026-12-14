@@ -16,7 +16,7 @@ from pathlib import Path
 import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from rapidpy_common.safety_ui import LifecycleRunner, SafetyBanner, ask_close_unverified
+from rapidpy_common.safety_ui import LifecycleRunner, SafetyBanner, ask_close_unverified, exec_with_closeout
 from rapidpy_common.startup_closeout import SafeStateResult, SafetyLifecycle, describe_pending
 from rapidpy_common.ui import (
     MIN_WINDOW_WIDTH,
@@ -2622,6 +2622,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return service.station_admission_reason(recovery_owner=recovery_owner)
 
     def _bind_measurement_af_admission(self):
+        from .queue_field_outputs import SessionFieldOutputs
+        fields = getattr(self._measurement_backend, "field_outputs", None)
+        self._session_fields = fields if isinstance(fields, SessionFieldOutputs) else None
+        if self._session_fields is not None:
+            fields.remember(self._af_demag_backend)
+            fields.remember(self._irm_arm_backend)
         setter = getattr(type(self._measurement_backend), "set_af_admission", None)
         if setter is not None:
             setter(self._measurement_backend, self._autocal.af_admission_reason)
@@ -3212,6 +3218,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_nocomm_toggled(self, on: bool) -> None:
         with self._autocal.ownership_gate():
             reason = self._operating_mode_change_blocker(on)
+            if not reason and getattr(self, "_session_fields", None):
+                # Never discard live handles and then try to reopen them in No-Comm.
+                try:
+                    self._session_fields.verify_off()
+                except Exception as exc:
+                    reason = f"Outputs NOT verified off. {exc}"
             if reason:
                 self._nocomm_btn.blockSignals(True)
                 self._nocomm_btn.setChecked(bool(self.config.general.nocomm))
@@ -3469,6 +3481,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self.config.general.nocomm:
                 manual_arm = ManualArmTreatment(self._measurement_backend, Path(self.config.general.data_dir) / "manual_treatments")
             dialog = IrmArmDialog(self, backend=manual_arm or self._irm_arm_backend, manual_arm=manual_arm,
+                                  verify_close=self._session_fields.verify_off if self._session_fields else None,
                                   admit_treatments=self.admit_treatment_plan,
                                   recovery_only=recovery_only or MainWindow._can_recover_manual_treatment(self._measurement_backend))
             dialog.setWindowIcon(self.windowIcon())
@@ -3477,7 +3490,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             self._owned_dialogs["irm"] = dialog
             self._owned_dialog_leases["irm"] = leases[0]
-            dialog.exec()
+            exec_with_closeout(dialog, modal=True)
         except (DeviceOwnershipError, RuntimeError) as exc:
             QtWidgets.QMessageBox.warning(self, "IRM / ARM Control", str(exc))
         finally:
@@ -4142,6 +4155,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event) -> None:
         """Confirm safe shutdown and persist layout settings before closing."""
+        event.ignore()  # A failing cleanup callback must not accept a Qt close.
         if self._closeout_prompt_open:
             event.ignore()
             return
@@ -4208,21 +4222,60 @@ class MainWindow(QtWidgets.QMainWindow):
             if panel is not None:
                 panel.close_twin_page()
 
+    def _verify_session_fields(self, treatment=None):
+        # Settings restore also needs a synchronous close decision. Keep Qt
+        # responsive during discharge without admitting another user command.
+        from concurrent.futures import ThreadPoolExecutor
+
+        def cutoff():
+            if treatment is None:
+                return self._session_fields.verify_off()
+            profile = self._measurement_backend._safety_profile(saved_profile=treatment["profile"])
+            return self._session_fields.verify_off(treatment=treatment, profile=profile)
+
+        loop = QtCore.QEventLoop()
+        self._closeout_prompt_open = True
+        try:
+            self.set_status("Verifying ARM, AF and pulse outputs off…")
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                future = worker.submit(cutoff)
+                future.add_done_callback(lambda _: QtCore.QMetaObject.invokeMethod(
+                    loop, "quit", QtCore.Qt.ConnectionType.QueuedConnection))
+                loop.exec(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+                # Even a direct QApplication.exit() cannot abandon this worker.
+                future.result()
+        finally:
+            self._closeout_prompt_open = False
+
     def _confirm_pending_closeout(self):
         while True:
             status = self._pending_hardware_status()
-            if status.kind not in {"own", "unreadable", "busy"}:
+            if status.kind == "none" and getattr(self, "_session_fields", None):
+                try:
+                    self._verify_session_fields()
+                    return True
+                except Exception as exc:
+                    message = f"Outputs NOT verified off. {exc}"
+            elif status.kind not in {"own", "unreadable", "busy"}:
                 return True
-            self._show_pending_recovery(status)
+            else:
+                self._show_pending_recovery(status)
+                message = self._safety_banner.label.text()
+                if (status.kind == "own" and getattr(self, "_session_fields", None)
+                        and status.state["family"] in {"pulse", "af", "arm", "rrm"}):
+                    try:
+                        self._verify_session_fields(status.state)
+                    except Exception as exc:
+                        message += f" Field cutoff failed. {exc}"
             self._closeout_prompt_open = True
             try:
-                choice = ask_close_unverified(self, self._safety_banner.label.text())
+                choice = ask_close_unverified(self, message)
             finally:
                 self._closeout_prompt_open = False
             if choice == "retry":
                 continue
             if choice == "close_anyway":
-                self.log_event("Closing RAPID with outputs unverified. " + self._safety_banner.label.text())
+                self.log_event("Closing RAPID with outputs unverified. " + message)
                 return True
             self._shutdown_cleanup_requested = self._shutdown_retry_pending = False
             self._shutdown_requested_dialogs.clear()
@@ -5564,4 +5617,4 @@ def main() -> int:
 
     for delay_ms in (0, 150, 350, 750, 1400):
         window._defer_window_callback(delay_ms, _enforce_startup_fit)
-    return app.exec()
+    return exec_with_closeout(window)

@@ -15,7 +15,7 @@ from rapidpy_common.adwin_af import AdwinBoardConfig, AdwinCoilLimits, default_s
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore, default_safety_path
 from rapidpy_common.paths import station_data_directory
 from rapidpy_common.safety_ui import CloseoutGuard, LifecycleRunner, SafetyBanner
-from rapidpy_common.startup_closeout import SafeStateResult, SafetyLifecycle, describe_pending, owner_of
+from rapidpy_common.startup_closeout import CloseoutResult, SafeStateResult, SafetyLifecycle, describe_pending, owner_of
 
 
 _SETTINGS_CHANGED = (
@@ -122,6 +122,31 @@ class _OwnedRecoveryStore(HardwareSafetyStore):
             yield
 
 
+class _AfLifecycle(SafetyLifecycle):
+    def __init__(self, safety):
+        self.safety = safety
+        super().__init__(safety.app_id, store=safety.store, recover_own=safety._recover_own,
+                         stop_workers=safety._stop_workers)
+
+    def closeout(self, *, workers_stopped=False):
+        safety = self.safety
+        safety.recovered_board = None
+        result = super().closeout(workers_stopped=workers_stopped)
+        if not result.can_close or not safety.controllers:
+            return result
+        if describe_pending(safety.app_id, safety.store).kind != "none":
+            return result  # A different app owns the station.
+        for number, controller in safety.controllers.items():
+            if number == safety.recovered_board:
+                continue
+            if controller.board.board_num != number:
+                return CloseoutResult(False, False, "Outputs NOT verified off. ADwin binding changed.")
+            plan = {"action": "verify_outputs_off", "owner_app": safety.app_id}
+            with af_diagnostic_safety.af_diagnostic_operation(controller, plan, store=safety.store):
+                pass  # The journal's finally block performs non-booting recovery.
+        return CloseoutResult(True, False, "Outputs verified off.")
+
+
 class _AfCloseoutGuard(CloseoutGuard):
     @property
     def closing(self):
@@ -161,12 +186,8 @@ class AfSafety:
         self.banner.recover_requested.connect(self.recover_now)
         self.runner = LifecycleRunner(window)
         self.runner.finished.connect(self._finished)
-        self.lifecycle = SafetyLifecycle(
-            app_id, store=self.store, recover_own=self._recover_own, stop_workers=self._stop_workers,
-            # Every AF operation clears its outputs inside its journaled scope.
-            # A failed release remains recorded and is recovered as an own operation.
-            is_holding=lambda: False,
-        )
+        self.controllers = {}
+        self.lifecycle = _AfLifecycle(self)
         self.closeout = _AfCloseoutGuard(window, self.lifecycle, banner=self.banner, log=window._append)
 
     @property
@@ -194,6 +215,9 @@ class AfSafety:
             self._start(self._recover_explicit, offer_boot=True)
 
     def report_worker_cleanup(self):
+        controller = getattr(self.window._worker, "session_controller", None)
+        if controller is not None:
+            self.remember(controller)
         status = describe_pending(self.app_id, self.store)
         self.banner.show_status(status)
         if status.kind != "none":
@@ -201,6 +225,9 @@ class AfSafety:
 
     def _stop_workers(self):
         return self.stop_workers() and not self.running
+
+    def remember(self, controller):
+        self.controllers[controller.board.board_num] = controller
 
     def _start(self, method, after_check=None, *, offer_boot=False):
         self.running = True
@@ -254,7 +281,7 @@ class AfSafety:
         operation = {"action": "verify_outputs_off", "owner_app": self.app_id}
         try:
             with af_diagnostic_safety.af_diagnostic_operation(controller, operation, store=self.store):
-                pass
+                self.remember(controller)
         except HardwareSafetyError as exc:
             status = describe_pending(self.app_id, self.store)
             if status.kind == "own":
@@ -277,12 +304,21 @@ class AfSafety:
         if state["profile"] != profile:
             raise HardwareSafetyError(_SETTINGS_CHANGED)
         store = _OwnedRecoveryStore(self.store.path, self.app_id, state, profile)
-        controller = self.controller(board=board, limits=limits)
+        if self.closeout.closing:
+            controller = self.controllers.get(board.board_num)
+            if controller is None:
+                raise HardwareSafetyError("No session connection. Use Recover now before closing.")
+            if af_diagnostic_safety.station_profile(controller) != profile:
+                raise HardwareSafetyError(_SETTINGS_CHANGED)
+        else:
+            controller = self.controller(board=board, limits=limits)
+            self.remember(controller)
         recover = af_diagnostic_safety.recover_af_diagnostic
         if self._boot_token is not None:
             recover = getattr(af_diagnostic_safety, "recover_af_diagnostic_by_boot", recover)
         try:
             recover(controller, store=store)
+            self.recovered_board = board.board_num
         except HardwareSafetyError as exc:
             if _board_timed_out(exc):
                 self._unresponsive_token = state["token"]

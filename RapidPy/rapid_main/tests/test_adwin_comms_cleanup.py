@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtTest import QTest
 
 from adwin_comms import app as comms
-from rapidpy_common.adwin_af import AdwinError
+from rapidpy_common.adwin_af import AdwinBoardConfig, AdwinError
 from rapidpy_common.af_diagnostic_safety import station_profile
 from tests.test_aux_adwin_safety import DiagnosticFixture
 from rapidpy_common.relay_wiring import RelayWiring, save_relay_wiring
@@ -389,6 +389,31 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
         self.ctrl.recover_safe_field.assert_called_once()
         self.ctrl.boot_board.assert_not_called()
         self.assertTrue(window._close_verified)
+
+    def test_close_after_timeout_still_verifies_if_command_settles(self):
+        window = self.make_window(startup=False)
+        window._worker_thread = Mock()
+        with patch.object(window, "_ask_close_action", return_value="close"):
+            self.assertFalse(window.close())
+            window._on_close_timeout()
+            window._worker_thread = None
+            window._continue_close()
+            self.wait_for(lambda: window._close_verified)
+        self.ctrl.recover_safe_field.assert_called_once_with()
+        self.ctrl.boot_board.assert_not_called()
+
+    def test_layout_failure_and_lost_connection_do_not_skip_previous_boards(self):
+        window = self.make_window(startup=False)
+        other = Mock(board=AdwinBoardConfig(board_num=2), limits=self.ctrl.limits)
+        window._session_controllers = {1: self.ctrl, 2: other}
+        window._close_controller = other
+        window._booted, window._ctrl = False, None
+        with patch.object(window, "_save_layout", side_effect=OSError("disk full")):
+            window.close()
+            self.wait_for(lambda: window._close_verified)
+        for ctrl in (self.ctrl, other):
+            ctrl.recover_safe_field.assert_called_once_with()
+            ctrl.boot_board.assert_not_called()
 
     def test_close_retries_failed_manual_cleanup_then_verifies(self):
         window = self.make_window(startup=False)

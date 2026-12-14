@@ -167,7 +167,8 @@ class QueueSide:
             for block in blocks:
                 audit = block.audit
                 if (audit is None or audit.simulated or audit.is_holder_block or not audit.block_id
-                        or not audit.holder_record_id or len(block.observations) != 6
+                        or (not audit.holder_record_id and block.holder_decision != "none")
+                        or len(block.observations) != 6
                         or (audit.sample_name, audit.treatment_label, audit.run_id)
                         != (self.pair.specimen, self.pair.label, self.run_id)):
                     raise ValueError('Paired acquisition requires the original live specimen audit.')

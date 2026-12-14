@@ -236,6 +236,9 @@ class BlockContext:
     holder_recorded_iso: str = ""
     is_holder_block: bool = False
     simulated: bool = False
+    holder_decision: str = ""
+    holder_moment_emu: Vector3 = (0., 0., 0.)
+    holder_positions: Position4 | None = None
 
 
 @dataclass(frozen=True)
@@ -519,7 +522,9 @@ class BracketedAcquisitionService:
                 positions[3].calibrated_vector,
             ),
             zero_after=zero_after.calibrated_vector,
-            holder_positions=_coerce_holder(holder_positions),
+            holder_positions=_coerce_holder(holder_positions if holder_positions is not None else ctx.holder_positions),
+            holder_decision=ctx.holder_decision,
+            holder_moment_emu=ctx.holder_moment_emu,
             is_up=bool(is_up),
             range_factor=float(cfg.range_factor),
             # Calibration was already applied per axis above, exactly once,

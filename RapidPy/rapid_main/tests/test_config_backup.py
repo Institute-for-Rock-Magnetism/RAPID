@@ -43,6 +43,27 @@ class ConfigBackupTests(unittest.TestCase):
         self.assertEqual(restored.motion.zero_pos, -1200)
         self.assertEqual(restored.susceptibility.port, "COM7")
 
+    def test_holder_combo_round_trips_without_resetting_thresholds(self):
+        config = AppConfig()
+        config.squid.holder_drift_factor = 1.25
+        config.squid.holder_sigma_factor = 4.
+        panel = SettingsPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.load_from_config(config)
+        self.assertEqual(panel._holder_model.currentText(), "moment")
+        self.assertEqual(panel._holder_drift_factor.value(), 1.25)
+        self.assertEqual(panel._holder_sigma_factor.value(), 4.)
+        panel._holder_drift_factor.setValue(.75)
+        panel._holder_sigma_factor.setValue(2.5)
+        panel._holder_model.setCurrentText("vb6_raw")
+        panel.save_to_config(config)
+        self.assertEqual(config.squid.holder_model, "vb6_raw")
+        self.assertEqual(config.squid.holder_drift_factor, .75)
+        self.assertEqual(config.squid.holder_sigma_factor, 2.5)
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = write_config_backup(config, Path(tmp) / "backup.json")
+            self.assertEqual(read_config_backup(backup).squid, config.squid)
+
     def test_backup_reader_rejects_unknown_or_incomplete_schema(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "bad.json"

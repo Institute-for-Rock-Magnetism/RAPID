@@ -5,8 +5,8 @@ VB6 ``Measure_Read`` measures the holder with a *blank* holder correction
 replaces the module-level ``Holder``.  A rejected block halts the run and
 leaves the previous holder active.
 
-This module reproduces that command as a testable service so queue-level
-behavior — not just the reduction math — can be asserted.
+The default fits the accepted collection before replacement. The vb6_raw
+option retains the original per-position average for comparisons.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import math
 from typing import Callable
 
+from rapid_main.holder_model import DEFAULT_DRIFT_FACTOR, DEFAULT_SIGMA_FACTOR, DEFAULT_WARNING_FRACTION
 from rapid_main.holder_state import (
     HolderCorrection,
     HolderStateError,
@@ -45,6 +46,10 @@ class HolderMeasurementOutcome:
     rejection_reason: str = ""
 
     @property
+    def summary(self) -> str:
+        return self.correction.summary if self.installed and self.correction else self.rejection_reason
+
+    @property
     def retained_previous(self) -> bool:
         """True when the command finished without replacing the holder."""
 
@@ -63,6 +68,10 @@ class HolderMeasurementService:
         averaging_cycles: int = 1,
         flux_discontinuity_retries: int = 2,
         clock: Callable[[], datetime] | None = None,
+        holder_model: str = "moment",
+        drift_factor: float = DEFAULT_DRIFT_FACTOR,
+        sigma_factor: float = DEFAULT_SIGMA_FACTOR,
+        warning_fraction: float = DEFAULT_WARNING_FRACTION,
     ) -> None:
         self._acquire = acquire
         self._store = store
@@ -70,6 +79,8 @@ class HolderMeasurementService:
         self._averaging_cycles = max(1, int(averaging_cycles))
         self._retries = max(0, int(flux_discontinuity_retries))
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._fit_options = dict(holder_model=holder_model, drift_factor=drift_factor, sigma_factor=sigma_factor,
+                                 warning_fraction=warning_fraction)
 
     @property
     def store(self) -> HolderStateStore:
@@ -147,7 +158,7 @@ class HolderMeasurementService:
 
         try:
             correction = HolderCorrection.from_collection(blocks, holder_id=holder_id,
-                hole=hole, measured_at_iso=self._clock().isoformat())
+                hole=hole, measured_at_iso=self._clock().isoformat(), **self._fit_options)
         except (HolderStateError, ValueError, TypeError, KeyError, OverflowError) as exc:
             return HolderMeasurementOutcome(installed=False, correction=None, previous=previous,
                 blocks=tuple(blocks), results=tuple(results), recovery_attempts=recovery_attempts,

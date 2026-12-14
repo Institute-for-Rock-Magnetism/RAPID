@@ -124,6 +124,7 @@ class HolderCorrectionTests(unittest.TestCase):
     def test_legacy_holder_loads_but_cannot_authorize_susceptibility(self) -> None:
         correction = _correction()
         payload = correction.to_dict()
+        payload.pop("fit")
         payload.pop("susceptibility_raw")
         payload.pop("susceptibility_measured_at_iso")
         payload.pop("susceptibility_evidence_id")
@@ -155,10 +156,11 @@ class HolderStateStoreTests(unittest.TestCase):
         self.assertEqual(reloaded.current.holder_id, "HOLDER-A")
         self.assertEqual(reloaded.positions_for(is_up=True), correction.positions)
 
-    def test_missing_holder_blocks_sample_measurement(self) -> None:
+    def test_absent_holder_is_optional_only_when_requested(self) -> None:
         store = HolderStateStore(self.path, clock=_clock())
 
         self.assertEqual(store.positions_for(), ZERO_POSITION4)
+        self.assertIsNone(store.require_valid(allow_missing=True))
         with self.assertRaisesRegex(HolderStateError, "No holder correction"):
             store.require_valid()
         status = store.status()
@@ -264,6 +266,10 @@ class HolderMeasurementServiceTests(unittest.TestCase):
         self.assertTrue(outcome.installed)
         self.assertIsNone(outcome.previous)
         self.assertEqual(outcome.correction.hole, 3)
+        self.assertEqual(outcome.correction.decision, "subtracted")
+        self.assertEqual(outcome.correction.holder_model, "moment")
+        self.assertEqual(outcome.correction.fit.drift_scale, 0.)
+        self.assertIn("Holder above drift", outcome.summary)
         self.assertEqual(self.store.current.holder_id, "HOLDER-A")
         self.assertTrue(self.path.exists())
 
@@ -369,7 +375,7 @@ class HolderMeasurementServiceTests(unittest.TestCase):
         self.assertIn("timeout", outcome.rejection_reason.lower())
         self.assertEqual(self.store.current.holder_id, "HOLDER-A")
 
-    def test_averages_baseline_adjusted_vectors_across_cycles(self) -> None:
+    def test_vb6_raw_averages_baseline_adjusted_vectors_across_cycles(self) -> None:
         blocks = [
             _holder_block(
                 positions=(
@@ -393,6 +399,7 @@ class HolderMeasurementServiceTests(unittest.TestCase):
             lambda: blocks.pop(0),
             self.store,
             averaging_cycles=2,
+            holder_model="vb6_raw",
             clock=_clock(),
         )
 

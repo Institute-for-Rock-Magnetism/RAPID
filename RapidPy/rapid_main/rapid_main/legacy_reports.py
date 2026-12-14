@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 from .block_statistics import block_collection_statistics
 from .io.sequence_io import _atomic_write_text
-from .magnetometer import reduce_bracketed_measurement
+from .specimen_reduction import reduce_specimen, specimen_action
 from .specimen_orientation import specimen_directions
 
 
@@ -47,12 +47,12 @@ def measurement_report_sections(meta, step, blocks):
     blocks = tuple(blocks)
     stats = block_collection_statistics(blocks)
     block = blocks[-1]
-    reduced = reduce_bracketed_measurement(block)
+    reduced = reduce_specimen(block)
     directions = []
     for vector in reduced.holder_frame_raw:
         direction = specimen_directions(vector, meta, label=step.demag_label, raw_squid=True).core
         directions.append("\t\t" + _triplet((*vector, direction.dec, direction.inc)))
-    heading = f"Sample - {meta.name}   {step.demag_label}"
+    heading = f"Sample - {meta.name}   {step.demag_label}   {specimen_action(block)}"
     measurement = [
         "", "Measurement:", heading, "", "\t\tXZero\t\tYZero\t\tZZero",
         "First:\t\t" + _triplet(block.zero_before), "Second:\t\t" + _triplet(block.zero_after), "",

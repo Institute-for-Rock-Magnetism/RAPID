@@ -16,7 +16,7 @@ persisted, auditable measurement:
 * a rejected, aborted, timed-out, or unwritable holder block leaves the
   previous correction in place;
 * every sample result can name the exact holder record and version it used;
-* absent, stale, or otherwise invalid holder state blocks sample measurement.
+* stale or invalid records cannot be used for sample measurement.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
+from rapid_main.holder_model import HolderFit
 from rapid_main.magnetometer import (
     BracketedMeasurementResult,
     Position4,
@@ -107,6 +108,25 @@ class HolderCorrection:
     schema: str = HOLDER_SCHEMA
     collection_evidence_json: str = ""
     collection_sha256: str = ""
+    fit: HolderFit | None = None
+
+    @property
+    def holder_model(self) -> str:
+        return self.fit.holder_model if self.fit else "vb6_raw"
+
+    @property
+    def decision(self) -> str:
+        return self.fit.decision if self.fit else "subtracted"
+
+    @property
+    def specimen_path(self) -> str:
+        return "vb6_raw" if self.holder_model == "vb6_raw" else self.decision
+
+    @property
+    def summary(self) -> str:
+        if self.fit:
+            return self.fit.summary()
+        return "Holder vb6_raw (legacy), per-position average subtracted from specimens"
 
     @property
     def record_version(self) -> str:
@@ -149,6 +169,8 @@ class HolderCorrection:
         """Reproduce aggregates and verify their binding to the retained sources."""
         from .holder_collection import canonical, verified_top_fields
         if not self.collection_evidence_json and not self.collection_sha256:
+            if self.fit is not None:
+                raise HolderStateError('Holder fit has no source evidence.')
             if self.averaging_cycles != 1:
                 raise HolderStateError('Legacy multi-block holder has no collection evidence; remeasure it.')
             return
@@ -157,6 +179,7 @@ class HolderCorrection:
             keys = json.loads(expected).keys()
             actual = {key: getattr(self, key) for key in keys}
             actual['metrics'] = self.metrics.to_dict()
+            actual['fit'] = self.fit.to_dict() if self.fit else None
             if canonical(actual) != expected:
                 raise ValueError('holder correction disagrees with its acquisition collection')
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
@@ -179,6 +202,7 @@ class HolderCorrection:
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["metrics"] = self.metrics.to_dict()
+        payload["fit"] = self.fit.to_dict() if self.fit else None
         payload["record_version"] = self.record_version
         for key in ("positions", "raw_positions", "holder_frame_positions"):
             payload[key] = [list(vector) for vector in getattr(self, key)]
@@ -188,6 +212,9 @@ class HolderCorrection:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "HolderCorrection":
+        if isinstance(payload.get("fit"), dict) and "install_mode" in payload["fit"]:
+            from .holder_collection import upgrade_v2
+            payload = upgrade_v2(payload)
         metrics = payload.get("metrics") or {}
         known = {f for f in HolderMetrics.__dataclass_fields__}  # type: ignore[attr-defined]
         return cls(
@@ -227,17 +254,19 @@ class HolderCorrection:
             schema=str(payload.get("schema", HOLDER_SCHEMA)),
             collection_evidence_json=payload.get('collection_evidence_json', ''),
             collection_sha256=payload.get('collection_sha256', ''),
+            fit=HolderFit.from_dict(payload['fit']) if payload.get('fit') is not None else None,
         )
 
     @classmethod
-    def from_collection(cls, blocks, *, holder_id: str, hole: int = 0, measured_at_iso: str):
+    def from_collection(cls, blocks, *, holder_id: str, hole: int = 0, measured_at_iso: str,
+                        **fit_options):
         from .holder_collection import make_collection
-        text, digest, positions, metrics, results = make_collection(
-            blocks, holder_id=holder_id, hole=hole, measured_at_iso=measured_at_iso)
+        text, digest, fit, metrics, results = make_collection(
+            blocks, holder_id=holder_id, hole=hole, measured_at_iso=measured_at_iso, **fit_options)
         last = results[-1].block
         base = cls.from_result(results[-1], holder_id=holder_id, hole=hole,
-            measured_at_iso=measured_at_iso, averaging_cycles=len(results), positions_override=positions)
-        correction = replace(base, metrics=HolderMetrics(**metrics),
+            measured_at_iso=measured_at_iso, averaging_cycles=len(results), positions_override=fit.raw_mean)
+        correction = replace(base, metrics=HolderMetrics(**metrics), fit=fit,
             axis_calibration=(last.audit.axis_calibration_applied if last.audit else last.axis_calibration),
             collection_evidence_json=text, collection_sha256=digest)
         correction.verify_collection()
@@ -321,6 +350,7 @@ class HolderStatus:
     magnitude_emu: float | None = None
     asymmetry_ratio: float | None = None
     simulated: bool = False
+    summary: str = ""
 
 
 class HolderStateStore:
@@ -371,7 +401,7 @@ class HolderStateStore:
         try:
             payload = json.loads(self._path.read_text(encoding="utf-8"))
             correction = HolderCorrection.from_dict(payload)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, KeyError, HolderStateError):
             return self._current
         if not correction.holder_id or not correction.is_finite():
             return self._current
@@ -394,15 +424,9 @@ class HolderStateStore:
         return correction
 
     def positions_for(self, is_up: bool = True) -> Position4:
-        """Return the holder vectors to subtract, or zeros when unset.
-
-        Callers that require a holder must call :meth:`require_valid` first;
-        this accessor exists so a holder block itself (which subtracts nothing)
-        and no-holder diagnostics stay simple.
-        """
-
+        """Only the legacy path supplies per-position subtraction vectors."""
         correction = self._current
-        if correction is None:
+        if correction is None or correction.holder_model != "vb6_raw":
             return ZERO_POSITION4
         if self._direction_policy == "strict" and bool(correction.is_up) != bool(is_up):
             return ZERO_POSITION4
@@ -424,13 +448,18 @@ class HolderStateStore:
             magnitude_emu=correction.metrics.magnitude_emu,
             asymmetry_ratio=correction.metrics.asymmetry_ratio,
             simulated=correction.simulated,
+            summary=correction.summary,
         )
 
-    def require_valid(self, *, is_up: bool | None = None) -> HolderCorrection:
+    def require_valid(self, *, is_up: bool | None = None,
+                      allow_missing: bool = False) -> HolderCorrection | None:
         """Return the active correction or raise before a sample is measured."""
 
         correction = self._current
         if correction is None:
+            # Magnetic readings may have no record. A failed load is different.
+            if allow_missing and (self._path is None or not self._path.exists()):
+                return None
             raise HolderStateError(
                 "No holder correction is available. Measure the holder before measuring samples."
             )

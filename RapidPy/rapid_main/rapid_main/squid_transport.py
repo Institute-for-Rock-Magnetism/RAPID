@@ -23,7 +23,7 @@ from .twin.model import SquidEventKind, SquidReading, ValueKind
 from .twin.producers import emit, squid_event
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Callable, Iterator
 
@@ -439,18 +439,7 @@ class BracketedSquidBackend:
     def read_squid(self) -> BracketedMeasurementBlock:
         context = self._context_provider() if self._context_provider else BlockContext()
         if self._simulated and not context.simulated:
-            context = BlockContext(
-                sample_name=context.sample_name,
-                treatment_label=context.treatment_label,
-                run_id=context.run_id,
-                operator=context.operator,
-                software_version=context.software_version,
-                config_hash=context.config_hash,
-                holder_record_id=context.holder_record_id,
-                holder_recorded_iso=context.holder_recorded_iso,
-                is_holder_block=context.is_holder_block,
-                simulated=True,
-            )
+            context = replace(context, simulated=True)
         is_up = bool(self._direction_provider()) if self._direction_provider else True
         holder = self._holder_provider() if self._holder_provider else None
         for attempt in range(self.transport_retries + 1):

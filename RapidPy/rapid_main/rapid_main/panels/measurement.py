@@ -396,6 +396,10 @@ class MeasurementPanel(QtWidgets.QWidget):
         _stat(8, 0, "Holder",     "_holder_id")
         _stat(8, 2, "Holder |M|", "_holder_moment")
         _stat(8, 4, "Holder age", "_holder_age")
+        self._holder_summary = QtWidgets.QLabel()
+        self._holder_summary.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._holder_summary.setWordWrap(True)
+        stats_grid.addWidget(self._holder_summary, 9, 0, 1, 6)
 
         ov.addLayout(stats_grid)
         ov.addStretch()
@@ -977,6 +981,16 @@ class MeasurementPanel(QtWidgets.QWidget):
             holder_status=getattr(result, "holder_status", None),
             collection_stats=getattr(result, "collection_stats", None),
         )
+        action = getattr(result, "holder_action", "")
+        if action:
+            line = f"{step.demag_label}: {action}"
+            self._holder_summary.setText(f"{self._holder_summary.text()}\n{line}".strip())
+            if result.block_result and not any(result.block_result.holder_average_raw):
+                self._sig_holder.setText("N/A")
+                self._sig_holder.setToolTip("No magnetic holder moment was subtracted.")
+            log = getattr(self.window(), "log_event", None)
+            if callable(log):
+                log(line)
         self._plot_step_complete(result, moment_Am2=moment_Am2)
 
     def _selected_direction(self, step: MeasurementStep) -> tuple[float, float]:
@@ -1077,6 +1091,10 @@ class MeasurementPanel(QtWidgets.QWidget):
                 "Requires a bracketed measurement block from the active hardware backend."
             )
 
+        self.show_holder_status(holder_status)
+
+    def show_holder_status(self, holder_status: object | None) -> None:
+        self._holder_summary.setText(getattr(holder_status, "summary", ""))
         if holder_status is None or not getattr(holder_status, "present", False):
             self._holder_id.setText("None")
             self._holder_id.setToolTip(

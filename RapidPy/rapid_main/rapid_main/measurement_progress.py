@@ -150,8 +150,8 @@ class MeasurementProgress:
             if len(ids) != len(set(ids)):
                 raise ValueError('Acquisition collection repeats a block identity.')
             statistics = block_collection_statistics(blocks)
-            from rapid_main.magnetometer import reduce_bracketed_measurement
-            derived_readings = [reduce_bracketed_measurement(block).moment_emu for block in blocks]
+            from rapid_main.specimen_reduction import reduce_specimen
+            derived_readings = [reduce_specimen(block).moment_emu for block in blocks]
             if canonical(derived_readings) != canonical(readings):
                 raise ValueError('Acquisition readings disagree with retained raw blocks.')
             # The legacy format lacks an H-row acquisition timestamp. Preserve

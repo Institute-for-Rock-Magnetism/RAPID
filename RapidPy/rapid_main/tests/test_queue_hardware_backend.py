@@ -496,6 +496,16 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
 
         self.assertFalse(backend._direction_up)
 
+    def test_safe_return_drops_off_the_sample_after_a_clean_field_cutoff(self) -> None:
+        backend = self._backend()
+        backend._sample_loaded = True
+        backend._client.dropoff_failure = True
+
+        with self.assertRaisesRegex(QueueAutomationError, "safe-state sample dropoff"):
+            backend.return_to_safe_state()
+
+        self.assertIn("sample_dropoff", [name for name, _ in backend._client.calls])
+
     def test_safe_return_attempts_every_halt_after_other_failures(self) -> None:
         backend = self._backend()
 
@@ -514,7 +524,10 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
             backend.return_to_safe_state()
 
         self.assertIn("AF reset failed", str(ctx.exception))
-        self.assertIn("safe-state sample dropoff", str(ctx.exception))
+        # An unverified field cutoff withholds the rod move: the sample must not
+        # be carried through coils that may still be energised.
+        self.assertNotIn("safe-state sample dropoff", str(ctx.exception))
+        self.assertNotIn("sample_dropoff", [name for name, _ in backend._client.calls])
         self.assertIn("halt turning failed", str(ctx.exception))
         halt_axes = [payload for name, payload in backend._client.calls if name == "halt"]
         self.assertEqual(halt_axes, ["ChangerX", "ChangerY", "Turning", "UpDown"])

@@ -755,18 +755,17 @@
         icon: "https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/xyz_control/assets/xyz_control_icon.png",
         facts: [
           ["Start menu", "RapidPy XYZ Control"],
-          ["Hardware", "Four QuickSilver motor controllers"],
-          ["Setup", "RAPID station profile with accepted XY calibration"]
+          ["Hardware", "QuickSilver controllers for enabled axes"],
+          ["Setup", "XYZ Ports and local calibration · RAPID motor map optional"]
         ],
         description: [
-          "The digital twin pairs a top-down tray map with a vertical cutaway of the lift. Solid markers follow motor readings. Auto-track scrolls the views to keep the moving axis in sight.",
-          "Single-click a slot or drag the changer or lift marker to preview a dashed ghost target. Check the counts and confirm with Move or Confirm XY move. Esc cancels the preview. Double-clicking a slot commits the move immediately when armed.",
+          "On first launch XYZ imports saved Changer XY and Up/Down settings into its own file. Review COM ports and addresses in Ports, then click a cup on the familiar 100-cup map or drag the lift to preview a target before choosing Move.",
           "Open RapidPy XYZ Control from the Start menu after installing the suite, or run the source command below from the repository root with RapidPy dependencies installed."
         ],
         launch: "python RapidPy/xyz_control/main.py",
         notes: [
           "<strong>Bench-untested.</strong> Tests use fake motors and offscreen Qt. Physical motion, switches, stopping time and the packaged launcher still need verification.",
-          "The app starts disconnected and disarmed. Check the station profile and motor bindings before connecting. Enable Motion armed only when ready to home or move.",
+          "The app starts disconnected and disarmed. RAPID’s No-Comm switch does not prevent XYZ from connecting to enabled motors. Double-clicking a cup commits the move when armed.",
           "Interlocks require fresh, stationary readings and valid references. XY travel needs the lift at the top with its switch active. Lowering requires homed XY aligned with one calibrated slot or hole.",
           "<strong>STOP ALL</strong> disarms motion and requests a halt on every connected motor. Verify standstill before resuming. Re-arm and re-home after stopping.",
           "XYZ controls motion only. Vacuum control and SQUID acquisition are outside its scope."

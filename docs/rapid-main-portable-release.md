@@ -1,9 +1,9 @@
 # RapidPy main application: portable pilot release
 
-The Windows pilot includes 18 app launchers and Main Console sharing one runtime.
+The Windows pilot includes 17 app launchers and Main Console sharing one runtime.
 The glass workspace includes Dashboard, Sample Queue, Sequence, Live Measure,
 Settings, and Calibration Center. Its Windows bundle also includes AF Tuner,
-Data Viewer, Gaussmeter, Up/Down, VRM, and Webcam helpers. No separate Python
+Data Viewer, Gaussmeter, XYZ Control (bench-untested), VRM, and Webcam helpers. No separate Python
 installation or source checkout is required. Vendor drivers, station settings,
 and approved calibration remain necessary for hardware operation.
 

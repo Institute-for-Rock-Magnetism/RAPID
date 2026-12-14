@@ -1,6 +1,8 @@
 # RapidPy Up/Down Control
 
-RapidPy Up/Down Control is the current Python operator panel for the RAPID Z axis. It keeps the VB6 raw-count motion model from `VB6/frmDCMotors.frm`, but consolidates motor, SQUID, vacuum, profile references, and measurement-Z optimization into one compact window.
+[XYZ Control](../../docs/xyz-control-user-manual.md) replaces this panel in the installed Windows suite. The source remains available for development.
+
+RapidPy Up/Down Control is the original Python operator panel for the RAPID Z axis. It keeps the VB6 raw-count motion model from `VB6/frmDCMotors.frm`, but consolidates motor, SQUID, vacuum, profile references, and measurement-Z optimization into one compact window.
 
 ## Current UI
 
@@ -38,15 +40,6 @@ RapidPy Up/Down Control is the current Python operator panel for the RAPID Z axi
 conda activate paleomag
 python RapidPy/updown_control/main.py
 ```
-
-## Windows Build
-
-```bat
-cd RapidPy\updown_control
-build_windows.bat
-```
-
-The build writes `dist\RapidPy\RapidPyUpDown.exe` in the repository root and now prefers the repository virtual environment automatically when `.venv\Scripts\python.exe` exists there.
 
 ## macOS Build
 

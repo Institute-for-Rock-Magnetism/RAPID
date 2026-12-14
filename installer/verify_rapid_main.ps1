@@ -201,7 +201,7 @@ try {
         -not ([string]$smoke.software_version).EndsWith("+$($report.inventory.source_revision)", [StringComparison]::Ordinal)) {
         throw 'The packaged runtime version does not identify the candidate commit.'
     }
-    foreach ($helper in @('af_tuner', 'data_viewer', 'gaussmeter_control', 'updown_control', 'vrm_logger', 'webcam_viewer')) {
+    foreach ($helper in @('af_tuner', 'data_viewer', 'gaussmeter_control', 'xyz_control', 'vrm_logger', 'webcam_viewer')) {
         if ($smoke.helpers.$helper -ne $true) { throw "UI checks did not verify packaged helper: $helper" }
     }
     if ($report.inventory.full_inventory -and $smoke.transverse_probe -ne $true) {

@@ -258,6 +258,32 @@ class MainStartupCloseoutTests(unittest.TestCase):
             launch.assert_called_once_with([str(target)], cwd=str(station))
             self.assertTrue(station.is_dir())
 
+    def test_shell_routes_xyz_and_preserves_the_original_owner_of_legacy_work(self):
+        panels = {spec.app_dir: spec.executable for _, _, specs in shell_app._PANEL_GROUPS for spec in specs}
+        self.assertEqual(panels["xyz_control"], "RapidPyXYZ.exe")
+        self.assertTrue({"changer_xy_control", "updown_control"}.isdisjoint(panels))
+        window = shell_app.MainWindow()
+        self.addCleanup(self.dispose, window)
+        with patch.object(window, "_launch") as launch:
+            self.store.begin("motion_diagnostic", {"owner_app": "xyz_control"}, {})
+            with patch.object(sys, "frozen", True, create=True):
+                window._open_pending_app()
+            launch.assert_called_once_with("xyz_control", "RapidPyXYZ.exe")
+            launch.reset_mock()
+            for owner in ("changer_xy_control", "updown_control"):
+                store = HardwareSafetyStore(self.root / f"{owner}.json")
+                store.begin("motion_diagnostic", {"owner_app": owner}, {})
+                with patch.dict(os.environ, RAPID_SAFETY_STATE=str(store.path)):
+                    with patch.object(sys, "frozen", True, create=True):
+                        window._open_pending_app()
+                        self.assertTrue(window._safety_banner.recover_button.isHidden())
+                        self.assertIn("original version", window._safety_banner.label.text())
+                        launch.assert_not_called()
+                    window._open_pending_app()
+                    launch.assert_called_once_with(owner, "")
+                    launch.reset_mock()
+                    self.assertEqual(store.pending()["plan"]["owner_app"], owner)
+
     def test_settings_warns_before_save_and_keeps_the_pending_record(self):
         self.store.begin("af_diagnostic", {"action": "auto_tune_sweep"}, {"board": "fake"})
         original = self.store.path.read_bytes()

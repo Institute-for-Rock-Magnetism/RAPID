@@ -180,6 +180,10 @@ class TestWindowBootstrapContracts(unittest.TestCase):
             msg=f"main.py wrapper missing SystemExit(main()) call: {missing_dispatch}",
         )
 
+    def test_retired_windows_apps_keep_source_wrappers(self) -> None:
+        wrappers = {path.parent.name for path in self._main_py_files()}
+        self.assertLessEqual({"changer_xy_control", "updown_control", "xyz_control"}, wrappers)
+
     def test_entrypoint_counts_match(self) -> None:
         self.assertEqual(len(self._app_py_files()), self._EXPECTED_APP_ENTRYPOINTS)
         self.assertEqual(len(self._main_py_files()), self._EXPECTED_MAIN_WRAPPERS)

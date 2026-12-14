@@ -20,6 +20,7 @@ OPTIONAL_MODULES = (
     "data_viewer",
     "gaussmeter_control",
     "updown_control",
+    "xyz_control",
     "vrm_logger",
     "webcam_viewer",
 )

@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 HELPER_MODULES = (
-    "af_tuner", "data_viewer", "gaussmeter_control", "updown_control",
+    "af_tuner", "data_viewer", "gaussmeter_control", "xyz_control",
     "vrm_logger", "webcam_viewer",
 )
 

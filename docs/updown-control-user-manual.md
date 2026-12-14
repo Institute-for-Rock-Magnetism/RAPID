@@ -1,6 +1,6 @@
 # RapidPy Up/Down Control — User Manual
 
-RapidPy Up/Down Control is the current Python operator panel for the RAPID Z axis. It keeps the VB6 raw-count motion model for the up/down motor, but makes the state much easier to read by combining motor, SQUID, vacuum, profile references, and measurement-Z optimization in one window.
+RapidPy Up/Down Control is the original Python operator panel for the RAPID Z axis. It keeps the VB6 raw-count motion model for the up/down motor, but makes the state much easier to read by combining motor, SQUID, vacuum, profile references, and measurement-Z optimization in one window.
 
 ![RapidPy Up/Down Control overview](images/updown-control-overview.png)
 
@@ -56,28 +56,16 @@ conda activate paleomag
 python RapidPy/updown_control/main.py
 ```
 
-### Windows Build
+### Windows suite
 
-From the repository root:
-
-```powershell
-cd RapidPy\updown_control
-build_windows.bat
-```
-
-The current Windows build script now prefers the repository virtual environment automatically when a repo-root `.venv\Scripts\python.exe` exists.
-The compiled bundle is written to the repository root:
-
-```text
-dist/RapidPy/RapidPyUpDown.exe
-```
+[XYZ Control](xyz-control-user-manual.md) replaces this standalone launcher in the Windows suite. The legacy Windows build wrapper now selects XYZ Control. Use the source command above for development.
 
 ### Default Startup Inputs
 
 On startup, the app loads:
 
 - machine-local app state from `~/.rapidpy_updown_settings.json`
-- Z-axis hardware/reference values from your selected settings file. The source default is `VB6/settings/Paleomag_v3.INI`. The Windows build defaults to `%LOCALAPPDATA%\RAPID\updown_control\Paleomag_v3.INI`. Use the station settings file if you need to load the calibrated references.
+- Z-axis hardware/reference values from your selected settings file. The source default is `VB6/settings/Paleomag_v3.INI`. The former Windows build defaults to `%LOCALAPPDATA%\RAPID\updown_control\Paleomag_v3.INI`. Use the station settings file if you need to load the calibrated references.
 
 ---
 

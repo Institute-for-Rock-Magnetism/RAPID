@@ -51,7 +51,7 @@ configuration file selected by `RAPID_CONFIG` (or
 startup blocker instead of being silently treated as defaults.
 
 The wheel also installs console entry points for AF Tuner, Data Viewer,
-Gaussmeter Control, Up/Down Control, VRM Logger, and Webcam Viewer. The main app
+Gaussmeter Control, XYZ Control, VRM Logger, and Webcam Viewer. The main app
 prefers checkout scripts during development and automatically uses these
 installed modules in a packaged environment.
 

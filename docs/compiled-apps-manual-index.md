@@ -11,8 +11,9 @@ This index tracks the compiled RapidPy operator apps, the current manual source,
 | ADwin Communications Tester | `dist/RapidPy/RapidPyADWin.exe` | `docs/adwin-comms-user-manual.md` | `docs/site/apps/index.html#adwin-comms` | Not yet |
 | COM Port Mapper | `dist/RapidPy/RapidPyCOMMapper.exe` | README only | `docs/site/apps/index.html#com-port-mapper` | Not applicable yet |
 | AF Tuner | `dist/RapidPy/RapidPyAFTuner.exe` | README today; long-form manual pending | `docs/site/apps/index.html#af-tuner` | Planned |
-| XY Sample Changer | `dist/RapidPy/RapidPyChangerXY.exe` | `docs/changer-xy-control-user-manual.md` | `docs/site/apps/index.html#changer-xy-control` | Yes |
-| Up/Down Control | `dist/RapidPy/RapidPyUpDown.exe` | `docs/updown-control-user-manual.md` | `docs/site/apps/index.html#updown-control` | Yes |
+| XYZ Control (bench-untested) | `dist/RapidPy/RapidPyXYZ.exe` | [XYZ Control manual](xyz-control-user-manual.md) | `docs/site/apps/index.html#xyz-control` | Not yet |
+
+XYZ Control replaces [Changer XY Control](changer-xy-control-user-manual.md) and [Up/Down Control](updown-control-user-manual.md) in the Windows suite. Their manuals and transition sheets describe the original source panels.
 
 The [suite inventory](../tools/windows_apps.psd1) also covers bench and migration tools without dedicated manuals.
 

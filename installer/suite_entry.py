@@ -11,7 +11,7 @@ def entry_point():
     apps = json.loads(sys._rapidpy_version_handle.read().decode("utf-8-sig"))
     stem = Path(sys.executable).stem.casefold()
     module, = [key for key, app in apps.items()
-               if stem in (app["Exe"].casefold(), app.get("Console", "").casefold())]
+               if not app.get("Retired") and stem in (app["Exe"].casefold(), app.get("Console", "").casefold())]
     if module == "rapid_main":
         from rapid_main.__main__ import console_main
         return console_main

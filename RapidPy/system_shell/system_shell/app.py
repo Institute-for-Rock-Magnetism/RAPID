@@ -16,6 +16,7 @@ def _bootstrap_common_imports() -> None:
 
 _bootstrap_common_imports()
 from rapidpy_common.paths import station_data_directory  # noqa: E402
+from rapidpy_common.resources import asset_directory  # noqa: E402
 from rapidpy_common.safety_ui import SafetyBanner  # noqa: E402
 from rapidpy_common.startup_closeout import APPS, describe_pending  # noqa: E402
 from rapidpy_common.glass import (  # noqa: E402
@@ -33,6 +34,7 @@ from rapidpy_common.ui import (  # noqa: E402
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _ICON_NAME = "system_shell_icon.png"
+_SOURCE_ONLY_OWNERS = {"changer_xy_control", "updown_control"}
 
 @dataclass(frozen=True)
 class _PanelSpec:
@@ -110,20 +112,12 @@ _PANEL_GROUPS: tuple[tuple[str, str, tuple[_PanelSpec, ...]], ...] = (
         "XY sample changer, vertical lift axis, and general Quicksilver DC motors",
         (
             _PanelSpec(
-                label="Changer XY",
-                app_dir="changer_xy_control",
-                executable="RapidPyChangerXY.exe",
-                hardware_tag="XY Stage · Tray",
-                summary="Manage tray hole coordinates, sample lists, and XY sample-changer moves.",
-                icon_file="changer_xy_control_icon.png",
-            ),
-            _PanelSpec(
-                label="Up/Down",
-                app_dir="updown_control",
-                executable="RapidPyUpDown.exe",
-                hardware_tag="Z Lift · Homing",
-                summary="Control vertical lift homing, rod positioning, and sample pickup/dropoff.",
-                icon_file="updown_control_icon.png",
+                label="XYZ Control",
+                app_dir="xyz_control",
+                executable="RapidPyXYZ.exe",
+                hardware_tag="XY · Lift · Turn",
+                summary="Track tray and lift positions and confirm manual moves. Bench-untested.",
+                icon_file="xyz_control_icon.png",
             ),
             _PanelSpec(
                 label="DC Motor Control",
@@ -380,6 +374,12 @@ class MainWindow(QtWidgets.QMainWindow):
         status = describe_pending("system_shell")
         self._safety_banner.show_status(status)
         app_id = status.owner.app_id
+        # XYZ must never take ownership of an older panel's safety record.
+        if app_id in _SOURCE_ONLY_OWNERS and getattr(sys, "frozen", False):
+            self._safety_banner.label.setText(
+                f"{status.message} This retired panel requires its original version or source checkout."
+            )
+            return None
         if app_id is not None:
             self._safety_banner.recover_button.setText(f"Open {APPS[app_id][0]}")
             self._safety_banner.recover_button.show()
@@ -394,6 +394,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 if spec.app_dir == app_id:
                     self._launch(app_id, spec.executable)
                     return
+        if app_id in _SOURCE_ONLY_OWNERS:
+            self._launch(app_id, "")  # Source checkout uses the original main.py.
+            return
         recovery_executables = {
             "adwin_comms": "RapidPyADWin.exe",
             "rapid_main": "RapidPyMain.exe",
@@ -468,7 +471,10 @@ class MainWindow(QtWidgets.QMainWindow):
         icon_lbl.setObjectName("panelIcon")
         icon_lbl.setFixedSize(32, 32)
         icon_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        assets = _ASSETS_DIR if getattr(sys, "frozen", False) else self.root / spec.app_dir / "assets"
+        if getattr(sys, "frozen", False):
+            assets = asset_directory(f"{spec.app_dir}_assets", _ASSETS_DIR)
+        else:
+            assets = self.root / spec.app_dir / "assets"
         panel_icon = load_app_icon(spec.icon_file, assets)
         if not panel_icon.isNull():
             icon_lbl.setPixmap(panel_icon.pixmap(26, 26))

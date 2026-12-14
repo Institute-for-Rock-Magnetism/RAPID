@@ -33,8 +33,7 @@ RapidPy is now beyond the initial three-app milestone. The repository currently 
 | VRM Decay Logger | Released | `RapidPy/vrm_logger` | `dist/RapidPyVRM.exe` | [Manual](docs/vrm-logger-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#vrm-decay-logger) |
 | ADwin Communications Tester | Released | `RapidPy/adwin_comms` | `dist/RapidPyADWin.exe` | [Manual](docs/adwin-comms-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#adwin-comms) |
 | COM Port Mapper | Released | `RapidPy/com_port_mapper` | `dist/RapidPyCOMMapper.exe` | [README](RapidPy/com_port_mapper/README.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#com-port-mapper) |
-| XY Sample Changer | Released | `RapidPy/changer_xy_control` | `dist/RapidPyChangerXY.exe` | [Manual](docs/changer-xy-control-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#changer-xy-control) |
-| Up/Down Control | Released | `RapidPy/updown_control` | `dist/RapidPyUpDown.exe` | [Manual](docs/updown-control-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#updown-control) |
+| XYZ Control | Bench-untested | `RapidPy/xyz_control` | `dist/RapidPy/RapidPyXYZ.exe` | [Manual](docs/xyz-control-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#xyz-control) |
 | RapidPy DataViewer | Released utility | `RapidPy/data_viewer` | Source launcher today | [App page](https://duserzym.github.io/RAPID/apps/index.html#data-viewer) |
 | AF Tuner | In progress | `RapidPy/af_tuner` | `dist/RapidPyAFTuner.exe` | [README](RapidPy/af_tuner/README.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#af-tuner) |
 | RAPID v4 System Shell | In progress | `RapidPy/system_shell` | `dist/RapidPySystemShell.exe` | [README](RapidPy/system_shell/README.md) |
@@ -49,8 +48,7 @@ RapidPy is now beyond the initial three-app milestone. The repository currently 
 - **SQUID read rate, live stream and motion capture:** the operator sets the SQUID sample rate. A live stream window shows the filtered signal and its spectrum. Opt-in continuous capture records the SQUID while the specimen descends the borehole and turns 90°, then fits the coil-pass and rotation models. The capture is auxiliary and is never used for published results. See the [guide and bench validation plan](docs/squid-stream-and-motion-capture.md).
 - **Glassmorphism instrument panels:** Gaussmeter, Changer XY and ADwin share a new frosted-glass theme (`rapidpy_common/glass.py`) with status-chip headers. They also fit the 1280×720 minimum workspace instead of opening clipped.
 - **COM Port Mapper:** released Windows utility for serial-role discovery and saved machine-local COM assignments before launching hardware apps.
-- **XY Sample Changer:** released stage-centric operator panel with XY-only mode, in-app cup calibration editing, and VB6-compatible `HomeToCenter` / `MoveToCorner` behavior.
-- **Up/Down Control:** released Z-axis panel combining raw motion, top-switch readback, vacuum control, and SQUID-guided MeasPos optimisation in one window.
+- **XYZ Control** replaces the separate Changer XY Control and Up/Down Control launchers in the Windows suite. Both original panels remain available from source for development.
 - **RapidPy DataViewer:** released lightweight palaeomagnetic viewer for CIT `.sam`, MagIC `measurements.txt`, and legacy CSV data, with 2D/3D directional views, stereonet, intensity and paleointensity quicklooks, rule-based next-step hints, automatic file watching, and a generated app icon.
 - **Docs and site:** GitHub Pages homepage, hash-routed app pages, refreshed screenshots, module icons, and a compiled-app manual index now track the public migration surface.
 
@@ -105,7 +103,7 @@ RapidPy/
 ## Build & Distribution
 
 Build and install the Windows pilot suite with `tools\build_and_install_all.ps1`.
-The 18 GUI launchers and Main Console share one `dist\RapidPy\_internal` runtime.
+The 17 GUI launchers and Main Console share one `dist\RapidPy\_internal` runtime.
 Open them from Start under RapidPy. The FW Bell driver utility is separate.
 See the [installation guide](installer/README.md) and [executable inventory](tools/windows_apps.psd1).
 
@@ -125,8 +123,9 @@ See the [installation guide](installer/README.md) and [executable inventory](too
 | [gaussmeter-user-manual.md](docs/gaussmeter-user-manual.md) | Full Gaussmeter Control app manual |
 | [vrm-logger-user-manual.md](docs/vrm-logger-user-manual.md) | VRM Decay Logger full manual |
 | [adwin-comms-user-manual.md](docs/adwin-comms-user-manual.md) | ADwin Communications Tester manual |
-| [changer-xy-control-user-manual.md](docs/changer-xy-control-user-manual.md) | XY Sample Changer full manual |
-| [updown-control-user-manual.md](docs/updown-control-user-manual.md) | Up/Down Control full manual |
+| [xyz-control-user-manual.md](docs/xyz-control-user-manual.md) | XYZ Control manual (bench-untested) |
+| [changer-xy-control-user-manual.md](docs/changer-xy-control-user-manual.md) | Legacy XY Sample Changer manual |
+| [updown-control-user-manual.md](docs/updown-control-user-manual.md) | Legacy Up/Down Control manual |
 
 ---
 

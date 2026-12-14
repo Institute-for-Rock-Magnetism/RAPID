@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $apps = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'windows_apps.psd1')
 $Skip = @($Skip -split ',' | ForEach-Object { $_.Trim() })
-$selected = @($apps.Keys | Where-Object { $_ -notin $Skip })
+$selected = @($apps.Keys | Where-Object { -not $apps[$_].Retired -and $_ -notin $Skip })
 if (-not $selected.Count) { return }
 if (-not $Python) {
     $venv = Join-Path $repo '.venv\Scripts\python.exe'

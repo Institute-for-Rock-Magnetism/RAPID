@@ -390,6 +390,8 @@ function Install-OneFile($Source, $Target) {
     return $true
 }
 
+$retiredNames = @($apps.Keys | Where-Object { $apps[$_].Retired } | Sort-Object)
+$activeNames = @($apps.Keys | Where-Object { -not $apps[$_].Retired } | Sort-Object)
 $requested = if ($App) {
     foreach ($selector in ($App -split ',')) {
         $name = $selector.Trim()
@@ -397,11 +399,16 @@ $requested = if ($App) {
         $match = $apps.Keys | Where-Object {
             $apps[$_].Exe -eq $name -or $apps[$_].Console -eq $name
         }
-        if (-not $match) { throw "Unknown RapidPy app '$name'. Choose from: $($apps.Keys -join ', ')" }
+        if (-not $match) { throw "Unknown RapidPy app '$name'. Choose from: $($activeNames -join ', ')" }
         $match
     }
 } else {
-    $apps.Keys
+    $activeNames
+}
+foreach ($name in $requested) {
+    if ($apps[$name].Retired -and -not $Uninstall) {
+        throw "$($apps[$name].Name) has retired. Select -App xyz_control instead."
+    }
 }
 
 
@@ -442,6 +449,12 @@ function Install-Suite($Source) {
     $before = Test-RapidPyBundle -Bundle $Source -RequireFullInventory
     foreach ($name in $suiteExes + @('_internal\launchers.json')) {
         if (-not [IO.File]::Exists((Join-Path $Source $name))) { throw "Missing suite executable: $name" }
+    }
+    foreach ($name in $retiredNames) {
+        $exe = $apps[$name].Exe + '.exe'
+        if ([IO.File]::Exists((Join-Path $Source $exe))) {
+            throw "Suite contains retired launcher $exe. Rebuild the suite before installing."
+        }
     }
     # Trust the live junction even if the previous installer stopped just
     # after switching it. Recover a lost junction from recorded activations.
@@ -575,13 +588,34 @@ function Remove-LegacyApp($Name) {
     }
 }
 
-function Remove-Registration($Key, $Location) {
-    if (-not (Test-Path -LiteralPath $Key)) { return }
+function Test-InstalledTarget([string]$Target) {
+    # Links can outlive the executable or junction. Compare normalized paths
+    # without resolving the junction or requiring the target to still exist.
+    if ($Target -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { return $false }
+    try {
+        return [IO.Path]::GetFullPath($Target).StartsWith("$InstallRoot\", [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
+function Get-Registration($Key) {
     $registered = Get-Item -LiteralPath $Key
     try {
-        $path = $registered.GetValue('InstallLocation', $registered.GetValue('Path', ''))
-        if ($path -ne $Location) { return }
+        return @{
+            Location = $registered.GetValue('InstallLocation', $registered.GetValue('Path', ''))
+            Target = $registered.GetValue('', '')
+        }
     } finally { $registered.Dispose() }
+}
+
+function Remove-Registration($Key, $Location, $RetiredExe) {
+    if (-not (Test-Path -LiteralPath $Key)) { return }
+    $registered = Get-Registration $Key
+    if ($RetiredExe) {
+        # App Paths is shared across installations. Check the actual executable,
+        # including older per-app and versioned paths, before removing the key.
+        if (-not (Test-InstalledTarget $registered.Target) -or
+            [IO.Path]::GetFileName($registered.Target) -ne $RetiredExe) { return }
+    } elseif ($registered.Location -ne $Location) { return }
     Remove-Item -LiteralPath $Key
 }
 
@@ -610,6 +644,12 @@ function Remove-TaskbarPin($File) {
     throw "Keeping taskbar pin and installation. Unpin '$($File.FullName)' manually, then retry uninstall."
 }
 
+function Get-ShortcutInfo($File) {
+    $link = $shell.CreateShortcut($File.FullName)
+    try { return @{ Target = $link.TargetPath; Arguments = $link.Arguments } }
+    finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
+}
+
 function Update-ShellLinks($Names, $Location) {
     $byExe = @{}
     $updated = @{}
@@ -624,43 +664,74 @@ function Update-ShellLinks($Names, $Location) {
     foreach ($folder in @($pinFolder, $startMenu, $desktop)) {
         if (-not [IO.Directory]::Exists($folder)) { continue }
         foreach ($file in Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File) {
-            $link = $shell.CreateShortcut($file.FullName)
-            try {
-                $old = $link.TargetPath
-                if (-not $old) { continue }
-                $installed = $old.StartsWith("$InstallRoot\", [StringComparison]::OrdinalIgnoreCase)
-                $fromDist = [IO.Path]::GetDirectoryName($old) -in @($DistDir, $bundle)
-                if (-not $installed -and ($Uninstall -or -not $fromDist)) { continue }
-                $exe = [IO.Path]::GetFileName($old)
-                if (-not $byExe.ContainsKey($exe)) { continue }
-                if ($Uninstall -and $folder -eq $pinFolder) {
-                    Remove-TaskbarPin $file
-                } elseif ($Uninstall) {
-                    [IO.File]::Delete($file.FullName)
+            $link = Get-ShortcutInfo $file
+            $old = $link.Target
+            if (-not $old) { continue }
+            $exe = [IO.Path]::GetFileName($old)
+            $meta = $byExe[$exe]
+            if (-not $meta) { continue }
+            $installed = Test-InstalledTarget $old
+            if ($meta.Retired) {
+                if (-not $installed -or ($NoDesktop -and $folder -eq $desktop)) { continue }
+                if ($folder -eq $pinFolder) {
+                    try { Remove-TaskbarPin $file }
+                    catch { Write-Warning "Could not remove retired pin '$($file.FullName)'. Unpin it manually." }
                 } else {
-                    New-AppShortcut $file.FullName (Join-Path $Location $exe) $byExe[$exe] $link.Arguments
-                    $updated[$file.FullName] = $true
+                    [IO.File]::Delete($file.FullName)
                 }
-            } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
+                continue
+            }
+            $fromDist = [IO.Path]::GetDirectoryName($old) -in @($DistDir, $bundle)
+            if (-not $installed -and ($Uninstall -or -not $fromDist)) { continue }
+            if ($Uninstall -and $folder -eq $pinFolder) {
+                Remove-TaskbarPin $file
+            } elseif ($Uninstall) {
+                [IO.File]::Delete($file.FullName)
+            } else {
+                New-AppShortcut $file.FullName (Join-Path $Location $exe) $meta $link.Arguments
+                $updated[$file.FullName] = $exe
+            }
         }
     }
     if ($Uninstall) { return }
     foreach ($name in $Names) {
-        if ($name -notin $requested) { continue }
+        if ($apps[$name].Retired -or $name -notin $requested) { continue }
         $meta = $apps[$name]
         $label = if ($meta.Link) { $meta.Link } else { $meta.Name }
         $target = Join-Path $Location ($meta.Exe + '.exe')
-        $startLink = Join-Path $startMenu "$label.lnk"
-        if (-not $updated[$startLink]) { New-AppShortcut $startLink $target $meta }
-        $pins.Add($startLink)
-        $desktopLink = Join-Path $desktop "$label.lnk"
-        if (-not $NoDesktop -and -not $updated[$desktopLink]) {
-            New-AppShortcut $desktopLink $target $meta
+        foreach ($folder in @($startMenu, $desktop)) {
+            if ($NoDesktop -and $folder -eq $desktop) { continue }
+            $path = Join-Path $folder "$label.lnk"
+            if ($updated[$path] -ne ($meta.Exe + '.exe')) {
+                # Preserve a matching label that points to a different app or installation.
+                if ([IO.File]::Exists($path)) {
+                    Write-Warning "Keeping unrelated shortcut '$path'."
+                    continue
+                }
+                New-AppShortcut $path $target $meta
+            }
+            if ($folder -eq $startMenu) { $pins.Add($path) }
         }
     }
 }
 
-$suiteNames = @($apps.Keys | Where-Object { $_ -ne $driver } | Sort-Object)
+function Update-SuiteIntegration {
+    Update-ShellLinks ($suiteNames + $retiredNames) $current
+    foreach ($name in $retiredNames) {
+        $exe = $apps[$name].Exe + '.exe'
+        Remove-Registration (Join-Path $appPathsRoot $exe) -RetiredExe $exe
+    }
+    $entry = Join-Path $uninstallRoot 'RapidPy'
+    if ($Uninstall) {
+        Remove-Registration $entry $current
+        foreach ($exe in $suiteExes) { Remove-Registration (Join-Path $appPathsRoot $exe) $current }
+    } else {
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $current 'RapidPyMain.exe')).ProductVersion
+        Set-AppRegistration $entry 'rapid_main' $current @{ Name='RapidPy'; Exe='RapidPyMain' } $version $suiteExes
+    }
+}
+
+$suiteNames = @($activeNames | Where-Object { $_ -ne $driver })
 $suiteExes = @(foreach ($name in $suiteNames) {
     $apps[$name].Exe + '.exe'
     if ($apps[$name].Console) { $apps[$name].Console + '.exe' }
@@ -681,6 +752,11 @@ if (-not $FilesOnly) {
     $linkNames = if ($doSuite -and $Uninstall) { $suiteNames } else { $requested }
     $plan += "Start links ($($linkNames -join ', ')), existing desktop links and taskbar pins, App Paths and Installed apps"
     if (-not $NoDesktop) { $plan += 'desktop shortcuts' }
+    if ($doSuite -and $retiredNames.Count) {
+        $links = if ($NoDesktop) { 'Start links' } else { 'Start and desktop links' }
+        $retirement = "Remove retired $links and App Paths, attempt to unpin ($($retiredNames -join ', '))"
+        $plan += $retirement
+    }
     if ($PinTaskbar) { $plan += 'taskbar policy' }
 }
 if (-not $PSCmdlet.ShouldProcess($InstallRoot, "$action $($plan -join '; ')")) { return }
@@ -704,29 +780,22 @@ try {
     }
 
     if ($doSuite) {
-        $entry = Join-Path $uninstallRoot 'RapidPy'
         Import-Module (Join-Path $repoRoot 'installer\portable_bundle.psm1') -Force
         Remove-StaleStages
         if (-not $Uninstall) { Install-Suite $bundle }
         if (-not $FilesOnly) {
-            Update-ShellLinks $suiteNames $current
-            if ($Uninstall) {
-                Remove-Registration $entry $current
-                foreach ($exe in $suiteExes) { Remove-Registration (Join-Path $appPathsRoot $exe) $current }
-            } else {
-                $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $current 'RapidPyMain.exe')).ProductVersion
-                Set-AppRegistration $entry 'rapid_main' $current @{ Name='RapidPy'; Exe='RapidPyMain' } $version $suiteExes
-            }
+            if ($retiredNames.Count) { Write-Host $retirement }
+            Update-SuiteIntegration
         }
         if ($Uninstall) {
             if ($previous) { [IO.Directory]::Delete($current) }
             if ([IO.File]::Exists($historyPath)) { [IO.File]::Delete($historyPath) }
         }
-        foreach ($name in $suiteNames) {
+        foreach ($name in $suiteNames + $retiredNames) {
             if (-not $FilesOnly) {
                 $legacy = Join-Path $InstallRoot $name
                 Remove-Registration (Join-Path $uninstallRoot "RapidPy.$name") $legacy
-                if ($Uninstall) {
+                if ($Uninstall -and -not $apps[$name].Retired) {
                     foreach ($stem in @($apps[$name].Exe, $apps[$name].Console)) {
                         if ($stem) { Remove-Registration (Join-Path $appPathsRoot "$stem.exe") $legacy }
                     }

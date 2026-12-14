@@ -1,6 +1,8 @@
 # RapidPy Changer XY Control — User Manual
 
-This manual covers the current Python replacement for the RAPID X/Y sample changer panel. The app follows the VB6 changer behavior closely, but exposes the machine state in a more operator-friendly way with live switch readback, editable cup positions, snapshot-backed settings save, and raw-velocity helper text translated into estimated cm/s.
+[XYZ Control](xyz-control-user-manual.md) replaces this standalone launcher in the Windows suite. The original panel remains available from source for development.
+
+This manual covers the original Python replacement for the RAPID X/Y sample changer panel. The app follows the VB6 changer behavior closely, but exposes the machine state in a more operator-friendly way with live switch readback, editable cup positions, snapshot-backed settings save, and raw-velocity helper text translated into estimated cm/s.
 
 ![RAPID changer tray overview](https://raw.githubusercontent.com/duserzym/RAPID/main/resources/x-y_stage.png)
 
@@ -48,7 +50,7 @@ conda activate paleomag
 python RapidPy/changer_xy_control/main.py
 ```
 
-The app starts with the last selected settings file. The source default is `VB6/settings/Paleomag_v3.INI`. The Windows build copies its bundled default to `%LOCALAPPDATA%\RAPID\changer_xy_control\Paleomag_v3.INI`.
+The app starts with the last selected settings file. The source default is `VB6/settings/Paleomag_v3.INI`. The former Windows build copies its bundled default to `%LOCALAPPDATA%\RAPID\changer_xy_control\Paleomag_v3.INI`.
 
 ### Startup and closing
 

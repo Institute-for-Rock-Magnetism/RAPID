@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sys
 import tomllib
@@ -35,13 +36,24 @@ def assignment(tree, name):
     raise AssertionError(f"Missing assignment to {name}")
 
 
-def app_entries():
+def app_entries(*, active_only=False):
     manifest = (ROOT / "tools/windows_apps.psd1").read_text(encoding="utf-8")
     rows = re.findall(r"(?m)^\s*(\w+)\s*=\s*@\{(.+)\}\s*$", manifest)
-    return {
-        name: dict(re.findall(r"(\w+)\s*=\s*'([^']+)'", values))
-        for name, values in rows
-    }
+    entries = {}
+    for name, values in rows:
+        row = dict(re.findall(r"(\w+)\s*=\s*'([^']+)'", values))
+        if re.search(r"Retired\s*=\s*\$true", values, re.I):
+            if active_only:
+                continue
+            row["Retired"] = True
+        entries[name] = row
+    return entries
+
+
+def suite_entries():
+    entries = app_entries(active_only=True)
+    entries.pop("install_fwbell_drivers")
+    return entries
 
 
 class WindowsInstallerInventoryTests(unittest.TestCase):
@@ -104,7 +116,12 @@ class WindowsInstallerInventoryTests(unittest.TestCase):
         self.assertEqual(calls.count("COLLECT"), 1)
         project = tomllib.loads((RAPIDPY / "pyproject.toml").read_text(encoding="utf-8"))
         entries.pop("install_fwbell_drivers")
-        self.assertEqual(len(entries), 19)
+        active = suite_entries()
+        retired = set(entries) - set(active)
+        self.assertEqual(retired, {"updown_control", "changer_xy_control"})
+        self.assertEqual(len(active), 17)
+        self.assertEqual(active["xyz_control"]["Exe"], "RapidPyXYZ")
+        self.assertEqual(entries["updown_control"]["Link"], "RapidPy Up-Down Control")
         self.assertEqual(entries["rapid_main"]["Console"], "RapidPyMainConsole")
         self.assertEqual(len({row["Exe"] for row in entries.values()}), len(entries))
         for module in entries:
@@ -112,13 +129,70 @@ class WindowsInstallerInventoryTests(unittest.TestCase):
             self.assertTrue(list((RAPIDPY / module / "assets").glob("*.ico")))
         for batch in RAPIDPY.glob("*/build_windows.bat"):
             script = batch.read_text(encoding="utf-8")
-            self.assertIn(f'build_rapid_main.ps1" -App {batch.parent.name}', script)
+            if batch.parent.name in retired:
+                self.assertIn(r'call "%~dp0..\xyz_control\build_windows.bat"', script)
+                self.assertNotIn("-App", script)
+            else:
+                self.assertIn(batch.parent.name, active)
+                self.assertIn(f'build_rapid_main.ps1" -App {batch.parent.name}', script)
             self.assertIn("exit /b %errorlevel%", script.lower())
             self.assertNotIn("PyInstaller", script)
         builder = (ROOT / "installer/build_rapid_main.ps1").read_text()
         self.assertIn("RAPIDPY_BUILD_PYTHON", builder)
         self.assertIn("RAPIDPY_SKIP_INSTALL", builder)
         self.assertIn("install_windows_apps.ps1", builder)
+
+    def test_retired_metadata_cannot_package_dispatch_or_check_a_launcher(self):
+        # Exercise only the spec's launcher loop. No PyInstaller imports or builds.
+        entries = app_entries()
+        entries.pop("install_fwbell_drivers")
+        loop = next(node for node in read_ast(ROOT / "installer/rapidpy_suite.spec").body
+                    if isinstance(node, ast.For) and ast.unparse(node.iter) == "sorted(apps.items())")
+        expected = {row[key] for row in suite_entries().values()
+                    for key in ("Exe", "Console") if key in row}
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp)
+            runtime = bundle / "_internal"
+            for name in suite_entries():
+                (runtime / name).mkdir(parents=True)
+                (runtime / name / "app.py").touch()
+            launchers = []
+            exec(compile(ast.Module([loop], []), "<launcher loop>", "exec"),
+                 dict(root=ROOT, apps=entries, packages=runtime, datas=[], launchers=launchers))
+            self.assertEqual({item[0] for item in launchers}, expected)
+            for name in expected:
+                (bundle / (name + ".exe")).touch()
+            inventory = runtime / "launchers.json"
+            inventory.write_text(json.dumps(entries), encoding="utf-8")
+            check = runpy.run_path(str(ROOT / "installer/check_suite.py"))["check"]
+            targets = {row[key]: ("rapid_main.__main__:console_main" if module == "rapid_main"
+                                  else f"{module}.app:main")
+                       for module, row in suite_entries().items() for key in ("Exe", "Console") if key in row}
+
+            def fake_check(command, *, env, **kwargs):
+                Path(env["RAPIDPY_SELF_CHECK_REPORT"]).write_text(targets[command[0].stem])
+                return SimpleNamespace(returncode=0)
+
+            with patch("subprocess.run", side_effect=fake_check) as run, patch("builtins.print"):
+                check(bundle)
+                self.assertEqual(run.call_count, len(expected))
+                (bundle / "RapidPyUpDown.exe").touch()
+                with self.assertRaisesRegex(RuntimeError, "differ"):
+                    check(bundle)
+            entry = runpy.run_path(str(ROOT / "installer/suite_entry.py"))["entry_point"]
+            for name in ("RapidPyUpDown", "RapidPyChangerXY", "RapidPyXYZ"):
+                with (inventory.open("rb") as stream,
+                      patch.object(sys, "_rapidpy_version_handle", stream, create=True),
+                      patch.object(sys, "executable", str(bundle / (name + ".exe"))),
+                      patch.dict(entry.__globals__, import_module=Mock()) as namespace):
+                    importer = namespace["import_module"]
+                    if name == "RapidPyXYZ":
+                        self.assertIs(entry(), importer.return_value.main)
+                        importer.assert_called_once_with("xyz_control.app")
+                    else:
+                        with self.assertRaises(ValueError):
+                            entry()
+                        importer.assert_not_called()
 
     def test_pin_runtime_resolves_only_the_executable_once(self):
         hook = ROOT / "installer/pin_runtime.py"
@@ -183,6 +257,117 @@ class SuiteLayoutTests(unittest.TestCase):
             self.assertIn("Mock shell unavailable", " ".join(result.stdout.split()))
             self.assertEqual(sentinel.read_bytes(), b"untouched")
 
+    def test_retired_shell_cleanup_is_scoped_and_unpin_is_best_effort(self):
+        with tempfile.TemporaryDirectory(dir=os.getenv("RAPIDPY_INSTALL_TEST_DIR")) as temp:
+            root = Path(temp)
+            dest = root / "install"
+            current = dest / "current"
+            current.mkdir(parents=True)
+            (current / "RapidPyMain.exe").touch()
+            start, desktop, paths = root / "start", root / "desktop", root / "paths"
+            pins = root / "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
+            xy = "RapidPyChangerXY.exe"
+            z = "RapidPyUpDown.exe"
+            for folder in (start, desktop, paths, pins):
+                folder.mkdir(parents=True)
+            keep = {
+                start / "unrelated.lnk": current / "Other.exe",
+                start / "RapidPy AF Tuner.lnk": root / "install-other/current/RapidPyAFTuner.exe",
+                desktop / "RapidPy AF Tuner.lnk": current / "Unrelated.exe",
+                start / "escaped.lnk": dest / "../elsewhere" / xy,
+                start / "other install.lnk": root / "install-other/current" / xy,
+                desktop / "from dist.lnk": root / "dist/RapidPy" / z,
+                pins / "other.lnk": root / "install-other" / z,
+                paths / z: root / "install-other/current" / z,
+            }
+            remove = {
+                start / "renamed.lnk": current / xy,
+                desktop / "lift.lnk": dest / "updown_control" / z,
+                desktop / "old.lnk": dest / "versions/older" / xy,
+                pins / "remove.lnk": current / xy,
+                paths / xy: current / xy,
+            }
+            failed = pins / "blocked.lnk"
+            fixtures = {**keep, **remove, failed: current / z}
+            for file, target in fixtures.items():
+                file.write_text(str(target), encoding="utf-8")
+
+            def simulate(mode):
+                # Load functions with -WhatIf and replace every shell and registry
+                # boundary before exercising the normal post-activation function.
+                result = subprocess.run([*POWERSHELL, "-Command", r"""
+                    $ErrorActionPreference = 'Stop'
+                    $opts = @{InstallRoot = "$env:TEST_ROOT\install"; DistDir = "$env:TEST_ROOT\dist"}
+                    . $env:INSTALL_SCRIPT @opts -WhatIf -NoDesktop:($env:MODE -eq 'no-desktop')
+                    if ($env:MODE -eq 'preview') { exit 0 }
+                    $startMenu = "$env:TEST_ROOT\start"
+                    $desktop = "$env:TEST_ROOT\desktop"
+                    $appPathsRoot = "$env:TEST_ROOT\paths"
+                    $uninstallRoot = "$env:TEST_ROOT\uninstall"
+                    $pins = [Collections.Generic.List[string]]::new()
+                    function Get-ShortcutInfo($File) { @{Target = [IO.File]::ReadAllText($File.FullName)} }
+                    function New-AppShortcut($Path, $Target) { [IO.File]::WriteAllText($Path, $Target) }
+                    function Get-Registration($Key) { @{Target = [IO.File]::ReadAllText($Key)} }
+                    function Set-AppRegistration($Key, $Name, $Location, $Metadata, $Version, $Executables) {
+                        [IO.File]::WriteAllLines("$env:TEST_ROOT\registered", [string[]]$Executables)
+                    }
+                    function Remove-TaskbarPin($File) {
+                        if ($File.Name -eq 'blocked.lnk') { throw 'Explorer refused' }
+                        [IO.File]::Delete($File.FullName)
+                    }
+                    Update-SuiteIntegration
+                """], cwd=root, env={**os.environ, "INSTALL_SCRIPT": str(INSTALLER),
+                                     "TEST_ROOT": temp, "APPDATA": temp, "MODE": mode},
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return " ".join(result.stdout.split())
+
+            plan = simulate("preview")
+            self.assertIn("Remove retired", plan)
+            for file, target in fixtures.items():
+                self.assertEqual(file.read_text(encoding="utf-8"), str(target))
+            self.assertFalse((root / "registered").exists())
+            simulate("no-desktop")
+            self.assertTrue((desktop / "lift.lnk").exists())
+            self.assertFalse((desktop / "RapidPy XYZ Control.lnk").exists())
+            self.assertFalse((start / "renamed.lnk").exists())
+            self.assertFalse((paths / xy).exists())
+            for file, target in remove.items():
+                file.write_text(str(target), encoding="utf-8")
+            output = simulate("normal")
+            self.assertIn("WARNING: Could not remove retired pin", output)
+            self.assertIn("Keeping unrelated shortcut", output)
+            self.assertTrue(failed.exists())
+            for file, target in keep.items():
+                self.assertEqual(file.read_text(encoding="utf-8"), str(target))
+            for file in remove:
+                self.assertFalse(file.exists(), file)
+            for folder in (start, desktop):
+                self.assertEqual((folder / "RapidPy XYZ Control.lnk").read_text(), str(current / "RapidPyXYZ.exe"))
+                self.assertFalse((folder / "RapidPy Up-Down Control.lnk").exists())
+                self.assertFalse((folder / "RapidPy Changer XY Control.lnk").exists())
+            self.assertEqual(set((root / "registered").read_text().splitlines()),
+                             {row[key] + ".exe" for row in suite_entries().values()
+                              for key in ("Exe", "Console") if key in row})
+
+    def test_build_all_selects_only_active_shortcuts(self):
+        with tempfile.TemporaryDirectory(dir=os.getenv("RAPIDPY_INSTALL_TEST_DIR")) as temp:
+            root = Path(temp)
+            (root / "tools").mkdir()
+            (root / "installer").mkdir()
+            for name in ("build_and_install_all.ps1", "windows_apps.psd1"):
+                shutil.copyfile(ROOT / "tools" / name, root / "tools" / name)
+            # Capture the request instead of running any build or install commands.
+            (root / "installer/build_rapid_main.ps1").write_text(
+                "param($Python, $App, [switch]$NoDesktop, [switch]$IncludeDriver)\n"
+                "$App | ConvertTo-Json\n")
+            (root / "unused.cmd").write_text("@exit /b 1\n")
+            result = subprocess.run([*POWERSHELL, "-File", "tools/build_and_install_all.ps1",
+                                     "-Python", str(root / "unused.cmd")], cwd=root, capture_output=True,
+                                    text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(set(json.loads(result.stdout)), set(app_entries(active_only=True)))
+
     def test_failed_launcher_check_blocks_wrapper_install_and_artifact_build(self):
         # A scratch checkout uses a fake interpreter and a marker in place of
         # the installer. No compiler, packaged executable or shell integration.
@@ -225,6 +410,10 @@ else:
                     capture_output=True, text=True, timeout=30,
                 )
                 self.assertTrue((root / "checked").exists(), result.stdout + result.stderr)
+                inventories = list((root / ".tmp").glob("*/packages/launchers.json"))
+                self.assertTrue(inventories)
+                for path in inventories:
+                    self.assertEqual(json.loads(path.read_text(encoding="utf-8-sig")), suite_entries())
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("self-check failed", result.stderr)
                 self.assertFalse((root / "installed").exists())
@@ -239,8 +428,7 @@ else:
             dest = root / "install"
             current = dest / "current"
             versions = dest / "versions"
-            entries = app_entries()
-            entries.pop("install_fwbell_drivers")
+            entries = suite_entries()
             files = [row[key] + ".exe" for row in entries.values()
                      for key in ("Exe", "Console") if key in row]
             files.extend(["OperatorGuide.md", "Verify-RapidPy.ps1", "portable_bundle.psm1",
@@ -261,14 +449,32 @@ else:
                     "-InstallRoot", str(dest), "-DistDir", str(dist.parent), "-App", "RapidPyAFTuner", *args,
                 ], capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
-                return result.stdout
+                return result.stdout + result.stderr
+
+            def add_retired_launcher(folder):
+                launcher = folder / "RapidPyChangerXY.exe"
+                launcher.write_bytes(b"old")
+                row = dict(path=launcher.name, size_bytes=3, sha256=hashlib.sha256(b"old").hexdigest())
+                (folder / "build_manifest.json").write_text(json.dumps(
+                    dict(schema="rapidpy.portable_build.v2", files=[*inventory, row])))
+                return launcher
 
             install("-WhatIf")
             self.assertFalse(dest.exists())
+            manifest = dist / "build_manifest.json"
+            original = manifest.read_bytes()
+            stale = add_retired_launcher(dist)
+            self.assertIn("retired launcher", install(success=False))
+            self.assertFalse(current.exists())
+            stale.unlink()
+            manifest.write_bytes(original)
             install()
             first = current.resolve(strict=True)
             self.assertEqual(first.parent, versions)
             self.assertTrue((first / "RapidPyMainConsole.exe").is_file())
+            self.assertTrue((first / "RapidPyXYZ.exe").is_file())
+            self.assertFalse((first / "RapidPyUpDown.exe").exists())
+            self.assertFalse((first / "RapidPyChangerXY.exe").exists())
             local_script = dest / "installer" / INSTALLER.name
             for source in (INSTALLER, ROOT / "tools/windows_apps.psd1", ROOT / "installer/portable_bundle.psm1"):
                 self.assertEqual((local_script.parent / source.name).read_bytes(), source.read_bytes())
@@ -286,10 +492,12 @@ else:
             damaged.write_bytes(b"_internal/runtime.dll")
             orphan = versions / "99990101000000000-abcdef02"
             shutil.copytree(first, orphan)
-            legacy = dest / "af_tuner/RapidPyAFTuner.exe"
+            legacy = dest / "updown_control/RapidPyUpDown.exe"
             legacy.parent.mkdir()
             legacy.write_bytes(b"legacy")
-            with (first / "_internal/runtime.dll").open("rb"), legacy.open("rb"):
+            # Simulate an earlier version with a still-running retired launcher.
+            old_launcher = add_retired_launcher(first)
+            with old_launcher.open("rb"), legacy.open("rb"):
                 self.assertIn("Keeping busy legacy", install())
                 second = current.resolve(strict=True)
                 self.assertNotEqual(first, second)
@@ -299,6 +507,7 @@ else:
                 self.assertEqual(len(list(versions.iterdir())), 3)
                 self.assertTrue((first / "RapidPyMain.exe").is_file())
                 self.assertTrue(legacy.exists())
+                self.assertTrue(old_launcher.exists())
             install()
             self.assertEqual(len(list(versions.iterdir())), 2)
             self.assertFalse(first.exists())

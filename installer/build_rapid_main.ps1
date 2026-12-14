@@ -31,8 +31,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Release package staging failed.' }
 $savedPackageDir = $env:RAPIDPY_RELEASE_PACKAGES
 try {
     $env:RAPIDPY_RELEASE_PACKAGES = $packageDir
-    $apps = Import-PowerShellDataFile (Join-Path $repoRoot 'tools\windows_apps.psd1')
+    $apps = Import-PowerShellDataFile (Join-Path $repoRoot 'tools\windows_apps.psd1') -ErrorAction Stop
     $apps.Remove('install_fwbell_drivers')
+    # Keep shared Python packages in the wheel. Only active apps get launchers.
+    foreach ($name in @($apps.Keys)) {
+        if ($apps[$name].Retired) { $apps.Remove($name) }
+    }
     $apps | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageDir 'launchers.json') -Encoding UTF8 -ErrorAction Stop
     & $Python -m PyInstaller --noconfirm --distpath (Join-Path $repoRoot 'dist') --workpath (Join-Path $stage 'build') (Join-Path $PSScriptRoot 'rapidpy_suite.spec')
     if ($LASTEXITCODE -ne 0) { throw 'Portable app build failed.' }

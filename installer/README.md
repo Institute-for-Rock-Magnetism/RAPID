@@ -1,7 +1,7 @@
 # RapidPy Windows suite
 
 Use Windows PowerShell 5.1 as the station user with a local NTFS install folder.
-The pilot suite has 18 GUI launchers and `RapidPyMainConsole.exe`. They share
+The pilot suite has 17 GUI launchers and `RapidPyMainConsole.exe`. They share
 one `_internal` folder. Keep the full `dist\RapidPy` folder together when moving
 a portable copy. No Python installation is needed to run a build. Hardware still
 requires the appropriate vendor drivers, settings and station acceptance.
@@ -31,13 +31,22 @@ Editor looks for `VB6\Defaults.ini` under that directory. Set
 in old builds stay in place. Use **Open INI** and **Save As** to copy them
 to station storage.
 
-Existing Start menu links, desktop links and taskbar pins are retargeted in place.
+[XYZ Control](../docs/xyz-control-user-manual.md) replaces Changer XY Control
+and Up/Down Control in the suite. A normal update removes their Start menu links,
+desktop links and App Paths entries for this installation. If Explorer cannot
+remove a retired pin, the installer warns and continues. Unpin it manually.
+The old batch wrappers now select XYZ Control. When selecting shortcuts directly,
+use `-App xyz_control`. The installer rejects older bundles that still contain
+the retired executables. Both Python packages remain available for development
+and shared imports.
+
+For active apps, existing Start menu links, desktop links and taskbar pins are retargeted in place.
 Shortcut AppUserModelIDs come from [the app inventory](../tools/windows_apps.psd1).
 The installer updates App Paths, replaces per-app registrations with one **RapidPy**
 entry in Installed apps and removes idle legacy folders. It reports busy or
 unrecognized folders. Rerun after normal shutdown to retry cleanup. Installed
 apps runs the uninstaller from the installation's `installer` directory, so
-the checkout can move. If Explorer cannot confirm removal of a taskbar pin,
+the checkout can move. If Explorer cannot confirm removal of an active app’s taskbar pin,
 uninstall stops with the target intact. Unpin the reported item and retry.
 
 ```powershell
@@ -58,7 +67,7 @@ uninstall stops with the target intact. Unpin the reported item and retry.
 ```
 
 `-App` accepts module names or executable stems. It limits new shortcuts.
-`-NoDesktop` suppresses new desktop links. Existing links still migrate.
+`-NoDesktop` suppresses new desktop links. It leaves retired desktop links alone. Existing active links still migrate.
 `-Uninstall -App rapid_main` removes the entire suite, as does selecting any
 suite member for uninstall. Use `-App install_fwbell_drivers` for the separate
 utility. Installing its shortcut does not install drivers. Running the utility

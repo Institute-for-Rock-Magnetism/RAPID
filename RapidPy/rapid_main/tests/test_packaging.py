@@ -71,12 +71,16 @@ class PackagingTests(unittest.TestCase):
             "rapid-af-tuner",
             "rapid-data-viewer",
             "rapid-gaussmeter",
-            "rapid-updown",
+            "rapid-xyz",
             "rapid-usb234-test",
             "rapid-vrm",
             "rapid-webcam",
         ):
             self.assertIn(name, scripts)
+        self.assertNotIn("rapid-updown", scripts)
+        from rapid_main.package_launch import HELPER_MODULES
+        self.assertIn("xyz_control", HELPER_MODULES)
+        self.assertTrue({"changer_xy_control", "updown_control"}.isdisjoint(HELPER_MODULES))
         packages = payload["tool"]["setuptools"]["packages"]
         self.assertIn("rapid_main", packages)
         self.assertIn("rapid_main_assets", packages)

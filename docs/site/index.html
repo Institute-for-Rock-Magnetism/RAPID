@@ -939,7 +939,7 @@
 
 <!-- ── Modules ───────────────────────────────────────────────────────────── -->
 <section id="modules">
-  <p class="section-eyebrow">Released Apps</p>
+  <p class="section-eyebrow">Windows pilot and released apps</p>
   <h2 class="section-title">Subsystem control modules</h2>
   <p class="section-subtitle">
     Open each module independently. The Windows pilot suite gives them a shared
@@ -1203,83 +1203,37 @@
       </div>
     </div>
 
-    <!-- XY Changer — WIP -->
+    <!-- XYZ Control -->
     <div class="module-card">
-      <a class="module-card-media-link" href="apps/index.html#changer-xy-control">
-        <img
-          class="module-card-image"
-          src="images/changer_xy_app.png"
-          alt="RapidPy Changer XY Control screenshot"
-          loading="lazy"
-          onerror="this.style.display='none'; this.parentElement.nextElementSibling.style.display='flex';"
-        />
-      </a>
-      <div class="module-card-image-placeholder" style="display:none;">
-        <div class="module-card-icon module-card-icon-large">
-          <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/changer_xy_control/assets/changer_xy_control_icon.png?v=20260522" alt="RapidPy Changer XY Control icon" loading="lazy" />
+      <a class="module-card-title-link module-card-image-placeholder" href="apps/index.html#xyz-control" aria-label="Open XYZ Control app page">
+        <div class="module-card-icon module-card-icon-large" style="width:80px; height:80px; border-radius:20px;">
+          <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/xyz_control/assets/xyz_control_icon.png" alt="RapidPy XYZ Control icon" loading="lazy" />
         </div>
-      </div>
+      </a>
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/changer_xy_control/assets/changer_xy_control_icon.png?v=20260522" alt="RapidPy Changer XY Control icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/xyz_control/assets/xyz_control_icon.png" alt="" loading="lazy" />
           </div>
-          <span class="module-badge badge-ready">Released</span>
+          <span class="module-badge badge-wip">Bench-untested</span>
         </div>
-        <h3><a class="module-card-title-link" href="apps/index.html#changer-xy-control">XY Sample Changer</a></h3>
+        <h3><a class="module-card-title-link" href="apps/index.html#xyz-control">XYZ Control</a></h3>
         <p>
-          Stage-centric operator panel aligned to
-          <code>frmDCMotors</code>. Supports click/double-click tray
-          moves, Active Cup calibration edits, and optional XY-only
-          operation when the Z axis is disconnected.
+          Follow the changer and lift in a tray map and a vertical cutaway. Auto-track follows motion.
+          Click or drag to preview a target, then confirm the move. STOP ALL requests a halt on all four motors.
+        </p>
+        <p>
+          XYZ Control replaces <a href="apps/index.html#changer-xy-control">Changer XY Control</a>
+          and <a href="apps/index.html#updown-control">Up/Down Control</a> in the installed suite.
+          Both original panels remain available from source for development.
         </p>
         <ul class="module-specs">
-          <li><span class="spec-key">VB6 src</span>frmDCMotors.frm</li>
-          <li><span class="spec-key">Motor</span>Quicksilver XY via hardware.py</li>
+          <li><span class="spec-key">Start menu</span>RapidPy XYZ Control</li>
+          <li><span class="spec-key">Requires</span>Four QuickSilver controllers and a calibrated station profile</li>
         </ul>
         <div class="module-card-actions">
-          <a href="apps/index.html#changer-xy-control" class="module-card-link">Open app page →</a>
-          <a href="https://github.com/duserzym/RAPID/blob/main/docs/changer-xy-control-user-manual.md" class="module-card-link-secondary" target="_blank" rel="noreferrer">Manual ↗</a>
-        </div>
-      </div>
-    </div>
-
-    <!-- Up/Down Control — WIP -->
-    <div class="module-card">
-      <a class="module-card-media-link" href="apps/index.html#updown-control">
-        <img
-          class="module-card-image"
-          src="images/updown-control-overview.png"
-          alt="RapidPy Up/Down Control screenshot"
-          loading="lazy"
-          onerror="this.style.display='none'; this.parentElement.nextElementSibling.style.display='flex';"
-        />
-      </a>
-      <div class="module-card-image-placeholder" style="display:none;">
-        <div class="module-card-icon module-card-icon-large">
-          <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/updown_control/assets/updown_control_icon.png?v=20260522" alt="RapidPy Up/Down Control icon" loading="lazy" />
-        </div>
-      </div>
-      <div class="module-card-body">
-        <div class="module-card-header">
-          <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/updown_control/assets/updown_control_icon.png?v=20260522" alt="RapidPy Up/Down Control icon" loading="lazy" />
-          </div>
-          <span class="module-badge badge-ready">Released</span>
-        </div>
-        <h3><a class="module-card-title-link" href="apps/index.html#updown-control">Up/Down Control</a></h3>
-        <p>
-          Z-axis operator panel aligned to <code>frmDCMotors</code>.
-          Combines raw-count motion, top-switch readback, vacuum control,
-          and SQUID-guided MeasPos scanning in one window.
-        </p>
-        <ul class="module-specs">
-          <li><span class="spec-key">VB6 src</span>frmDCMotors.frm</li>
-          <li><span class="spec-key">Scan</span>SQUID baseline + fit-assisted MeasPos</li>
-        </ul>
-        <div class="module-card-actions">
-          <a href="apps/index.html#updown-control" class="module-card-link">Open app page →</a>
-          <a href="https://github.com/duserzym/RAPID/blob/main/docs/updown-control-user-manual.md" class="module-card-link-secondary" target="_blank" rel="noreferrer">Manual ↗</a>
+          <a href="apps/index.html#xyz-control" class="module-card-link">Open app page →</a>
+          <a href="https://github.com/duserzym/RAPID/blob/main/docs/xyz-control-user-manual.md" class="module-card-link-secondary" target="_blank" rel="noreferrer">Manual ↗</a>
         </div>
       </div>
     </div>
@@ -1435,7 +1389,7 @@
         </ul>
         <div class="module-card-actions">
           <a href="https://github.com/duserzym/RAPID/blob/main/docs/compiled-apps-manual-index.md" class="module-card-link" target="_blank" rel="noreferrer">Open manual index ↗</a>
-          <a href="apps/index.html#updown-control" class="module-card-link-secondary">App pages →</a>
+          <a href="apps/index.html#xyz-control" class="module-card-link-secondary">App pages →</a>
         </div>
       </div>
     </div>
@@ -1444,22 +1398,18 @@
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/updown_control/assets/updown_control_icon.png?v=20260522" alt="RapidPy Up/Down Control icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/xyz_control/assets/xyz_control_icon.png" alt="RapidPy XYZ Control icon" loading="lazy" />
           </div>
-          <span class="module-badge badge-wip">Transition Sheet Live</span>
+          <span class="module-badge badge-wip">Bench-untested</span>
         </div>
-        <h3>Up/Down Control</h3>
+        <h3>XYZ Control</h3>
         <p>
-          Current reference manual for the new transition-sheet format, mapping
-          <code>frmDCMotors</code> and vacuum tasks onto the Python Z-axis panel.
+          Check the station profile, connect the motors and establish references.
+          Learn how to read both twin views, confirm targets, stop and recover.
         </p>
-        <ul class="module-specs">
-          <li><span class="spec-key">Manual</span>Full</li>
-          <li><span class="spec-key">VB6</span>Transition sheet included</li>
-        </ul>
         <div class="module-card-actions">
-          <a href="https://github.com/duserzym/RAPID/blob/main/docs/updown-control-user-manual.md" class="module-card-link" target="_blank" rel="noreferrer">Manual ↗</a>
-          <a href="apps/index.html#updown-control" class="module-card-link-secondary">App page →</a>
+          <a href="https://github.com/duserzym/RAPID/blob/main/docs/xyz-control-user-manual.md" class="module-card-link" target="_blank" rel="noreferrer">Manual ↗</a>
+          <a href="apps/index.html#xyz-control" class="module-card-link-secondary">App page →</a>
         </div>
       </div>
     </div>
@@ -1475,14 +1425,14 @@
         <h3>What Exists Today</h3>
         <p>
           Full manuals currently exist for Gaussmeter Control, VRM Decay Logger,
-          ADwin Communications Tester, XY Sample Changer, and Up/Down Control.
+          ADwin Communications Tester and XYZ Control.
           The VB6 component inventory counts 98 components (31 complete in software,
           56 partial, 5 missing, 5 retired); work on partial and missing items is
           in progress, and physical instrument acceptance begins 2026-12-11.
         </p>
         <ul class="module-specs">
           <li><span class="spec-key">README-only</span>COM Port Mapper, AF Tuner, Main Shell, RAPID Mobile</li>
-          <li><span class="spec-key">Transition sheets</span>Up/Down, Gaussmeter, XY Changer</li>
+          <li><span class="spec-key">Transition sheets</span>Gaussmeter and the legacy Up/Down and XY panels</li>
           <li><span class="spec-key">Parity audit</span>Software-verified 2026-12-10; physical acceptance 2026-12-11</li>
         </ul>
         <div class="module-card-actions">
@@ -1521,7 +1471,7 @@
     </div>
 
     <p class="arch-subhead">Windows station builds</p>
-    <p>The Windows pilot bundles 18 apps and Main Console with one shared runtime. From a checkout, run <code>tools\build_and_install_all.ps1</code> and open apps from Start under RapidPy. The build checks each launcher with hardware access blocked before installation. Running apps keep their version. See the <a href="https://github.com/duserzym/RAPID/blob/main/installer/README.md">Windows installation guide</a>.</p>
+    <p>The Windows pilot bundles 17 apps and Main Console with one shared runtime. From a checkout, run <code>tools\build_and_install_all.ps1</code> and open apps from Start under RapidPy. The build checks each launcher with hardware access blocked before installation. Running apps keep their version. See the <a href="https://github.com/duserzym/RAPID/blob/main/installer/README.md">Windows installation guide</a>.</p>
 
     <p class="arch-subhead">Repository layout</p>
 
@@ -1582,7 +1532,7 @@
       <div class="timeline-date">2025–2026 — Phase 3</div>
       <div class="timeline-title">Motor control &amp; AF panels</div>
       <div class="timeline-desc">
-        XY changer and up/down vertical-axis panels are now released as standalone executables.
+        The original XY and vertical-axis panels shipped separately. The Windows pilot now combines motion control in <a href="apps/index.html#xyz-control">XYZ Control</a> (bench-untested).
         AF tuner and the deeper DC motor workflows remain in active validation against hardware limits and safety interlocks.
       </div>
     </div>

@@ -467,7 +467,7 @@
         <article class="content-card">
           <h3>Run from source</h3>
           <pre id="launch-command"></pre>
-          <p>For the Windows pilot, run <code>tools\build_and_install_all.ps1</code> from a checkout, then open the app from Start under RapidPy. The <a href="https://github.com/duserzym/RAPID/blob/main/installer/README.md">suite installer</a> updates the shared runtime for new launches while open apps keep their version. See the operator notes for hardware requirements.</p>
+          <p id="suite-install">For the Windows pilot, run <code>tools\build_and_install_all.ps1</code> from a checkout, then open the app from Start under RapidPy. The <a href="https://github.com/duserzym/RAPID/blob/main/installer/README.md">suite installer</a> updates the shared runtime for new launches while open apps keep their version. See the operator notes for hardware requirements.</p>
         </article>
         <article class="content-card">
           <h3>Operator notes</h3>
@@ -746,11 +746,42 @@
         notes: [],
         links: [["README", "RapidPy/settings_editor/README.md", "https://github.com/duserzym/RAPID/blob/main/RapidPy/settings_editor/README.md"]]
       },
+      "xyz-control": {
+        title: "XYZ Control",
+        iconCaption: "Tray, lift and turn controls in one window",
+        status: "Bench-untested",
+        statusClass: "wip",
+        summary: "Follow the sample changer, lift and turn motor in one window. XYZ Control replaces Changer XY Control and Up/Down Control in the installed Windows suite.",
+        icon: "https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/xyz_control/assets/xyz_control_icon.png",
+        facts: [
+          ["Start menu", "RapidPy XYZ Control"],
+          ["Hardware", "Four QuickSilver motor controllers"],
+          ["Setup", "RAPID station profile with accepted XY calibration"]
+        ],
+        description: [
+          "The digital twin pairs a top-down tray map with a vertical cutaway of the lift. Solid markers follow motor readings. Auto-track scrolls the views to keep the moving axis in sight.",
+          "Single-click a slot or drag the changer or lift marker to preview a dashed ghost target. Check the counts and confirm with Move or Confirm XY move. Esc cancels the preview. Double-clicking a slot commits the move immediately when armed.",
+          "Open RapidPy XYZ Control from the Start menu after installing the suite, or run the source command below from the repository root with RapidPy dependencies installed."
+        ],
+        launch: "python RapidPy/xyz_control/main.py",
+        notes: [
+          "<strong>Bench-untested.</strong> Tests use fake motors and offscreen Qt. Physical motion, switches, stopping time and the packaged launcher still need verification.",
+          "The app starts disconnected and disarmed. Check the station profile and motor bindings before connecting. Enable Motion armed only when ready to home or move.",
+          "Interlocks require fresh, stationary readings and valid references. XY travel needs the lift at the top with its switch active. Lowering requires homed XY aligned with one calibrated slot or hole.",
+          "<strong>STOP ALL</strong> disarms motion and requests a halt on every connected motor. Verify standstill before resuming. Re-arm and re-home after stopping.",
+          "XYZ controls motion only. Vacuum control and SQUID acquisition are outside its scope."
+        ],
+        links: [
+          ["App source folder", "RapidPy/xyz_control", "https://github.com/duserzym/RAPID/tree/main/RapidPy/xyz_control"],
+          ["User manual", "docs/xyz-control-user-manual.md", "https://github.com/duserzym/RAPID/blob/main/docs/xyz-control-user-manual.md"]
+        ]
+      },
       "changer-xy-control": {
         title: "Changer XY Control",
-        status: "Released",
-        statusClass: "ready",
-        summary: "Stage-centric changer operator panel with optional XY-only mode, VB6-compatible motion, Active Cup calibration editing, and live raw-to-cm speed estimates.",
+        status: "Replaced by XYZ Control",
+        statusClass: "wip",
+        sourceOnly: true,
+        summary: "XYZ Control replaces Changer XY Control in the installed Windows suite. This panel remains available from source for development.",
         icon: "https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/changer_xy_control/assets/changer_xy_control_icon.png?v=20260522",
         screenshot: "../images/changer_xy_app.png",
         screenshotAlt: "RapidPy Changer XY Control screenshot",
@@ -767,13 +798,14 @@
         launch: "conda activate paleomag\npython RapidPy/changer_xy_control/main.py",
         notes: [
           "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> Startup tries once to verify the recorded axes have stopped on the original controllers. Use Recover now to retry, or follow the banner to the app it names. New moves check pending cleanup. Disconnect and close cancel active commands and verify the connected axes are stopped before release.",
-          "Source runs default to VB6/settings/Paleomag_v3.INI. The Windows build uses a local copy under %LOCALAPPDATA%/RAPID/changer_xy_control.",
+          "Source runs default to VB6/settings/Paleomag_v3.INI.",
           "COM assignments remain machine-local and are intentionally not overwritten by settings imports.",
           "Disable Up/Down (XY-only mode) lets operators home and move X/Y without a connected Z axis after an explicit safety confirmation.",
           "The published page uses a captured main-window screenshot so operators see the actual control surface instead of the hardware photo."
         ],
         links: [
           ["App source folder", "RapidPy/changer_xy_control", "https://github.com/duserzym/RAPID/tree/main/RapidPy/changer_xy_control"],
+          ["Installed replacement", "XYZ Control", "#xyz-control"],
           ["README", "RapidPy/changer_xy_control/README.md", "https://github.com/duserzym/RAPID/blob/main/RapidPy/changer_xy_control/README.md"],
           ["User manual", "docs/changer-xy-control-user-manual.md", "https://github.com/duserzym/RAPID/blob/main/docs/changer-xy-control-user-manual.md"]
         ]
@@ -802,9 +834,10 @@
       },
       "updown-control": {
         title: "Up/Down Control",
-        status: "Released",
-        statusClass: "ready",
-        summary: "Z-axis operator panel with VB6-compatible raw motion, live top-switch readback, vacuum control, and SQUID-guided MeasPos optimization.",
+        status: "Replaced by XYZ Control",
+        statusClass: "wip",
+        sourceOnly: true,
+        summary: "XYZ Control replaces Up/Down Control in the installed Windows suite. This panel remains available from source for development.",
         icon: "https://raw.githubusercontent.com/duserzym/RAPID/main/RapidPy/updown_control/assets/updown_control_icon.png?v=20260522",
         screenshot: "../images/updown-control-overview.png",
         screenshotAlt: "RapidPy Up/Down Control screenshot",
@@ -821,13 +854,14 @@
         launch: "conda activate paleomag\npython RapidPy/updown_control/main.py",
         notes: [
           "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> Startup tries once to recover this app's lift or vacuum record on the original devices. Use Recover now after resolving a failure. New vacuum commands release prior holds. Lift work can preserve the grip under the same valid hold. Close checks outstanding lift and vacuum work before disconnecting.",
-          "Source runs default to VB6/settings/Paleomag_v3.INI. The Windows build uses a settings path under %LOCALAPPDATA%/RAPID/updown_control. Load the station file for calibrated references.",
+          "Source runs default to VB6/settings/Paleomag_v3.INI. Load the station file for calibrated references.",
           "The published screenshots are captured from the current Python UI and mirrored into docs/site/images so the Pages deploy can publish them directly.",
           "The full user manual now includes a VB6 transition sheet so operators can map legacy frmDCMotors and vacuum tasks directly onto the Python panel.",
           "The current safety path uses a MeasPos-relative lower clip plus stopped-short detection because the shared Python motor wrapper does not yet expose a dedicated motor-resistance bit."
         ],
         links: [
           ["App source folder", "RapidPy/updown_control", "https://github.com/duserzym/RAPID/tree/main/RapidPy/updown_control"],
+          ["Installed replacement", "XYZ Control", "#xyz-control"],
           ["README", "RapidPy/updown_control/README.md", "https://github.com/duserzym/RAPID/blob/main/RapidPy/updown_control/README.md"],
           ["User manual", "docs/updown-control-user-manual.md", "https://github.com/duserzym/RAPID/blob/main/docs/updown-control-user-manual.md"]
         ]
@@ -849,7 +883,7 @@
         ],
         launch: "conda activate paleomag\npython RapidPy/system_shell/main.py",
         notes: [
-          "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> In rapid-main, startup attempts only Clean Coils and DC Motors recovery, using connected backends in Hardware mode while idle. Follow the banner to the named app or panel. Queue and treatment recovery require operator action. A pending RAPID record can prompt for Retry, Close anyway or Cancel on shutdown. After Close anyway, have the station operator verify outputs before use. In System Shell, select Open on the banner to launch the owning app.",
+          "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> In rapid-main, startup attempts only Clean Coils and DC Motors recovery, using connected backends in Hardware mode while idle. Follow the banner to the named app or panel. Queue and treatment recovery require operator action. A pending RAPID record can prompt for Retry, Close anyway or Cancel on shutdown. After Close anyway, have the station operator verify outputs before use. In System Shell, select Open for an installed owner. Unfinished Changer XY or Up/Down operations still require the original panel from an older version or source checkout.",
           "For integrated diagnostics, install RapidPy and launch rapid-main. In Hardware mode with the station INI and MCC Universal Library for Windows, open Diagnostics → Vacuum and choose Release / all vacuum outputs OFF. Secure any specimen independently before release.",
           "<strong>Supervised tray NRM · simulated hardware only so far.</strong> In the reviewed rapid-main source, use Sample Queue → Run Queue. With both pulse axes disabled, no pulse relay board and no IRM role in confirmed wiring, a named operator can confirm supply isolation for each NRM-only run. Other queues still require native pulse cutoff. ARM and AF shutdown checks remain mandatory.",
           "For sensorless vacuum, the bench plan specifies dated approval and MCC pump and valve readbacks. Watch the first pickups directly. Output levels cannot prove grip.",
@@ -1009,7 +1043,7 @@
 
     function selectedSlug() {
       const hash = window.location.hash.replace(/^#/, "");
-      return apps[hash] ? hash : "changer-xy-control";
+      return Object.hasOwn(apps, hash) ? hash : "xyz-control";
     }
 
     function buildSidebar(activeSlug) {
@@ -1030,7 +1064,7 @@
       const placeholderVisual = app.icon
         ? `<img class="shot-placeholder-icon" src="${app.icon}" alt="${app.title} icon" />`
         : `<strong>${app.placeholderIcon}</strong>`;
-      const placeholderMarkup = `<div class="shot-placeholder"><div>${placeholderVisual}<div>Screenshot asset not published yet for this module.</div></div></div>`;
+      const placeholderMarkup = `<div class="shot-placeholder"><div>${placeholderVisual}<div>${app.iconCaption || "Screenshot asset not published yet for this module."}</div></div></div>`;
       document.title = `${app.title} | RapidPy App Page`;
       appTitle.textContent = app.title;
       appSummary.textContent = app.summary;
@@ -1070,6 +1104,7 @@
 
       description.innerHTML = app.description.map((text) => `<p>${text}</p>`).join("");
       launchCommand.textContent = app.launch;
+      document.getElementById("suite-install").hidden = Boolean(app.sourceOnly);
       notes.innerHTML = app.notes.map((text) => `<li>${text}</li>`).join("");
       links.innerHTML = app.links.map(([title, caption, href]) => `
         <a class="link-tile" href="${href}" target="_blank" rel="noreferrer">

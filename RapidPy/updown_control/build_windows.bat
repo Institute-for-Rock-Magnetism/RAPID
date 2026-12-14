@@ -1,3 +1,4 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\..\installer\build_rapid_main.ps1" -App updown_control
+echo Up/Down Control has been replaced by XYZ Control in the Windows suite.
+call "%~dp0..\xyz_control\build_windows.bat"
 exit /b %errorlevel%

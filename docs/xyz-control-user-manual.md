@@ -1,6 +1,8 @@
 # RapidPy XYZ Control
 
-**Bench-untested.** The application has been exercised with fake motors and offscreen Qt. Physical motion, switch polarity, station calibration, stopping time and the packaged launcher still need bench verification. Keep Changer XY Control and Up/Down Control available for comparison. Use one motor application at a time.
+**Bench-untested.** The application has been exercised with fake motors and offscreen Qt. Physical motion, switch polarity, station calibration, stopping time and the packaged launcher still need bench verification.
+
+In the Windows suite, **RapidPy XYZ Control** replaces the separate Changer XY Control and Up/Down Control launchers. Both original panels remain available from source for development. Use one motor application at a time. An unfinished operation still belongs to the panel that started it. Use that original version or source panel for recovery before starting new motion in XYZ.
 
 ## Start and connect
 

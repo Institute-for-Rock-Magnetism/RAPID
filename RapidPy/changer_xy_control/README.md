@@ -1,5 +1,7 @@
 # RapidPy Changer XY Control
 
+[XYZ Control](../../docs/xyz-control-user-manual.md) replaces this panel in the installed Windows suite. The source remains available for development.
+
 RapidPy Changer XY Control is now a lightweight operator panel for the RAPID X/Y stage, built around the VB6 changer behavior but focused on motion, homing, switch state, cup calibration, and practical XY-only testing rather than sample-list management.
 
 ## Velocity Clarification

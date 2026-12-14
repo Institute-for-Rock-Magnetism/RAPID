@@ -45,6 +45,8 @@ for package in sorted(packages.iterdir()):
 
 launchers = []
 for module, info in sorted(apps.items()):
+    if info.get("Retired"):
+        continue
     assets = root / "RapidPy" / module / "assets"
     if module == "rapid_main":
         icon = assets / "rapid_main_window_icon.ico"

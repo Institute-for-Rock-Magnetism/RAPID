@@ -11,6 +11,8 @@ def check(bundle: Path) -> None:
     inventory = json.loads((bundle / "_internal/launchers.json").read_text(encoding="utf-8-sig"))
     expected = {}
     for module, info in inventory.items():
+        if info.get("Retired"):
+            continue
         target = "rapid_main.__main__:console_main" if module == "rapid_main" else f"{module}.app:main"
         for key in ("Exe", "Console"):
             if key in info:

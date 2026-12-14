@@ -67,6 +67,9 @@ class Motor:
         position = self.rig.raw[axis.motor_id]
         return MotorTelemetry(time.monotonic(), axis.name, position, position, 0, 0, 0, 0)
 
+    def read_position(self, axis):
+        return self.rig.raw[axis.motor_id]
+
     def check_internal_status(self, axis, bit):
         if axis.motor_id == 3:
             assert bit == 4
@@ -97,9 +100,15 @@ class Motor:
 
     def move_motor(self, axis, target, speed, *, wait_for_stop, **options):
         assert self.rig.store.pending()["plan"]["owner_app"] == "xyz_control"
-        assert self.is_connected and wait_for_stop and speed > 0
+        # XY switch searches are dispatched without waiting, as VB6 HomeToCenter does.
+        # XY moves are dispatched without waiting, as VB6 does.
+        assert self.is_connected and (wait_for_stop or axis.motor_id in (1, 4)) and speed > 0
         self.rig.moves.append((axis.motor_id, target))
+        self.rig.__dict__.setdefault("speeds", []).append((axis.motor_id, speed))
+        self.rig.__dict__.setdefault("waits", []).append((axis.motor_id, wait_for_stop))
         if options.get("relative_mode"):
+            if getattr(self.rig, "stalled", None) == axis.motor_id:
+                return MoveResult(target, self.rig.raw[axis.motor_id], True, reply="* 10")
             self.edge = 3 - options["stop_enable"]
         if self.rig.block:
             self.observe(axis, 0, target // 2)
@@ -110,9 +119,14 @@ class Motor:
             raise RuntimeError("cancelled")
         if axis.motor_id == 3:
             self.rig.top = target == 0
+        if getattr(self.rig, "short", None) == axis.motor_id:
+            target -= 200
         self.rig.raw[axis.motor_id] = target
         self.observe(axis, 0, target)
         return MoveResult(target, target, True)
+
+    def wait_for_motor_stop(self, axis):
+        self.rig.__dict__.setdefault("waited", []).append(axis.motor_id)
 
 
 class Rig:

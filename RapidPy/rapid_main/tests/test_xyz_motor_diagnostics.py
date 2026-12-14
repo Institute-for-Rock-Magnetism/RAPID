@@ -25,6 +25,8 @@ class _Wire(FakeSerial):
             return f"# 10 0014 {self.internal:04X}\r".encode()
         if command == "12 1 7":
             return b"# 10 000C 0000 0000 0000 0000\r"
+        if command == "12 7":
+            return b"# 10 000C 0000 0000\r"  # velocity register: stopped
         if command == "12 1":
             return b"# 10 000C 0000 0000\r"
         if command == "12 0 1 6 7":
@@ -136,7 +138,7 @@ class MotorDiagnosticsTests(GuiRig, unittest.TestCase):
         self.assertIn("X COM31 RX # 10 0087", log())
         self.assertIn("X did not move (start 0, end 0). Motor replied # 10 0087; "
                       "polling status 0xB012; internal status 0x0030.", log())
-        self.assertNotIn("Y COM32 TX @16 135", log())
+        self.assertIn("Y COM32 TX @16 135", log())  # VB6 HomeToCenter starts X and Y together
         self.assertFalse(self.c.armed)
         self.assertFalse(self.c.homed)
         self.assertTrue(w.status_button.isEnabled())

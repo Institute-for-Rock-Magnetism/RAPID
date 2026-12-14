@@ -96,7 +96,7 @@ class MotorTransportEvidenceTests(unittest.TestCase):
         tail = [switch, start, ack, start] if hit else [b"# 10 0000 A502\r", b"# 10 0014 0040\r"]
         client, serial, _ = self._client([
             released, start, ack, ack, b"# 10 0086\r",
-            start, start, start, ack, start, switch, *tail,
+            start, start, start, b"# 10 000C 0000 0000\r", ack, start, switch, *tail,
         ])
         client.config.meas_pos = -97500
         return client, serial
@@ -119,7 +119,7 @@ class MotorTransportEvidenceTests(unittest.TestCase):
         self.assertTrue(client.home_to_top(MotorAxisConfig("UpDown", 3, 16)).success)
         self.assertEqual([line.decode().strip() for line in serial.writes], [
             "@16 20", "@16 12 1", "@16 0", "@16 1 65535", "@16 134 195000 96637 4000000 -1 1",
-            "@16 12 1", "@16 12 1", "@16 12 1", "@16 3 0", "@16 12 1",
+            "@16 12 1", "@16 12 1", "@16 12 1", "@16 12 7", "@16 3 0", "@16 12 1",
             "@16 20", "@16 20", "@16 12 1", "@16 145", "@16 12 1",
         ])
 

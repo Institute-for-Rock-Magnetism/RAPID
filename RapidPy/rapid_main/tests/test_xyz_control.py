@@ -1,5 +1,6 @@
 from threading import Event
 import unittest
+from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtTest
 
@@ -96,6 +97,48 @@ class ControllerTests(Rig, unittest.TestCase):
             self.c.arm()
         self.assertIsNone(self.c.pending().state["record"])
         self.assertFalse(self.moves)
+
+    def test_xy_homing_starts_x_and_y_together_like_vb6(self):
+        self.c.connect()
+        self.c.arm()
+        self.c.home("z")
+        self.waits = []
+        self.c.home("xy", confirmed=True)
+        xy = [(motor, wait) for motor, wait in self.waits if motor in (1, 4)]
+        # Negative pass X, Y then positive pass X, Y; nothing waits for a stop.
+        self.assertEqual([motor for motor, _ in xy], [1, 4, 1, 4])
+        self.assertFalse(any(wait for _, wait in xy))
+        self.assertEqual(self.c.homed >= {"x", "y"}, True)
+
+    def test_cup_move_starts_x_and_y_together_like_vb6(self):
+        self.ready()
+        self.waits = []
+        target = dict(zip(("x", "y"), self.c.station.table.xy_home))
+        target = {"x": target["x"] + 500, "y": target["y"] - 400}
+        self.c.move(target)
+        self.assertEqual(self.waits, [(1, False), (4, False)])
+        self.assertEqual(sorted(self.waited), [1, 4])
+        self.assertEqual({k: self.c.positions[k] for k in target}, target)
+
+    def test_cup_move_retries_at_half_speed_then_reports_slop(self):
+        self.ready()
+        self.short = 1  # X stops 200 counts short every time
+        self.speeds = []
+        target = {"x": self.c.positions["x"] + 1000, "y": self.c.positions["y"]}
+        with self.assertRaisesRegex(HardwareError, "Unacceptable slop.*X at"):
+            self.c.move(target)
+        speeds = [speed for motor, speed in self.speeds if motor == 1]
+        self.assertEqual(speeds[1], round(.5 * speeds[0]))
+
+    def test_stalled_xy_axis_fails_homing_with_the_motor_reply(self):
+        self.c.connect()
+        self.c.arm()
+        self.c.home("z")
+        self.stalled = 4  # Y acknowledges but never moves
+        with patch("xyz_control.controller.XY_STALL_S", 0):
+            with self.assertRaisesRegex(HardwareError, "Y did not move"):
+                self.c.home("xy", confirmed=True)
+        self.assertNotIn("y", self.c.homed)
 
     def test_xy_requires_both_top_switch_and_near_zero_even_for_home(self):
         self.ready()
@@ -308,6 +351,19 @@ class TwinTests(GuiRig, unittest.TestCase):
         self.assertEqual(asked, [["z", "x", "y"]])
         self.assertTrue(self.c.armed)
         self.assertTrue(self.top)
+
+    def test_header_home_all_works_from_any_tab(self):
+        w = self.window()
+        w.connection.click()
+        self.wait(lambda: self.c.connected and not w._job)
+        w.tabs.setCurrentIndex(w.tabs.count() - 1)
+        w.refresh()
+        self.assertTrue(w.home_all_button.isEnabled())
+        asked = []
+        w.ask_home_all = lambda missing: asked.append(missing) or True
+        w.home_all_button.click()
+        self.wait(lambda: {"x", "y", "z"} <= self.c.homed and not w._job)
+        self.assertEqual(len(asked), 1)
 
     def test_declined_home_all_moves_nothing(self):
         self.top = False

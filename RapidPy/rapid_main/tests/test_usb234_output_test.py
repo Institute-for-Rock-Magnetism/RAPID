@@ -14,6 +14,7 @@ from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.mcc_daq import MccError
 from usb234_output_test.app import (
     AUXPORT, BIP10VOLTS, Usb234OutputTestDialog, _bench_dialog_lock, _registered_device,
+    show_output_test,
 )
 
 
@@ -210,6 +211,70 @@ class Usb234OutputTestDialogTests(unittest.TestCase):
         self._wait_for_io()
         self.assertTrue(high.isEnabled())
         self.dialog.reject()
+
+    def _run_bench(self, operate):
+        """Run the real bench entry point against a simulated MCC library."""
+        serial = uuid4().hex.upper()
+        ul = Mock(ULError=RuntimeError)
+        ul.get_board_number.return_value = -1
+        ul.get_daq_device_inventory.side_effect = AssertionError("The test must not look for hardware.")
+        daq = Mock(board=99)
+        daq.analog_output.return_value = 32768
+        with TemporaryDirectory() as directory:
+            def drive(dialog, **_):
+                with patch.object(self, "dialog", dialog):
+                    self.wait_until(lambda: dialog._startup_done)
+                    dialog._armed.setChecked(True)
+                    self._wait_for_io()
+                    operate(dialog, ul, daq)
+                    self._finish_close()
+
+            with (
+                patch("usb234_output_test.app.default_safety_path", return_value=Path(directory) / "safety.json"),
+                patch("usb234_output_test.app._mcc_devices", return_value=(ul, 1026, [SimpleNamespace(unique_id=serial)])),
+                patch("usb234_output_test.app.MccDaq", return_value=daq),
+                patch("rapidpy_common.safety_ui.exec_with_closeout", side_effect=drive),
+            ):
+                show_output_test(serial=serial)
+        return ul
+
+    def test_board_is_registered_once_for_the_whole_test(self):
+        # Registering again between commands can pulse the lines, which VB6 never did.
+        def operate(dialog, ul, daq):
+            daq.reset_mock()
+            for step in (
+                lambda: dialog._apply("digital", 2, False),
+                lambda: dialog._apply("digital", 2, True),
+                lambda: dialog._switch_off("digital", 2),
+                lambda: dialog._apply("digital", 6, True),
+                dialog._reset_all,
+            ):
+                step()
+                self._wait_for_io()
+            self.assertEqual(daq.mock_calls[:3], [
+                call.digital_output(AUXPORT, 2, level) for level in (False, True, False)
+            ])
+            self.assertEqual(ul.create_daq_device.call_count, 1)
+            ul.release_daq_device.assert_not_called()
+
+        ul = self._run_bench(operate)
+        self.assertEqual(ul.create_daq_device.call_count, 1)
+        ul.release_daq_device.assert_called_once_with(99)
+
+    def test_board_is_registered_again_after_a_failed_command(self):
+        def operate(dialog, ul, daq):
+            daq.digital_output.side_effect = MccError("unplugged")
+            dialog._apply("digital", 2, True)
+            self._wait_for_io()
+            self.assertIn("unplugged", dialog._status.text())
+            ul.release_daq_device.assert_called_once_with(99)
+            daq.digital_output.side_effect = None
+            dialog._recover()
+            self._wait_for_io()
+            self.assertEqual(ul.create_daq_device.call_count, 2)
+            self.assertFalse(dialog._session.is_holding())
+
+        self._run_bench(operate)
 
 
 class Usb234LaunchTests(unittest.TestCase):

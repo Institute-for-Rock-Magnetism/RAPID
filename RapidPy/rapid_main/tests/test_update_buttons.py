@@ -25,8 +25,14 @@ from PySide6 import QtCore, QtGui, QtWidgets
 module, home, picture = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.argv[1:] = []
 Ini = QtCore.QSettings.Format.IniFormat
-QtCore.QSettings.setDefaultFormat(Ini)
 QtCore.QSettings.setPath(Ini, QtCore.QSettings.Scope.UserScope, home)
+class IsolatedSettings(QtCore.QSettings):
+    """QSettings(organization, app) always means the registry; keep it in the test folder."""
+    def __init__(self, *args, **kwargs):
+        if len(args) >= 2 and all(isinstance(arg, str) for arg in args[:2]):
+            args = (Ini, QtCore.QSettings.Scope.UserScope, *args)
+        super().__init__(*args, **kwargs)
+QtCore.QSettings = IsolatedSettings
 from rapidpy_common.labupdate.manifest import Release, fetch_manifest
 from rapidpy_common.labupdate import tls
 def no_network(*args, **kwargs):
@@ -70,6 +76,7 @@ def report(*_):
         result["contrast"] = abs(surface.lightness() - text.lightness())
         button.popover.action.click()
     result["opened"] = opened
+    result["isolated"] = Path(updater.prefs.fileName()).is_relative_to(home)
     print("RESULT" + json.dumps(result), flush=True)
     os._exit(0)
 
@@ -118,6 +125,7 @@ class UpdateButtonTests(unittest.TestCase):
                     version = re.search(r'^__version__ = "([^"]+)"', source.read_text(encoding="utf-8"), re.M)[1]
                     repo = "https://github.com/Institute-for-Rock-Magnetism/rapidpy-" + module.replace("_", "-")
                     result = launch(module, folder)
+                    self.assertTrue(result["isolated"])
                     self.assertEqual(result["count"], 1)
                     self.assertEqual((result["text"], result["name"]), (f"v{version}", "Check for updates"))
                     self.assertTrue(result["visible"])

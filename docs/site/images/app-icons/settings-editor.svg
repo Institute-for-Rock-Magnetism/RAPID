@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="settings-editor-title settings-editor-desc">
+  <title id="settings-editor-title">Settings Editor station sliders icon</title>
+  <desc id="settings-editor-desc">A milky-white frosted-glass panel on a pale cool grey tile displaying three horizontal slider tracks with staggered ringed circular thumbs and active bars in solid maroon, gold, and deep slate.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="settings-editor-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="settings-editor-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="settings-editor-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="settings-editor-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="settings-editor-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="settings-editor-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="settings-editor-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="settings-editor-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="settings-editor-panel-clip"><rect x="80" y="80" width="352" height="352" rx="48"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#settings-editor-tile-bg)"/>
+  <!-- Milky Glass Panel (panel-clip) -->
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="url(#settings-editor-glass-fill)" filter="url(#settings-editor-panel-shadow)"/>
+  <g clip-path="url(#settings-editor-panel-clip)">
+    <rect x="80" y="80" width="352" height="352" fill="url(#settings-editor-glass-sheen)"/>
+    <rect x="82.5" y="82.5" width="347" height="347" rx="45.5" fill="none" stroke="url(#settings-editor-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="none" stroke="url(#settings-editor-glass-rim)" stroke-width="3.6"/>
+  <!-- Three Horizontal Station Setting Sliders -->
+  <g stroke-linecap="round">
+    <line x1="128" y1="164" x2="384" y2="164" stroke="#5a6b82" stroke-opacity="0.38" stroke-width="16"/>
+    <line x1="128" y1="164" x2="196" y2="164" stroke="#881337" stroke-width="16"/>
+    <circle cx="196" cy="164" r="28" fill="#881337"/>
+    <circle cx="196" cy="164" r="10" fill="#f2f6fb"/>
+    <line x1="128" y1="256" x2="384" y2="256" stroke="#5a6b82" stroke-opacity="0.38" stroke-width="16"/>
+    <line x1="128" y1="256" x2="326" y2="256" stroke="#c07f0c" stroke-width="16"/>
+    <circle cx="326" cy="256" r="28" fill="#c07f0c"/>
+    <circle cx="326" cy="256" r="10" fill="#f2f6fb"/>
+    <line x1="128" y1="348" x2="384" y2="348" stroke="#5a6b82" stroke-opacity="0.38" stroke-width="16"/>
+    <line x1="128" y1="348" x2="246" y2="348" stroke="#2c3a4f" stroke-width="16"/>
+    <circle cx="246" cy="348" r="28" fill="#2c3a4f"/>
+    <circle cx="246" cy="348" r="10" fill="#f2f6fb"/>
+  </g>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

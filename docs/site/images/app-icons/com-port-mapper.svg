@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="com-port-mapper-title com-port-mapper-desc">
+  <title id="com-port-mapper-title">COM Port Mapper serial device discovery icon</title>
+  <desc id="com-port-mapper-desc">A milky-white frosted-glass panel on a pale cool grey tile featuring a trapezoidal nine-pin D-sub serial connector with five-over-four gold pins connected by bold slate and maroon discovery bus lines to three device nodes.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="com-port-mapper-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="com-port-mapper-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="com-port-mapper-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="com-port-mapper-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="com-port-mapper-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="com-port-mapper-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="com-port-mapper-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="com-port-mapper-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="com-port-mapper-panel-clip"><rect x="80" y="80" width="352" height="352" rx="48"/></clipPath>
+    <clipPath id="com-port-mapper-dsub-clip"><path d="M 152 114 H 360 Q 384 114 379 138 L 367 206 Q 363 230 338 230 H 174 Q 149 230 145 206 L 133 138 Q 128 114 152 114 Z"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#com-port-mapper-tile-bg)"/>
+  <!-- Milky Glass Panel (panel-clip) -->
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="url(#com-port-mapper-glass-fill)" filter="url(#com-port-mapper-panel-shadow)"/>
+  <g clip-path="url(#com-port-mapper-panel-clip)">
+    <rect x="80" y="80" width="352" height="352" fill="url(#com-port-mapper-glass-sheen)"/>
+    <rect x="82.5" y="82.5" width="347" height="347" rx="45.5" fill="none" stroke="url(#com-port-mapper-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="none" stroke="url(#com-port-mapper-glass-rim)" stroke-width="3.6"/>
+  <!-- Branching Serial Discovery Bus & Device Nodes -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <line x1="256" y1="230" x2="256" y2="290" stroke="#2c3a4f" stroke-width="16"/>
+    <path d="M 256 290 H 168 Q 148 290 148 310 V 352" fill="none" stroke="#5a6b82" stroke-width="14"/>
+    <path d="M 256 290 H 344 Q 364 290 364 310 V 352" fill="none" stroke="#5a6b82" stroke-width="14"/>
+    <line x1="256" y1="290" x2="256" y2="352" stroke="#881337" stroke-width="16"/>
+    <circle cx="148" cy="368" r="20" fill="#2c3a4f"/>
+    <circle cx="364" cy="368" r="20" fill="#2c3a4f"/>
+    <circle cx="256" cy="370" r="24" fill="#881337"/>
+    <circle cx="256" cy="370" r="9" fill="#c07f0c"/>
+  </g>
+  <!-- Elevated Milky-Glass D-Sub Housing & Nine Gold Pins -->
+  <path d="M 152 114 H 360 Q 384 114 379 138 L 367 206 Q 363 230 338 230 H 174 Q 149 230 145 206 L 133 138 Q 128 114 152 114 Z" fill="url(#com-port-mapper-glass-elev)" filter="url(#com-port-mapper-elev-shadow)"/>
+  <g clip-path="url(#com-port-mapper-dsub-clip)">
+    <path d="M 152 114 H 360 Q 384 114 379 138 L 367 206 Q 363 230 338 230 H 174 Q 149 230 145 206 L 133 138 Q 128 114 152 114 Z" fill="url(#com-port-mapper-glass-sheen)"/>
+  </g>
+  <path d="M 152 114 H 360 Q 384 114 379 138 L 367 206 Q 363 230 338 230 H 174 Q 149 230 145 206 L 133 138 Q 128 114 152 114 Z" fill="none" stroke="#2c3a4f" stroke-width="14" stroke-linejoin="round"/>
+  <g>
+    <circle cx="176" cy="154" r="11" fill="#c07f0c"/>
+    <circle cx="216" cy="154" r="11" fill="#c07f0c"/>
+    <circle cx="256" cy="154" r="11" fill="#c07f0c"/>
+    <circle cx="296" cy="154" r="11" fill="#c07f0c"/>
+    <circle cx="336" cy="154" r="11" fill="#c07f0c"/>
+    <circle cx="196" cy="194" r="11" fill="#c07f0c"/>
+    <circle cx="236" cy="194" r="11" fill="#c07f0c"/>
+    <circle cx="276" cy="194" r="11" fill="#c07f0c"/>
+    <circle cx="316" cy="194" r="11" fill="#c07f0c"/>
+  </g>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

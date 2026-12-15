@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="af-tuner-title af-tuner-desc">
+  <title id="af-tuner-title">AF Tuner alternating-field coil icon</title>
+  <desc id="af-tuner-desc">A milky-white frosted-glass panel on a pale cool grey tile displaying a three-turn solid gold helical solenoid coil around a slate core above an elevated glass oscilloscope card showing a maroon alternating-field sine wave with a gold resonance peak marker.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="af-tuner-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="af-tuner-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="af-tuner-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="af-tuner-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="af-tuner-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="af-tuner-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="af-tuner-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="af-tuner-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="af-tuner-panel-clip"><rect x="80" y="80" width="352" height="352" rx="48"/></clipPath>
+    <clipPath id="af-tuner-scope-clip"><rect x="108" y="258" width="296" height="138" rx="30"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#af-tuner-tile-bg)"/>
+  <!-- Milky Glass Panel (panel-clip) -->
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="url(#af-tuner-glass-fill)" filter="url(#af-tuner-panel-shadow)"/>
+  <g clip-path="url(#af-tuner-panel-clip)">
+    <rect x="80" y="80" width="352" height="352" fill="url(#af-tuner-glass-sheen)"/>
+    <rect x="82.5" y="82.5" width="347" height="347" rx="45.5" fill="none" stroke="url(#af-tuner-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="none" stroke="url(#af-tuner-glass-rim)" stroke-width="3.6"/>
+  <!-- Helical Alternating-Field Solenoid Coil -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- Rear coil turns behind bobbin core -->
+    <path d="M 208 220 C 222 220, 224 124, 238 124" fill="none" stroke="#c07f0c" stroke-opacity="0.45" stroke-width="16"/>
+    <path d="M 274 220 C 288 220, 290 124, 304 124" fill="none" stroke="#c07f0c" stroke-opacity="0.45" stroke-width="16"/>
+    <!-- Entry & exit coil leads -->
+    <path d="M 116 172 H 142 C 154 172, 154 124, 172 124" fill="none" stroke="#c07f0c" stroke-width="16"/>
+    <path d="M 340 220 C 358 220, 358 172, 370 172 H 396" fill="none" stroke="#c07f0c" stroke-width="16"/>
+    <!-- Solid slate ferromagnetic bobbin core -->
+    <rect x="148" y="150" width="216" height="44" rx="22" fill="#2c3a4f"/>
+    <!-- Three bold front helical gold wraps -->
+    <path d="M 172 124 C 186 124, 192 220, 208 220" fill="none" stroke="#c07f0c" stroke-width="18"/>
+    <path d="M 238 124 C 252 124, 258 220, 274 220" fill="none" stroke="#c07f0c" stroke-width="18"/>
+    <path d="M 304 124 C 318 124, 324 220, 340 220" fill="none" stroke="#c07f0c" stroke-width="18"/>
+  </g>
+  <!-- Milky Glass Panel (scope-clip) -->
+  <rect x="108" y="258" width="296" height="138" rx="30" fill="url(#af-tuner-glass-elev)" filter="url(#af-tuner-elev-shadow)"/>
+  <g clip-path="url(#af-tuner-scope-clip)">
+    <rect x="108" y="258" width="296" height="138" fill="url(#af-tuner-glass-sheen)"/>
+    <rect x="110.5" y="260.5" width="291" height="133" rx="27.5" fill="none" stroke="url(#af-tuner-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="108" y="258" width="296" height="138" rx="30" fill="none" stroke="url(#af-tuner-glass-rim)" stroke-width="3.2"/>
+  <!-- Resonant Alternating-Field Sine Wave -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 134 334 C 146 346, 158 366, 174 366 C 190 366, 200 350, 210 332 C 222 310, 236 288, 256 288 C 276 288, 290 310, 302 332 C 312 350, 322 366, 338 366 C 354 366, 366 346, 378 334" fill="none" stroke="#881337" stroke-width="16"/>
+    <circle cx="256" cy="288" r="15" fill="#c07f0c"/>
+  </g>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

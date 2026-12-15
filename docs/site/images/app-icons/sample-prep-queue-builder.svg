@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="sample-prep-queue-builder-title sample-prep-queue-builder-desc">
+  <title id="sample-prep-queue-builder-title">Sample Prep Queue Builder icon</title>
+  <desc id="sample-prep-queue-builder-desc">A small milky-white frosted-glass specimen tray holding six wells with one gold active well beside an elevated frosted-glass ordered list card displaying four queue rows with the second row highlighted in solid maroon.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="sample-prep-queue-builder-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="sample-prep-queue-builder-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="sample-prep-queue-builder-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="sample-prep-queue-builder-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="sample-prep-queue-builder-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="sample-prep-queue-builder-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="sample-prep-queue-builder-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="sample-prep-queue-builder-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="sample-prep-queue-builder-tray-clip"><rect x="76" y="132" width="124" height="248" rx="34"/></clipPath>
+    <clipPath id="sample-prep-queue-builder-list-clip"><rect x="218" y="96" width="218" height="320" rx="38"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#sample-prep-queue-builder-tile-bg)"/>
+  <!-- Milky Glass Panel (tray-clip) -->
+  <rect x="76" y="132" width="124" height="248" rx="34" fill="url(#sample-prep-queue-builder-glass-fill)" filter="url(#sample-prep-queue-builder-panel-shadow)"/>
+  <g clip-path="url(#sample-prep-queue-builder-tray-clip)">
+    <rect x="76" y="132" width="124" height="248" fill="url(#sample-prep-queue-builder-glass-sheen)"/>
+    <rect x="78.5" y="134.5" width="119" height="243" rx="31.5" fill="none" stroke="url(#sample-prep-queue-builder-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="76" y="132" width="124" height="248" rx="34" fill="none" stroke="url(#sample-prep-queue-builder-glass-rim)" stroke-width="3.6"/>
+  <!-- Compact 2x3 Specimen Tray Wells -->
+  <g>
+    <circle cx="114" cy="190" r="15" fill="#5a6b82"/>
+    <circle cx="162" cy="190" r="15" fill="#5a6b82"/>
+    <circle cx="114" cy="256" r="15" fill="#5a6b82"/>
+    <circle cx="162" cy="256" r="18" fill="#c07f0c"/>
+    <circle cx="114" cy="322" r="15" fill="#5a6b82"/>
+    <circle cx="162" cy="322" r="15" fill="#5a6b82"/>
+  </g>
+  <!-- Milky Glass Panel (list-clip) -->
+  <rect x="218" y="96" width="218" height="320" rx="38" fill="url(#sample-prep-queue-builder-glass-elev)" filter="url(#sample-prep-queue-builder-elev-shadow)"/>
+  <g clip-path="url(#sample-prep-queue-builder-list-clip)">
+    <rect x="218" y="96" width="218" height="320" fill="url(#sample-prep-queue-builder-glass-sheen)"/>
+    <rect x="220.5" y="98.5" width="213" height="315" rx="35.5" fill="none" stroke="url(#sample-prep-queue-builder-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="218" y="96" width="218" height="320" rx="38" fill="none" stroke="url(#sample-prep-queue-builder-glass-rim)" stroke-width="3.2"/>
+  <!-- Ordered Queue Rows with Highlighted Active Row -->
+  <g>
+    <!-- Row 1 -->
+    <circle cx="258" cy="154" r="10" fill="#2c3a4f"/>
+    <rect x="282" y="145" width="124" height="18" rx="9" fill="#5a6b82"/>
+
+    <!-- Row 2 (Highlighted active queue entry) -->
+    <rect x="234" y="192" width="186" height="60" rx="18" fill="#881337"/>
+    <circle cx="258" cy="222" r="12" fill="#c07f0c"/>
+    <rect x="282" y="213" width="118" height="18" rx="9" fill="#f2f6fb"/>
+
+    <!-- Row 3 -->
+    <circle cx="258" cy="294" r="10" fill="#2c3a4f"/>
+    <rect x="282" y="285" width="124" height="18" rx="9" fill="#2c3a4f"/>
+
+    <!-- Row 4 -->
+    <circle cx="258" cy="358" r="10" fill="#5a6b82"/>
+    <rect x="282" y="349" width="96" height="18" rx="9" fill="#5a6b82"/>
+  </g>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

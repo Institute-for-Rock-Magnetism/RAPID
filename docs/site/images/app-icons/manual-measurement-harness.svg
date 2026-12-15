@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="manual-measurement-harness-title manual-measurement-harness-desc">
+  <title id="manual-measurement-harness-title">Manual Measurement Harness checklist and play icon</title>
+  <desc id="manual-measurement-harness-desc">A milky-white frosted-glass checklist panel on a pale cool grey tile with two gold checkmarks, slate step bars, and a pending open step ring, paired with an elevated circular glass medallion holding a solid maroon play triangle.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="manual-measurement-harness-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="manual-measurement-harness-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="manual-measurement-harness-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="manual-measurement-harness-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="manual-measurement-harness-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="manual-measurement-harness-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="manual-measurement-harness-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="manual-measurement-harness-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="manual-measurement-harness-panel-clip"><rect x="80" y="80" width="352" height="352" rx="48"/></clipPath>
+    <clipPath id="manual-measurement-harness-play-clip"><circle cx="344" cy="340" r="74"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#manual-measurement-harness-tile-bg)"/>
+  <!-- Milky Glass Panel (panel-clip) -->
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="url(#manual-measurement-harness-glass-fill)" filter="url(#manual-measurement-harness-panel-shadow)"/>
+  <g clip-path="url(#manual-measurement-harness-panel-clip)">
+    <rect x="80" y="80" width="352" height="352" fill="url(#manual-measurement-harness-glass-sheen)"/>
+    <rect x="82.5" y="82.5" width="347" height="347" rx="45.5" fill="none" stroke="url(#manual-measurement-harness-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="none" stroke="url(#manual-measurement-harness-glass-rim)" stroke-width="3.6"/>
+  <!-- Manual Measurement Rehearsal Checklist -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- Completed step 1 -->
+    <path d="M 122 158 L 142 178 L 176 138" fill="none" stroke="#c07f0c" stroke-width="16"/>
+    <rect x="202" y="148" width="180" height="20" rx="10" fill="#2c3a4f"/>
+
+    <!-- Completed step 2 -->
+    <path d="M 122 234 L 142 254 L 176 214" fill="none" stroke="#c07f0c" stroke-width="16"/>
+    <rect x="202" y="224" width="152" height="20" rx="10" fill="#2c3a4f"/>
+
+    <!-- Pending step 3 -->
+    <circle cx="148" cy="316" r="18" fill="#f2f6fb" stroke="#5a6b82" stroke-width="14"/>
+    <rect x="202" y="306" width="64" height="20" rx="10" fill="#5a6b82"/>
+  </g>
+  <!-- Milky Glass Circle (play-clip) -->
+  <circle cx="344" cy="340" r="74" fill="url(#manual-measurement-harness-glass-elev)" filter="url(#manual-measurement-harness-elev-shadow)"/>
+  <g clip-path="url(#manual-measurement-harness-play-clip)">
+    <circle cx="344" cy="340" r="74" fill="url(#manual-measurement-harness-glass-sheen)"/>
+    <circle cx="344" cy="340" r="71.5" fill="none" stroke="url(#manual-measurement-harness-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <circle cx="344" cy="340" r="74" fill="none" stroke="url(#manual-measurement-harness-glass-rim)" stroke-width="3.2"/>
+  <!-- Solid Maroon Play Triangle Inside Elevated Medallion -->
+  <path d="M 322 302 L 382 340 L 322 378 Z" fill="#881337" stroke="#881337" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

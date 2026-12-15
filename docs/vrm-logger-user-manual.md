@@ -492,11 +492,11 @@ bash build_macos.sh
 
 ### Asset generation
 
-The app icon is generated from a script:
+The app icon is drawn from `assets\vrm_icon.svg` by a script:
 
 ```powershell
 conda activate paleomag
-python RapidPy\vrm_logger\tools\generate_icon.py
+python tools\make_app_icons.py vrm_logger
 ```
 
 This creates `assets\vrm_icon.png` which is bundled by PyInstaller.

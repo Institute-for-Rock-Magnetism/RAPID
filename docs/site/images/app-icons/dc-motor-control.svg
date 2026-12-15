@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="dc-motor-control-title dc-motor-control-desc">
+  <title id="dc-motor-control-title">DC Motor Control servo shaft and rotation icon</title>
+  <desc id="dc-motor-control-desc">A milky-white frosted-glass panel on a pale cool grey tile featuring a side-view slate servo motor housing with a front flange, a protruding gold drive shaft, and a bold maroon elliptical rotation arrow orbiting the shaft.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="dc-motor-control-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="dc-motor-control-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="dc-motor-control-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="dc-motor-control-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="dc-motor-control-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="dc-motor-control-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="dc-motor-control-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="dc-motor-control-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="dc-motor-control-panel-clip"><rect x="80" y="80" width="352" height="352" rx="48"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#dc-motor-control-tile-bg)"/>
+  <!-- Milky Glass Panel (panel-clip) -->
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="url(#dc-motor-control-glass-fill)" filter="url(#dc-motor-control-panel-shadow)"/>
+  <g clip-path="url(#dc-motor-control-panel-clip)">
+    <rect x="80" y="80" width="352" height="352" fill="url(#dc-motor-control-glass-sheen)"/>
+    <rect x="82.5" y="82.5" width="347" height="347" rx="45.5" fill="none" stroke="url(#dc-motor-control-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="none" stroke="url(#dc-motor-control-glass-rim)" stroke-width="3.6"/>
+  <!-- Side-View Servo Motor, Gold Drive Shaft & Maroon Rotation Arrow -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- Rear half of rotation arrow passing behind drive shaft -->
+    <path d="M 368.5 320.6 A 30 82 0 0 0 350.0 174.0" fill="none" stroke="#881337" stroke-opacity="0.45" stroke-width="16"/>
+
+    <!-- Motor rear end-cap, main casing with cooling ribs, flange & bearing collar -->
+    <rect x="114" y="204" width="24" height="104" rx="10" fill="#5a6b82"/>
+    <rect x="130" y="184" width="136" height="144" rx="18" fill="#2c3a4f"/>
+    <rect x="152" y="218" width="90" height="16" rx="8" fill="#5a6b82"/>
+    <rect x="152" y="278" width="90" height="16" rx="8" fill="#5a6b82"/>
+    <rect x="258" y="172" width="26" height="168" rx="10" fill="#5a6b82"/>
+    <rect x="280" y="224" width="26" height="64" rx="8" fill="#2c3a4f"/>
+
+    <!-- Protruding solid gold drive shaft -->
+    <rect x="300" y="242" width="96" height="28" rx="10" fill="#c07f0c"/>
+
+    <!-- Front half of maroon rotation arrow & arrowhead passing in front of shaft -->
+    <path d="M 350.0 174.0 A 30 82 0 0 0 335.9 328.4" fill="none" stroke="#881337" stroke-width="16"/>
+    <path d="M 313.3 320.4 L 335.9 328.4 L 336.5 304.4" fill="none" stroke="#881337" stroke-width="16"/>
+  </g>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

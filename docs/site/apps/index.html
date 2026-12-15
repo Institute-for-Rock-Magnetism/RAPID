@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RapidPy App Pages</title>
   <meta name="description" content="RapidPy subsystem app pages with screenshots, launch instructions, source links, and manuals." />
+  <link rel="icon" type="image/svg+xml" href="../images/app-icons/rapid-main.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -105,7 +106,7 @@
     .sidebar-link-icon {
       width: 40px;
       height: 40px;
-      border-radius: 12px;
+      border-radius: 22.4%;
       object-fit: cover;
       flex-shrink: 0;
       box-shadow: 0 6px 16px rgba(0,0,0,.18);
@@ -200,7 +201,7 @@
     .hero-brand-icon {
       width: 56px;
       height: 56px;
-      border-radius: 16px;
+      border-radius: 22.4%;
       object-fit: cover;
       box-shadow: 0 10px 24px rgba(123,22,40,.16);
     }
@@ -277,7 +278,7 @@
       background: linear-gradient(180deg, rgba(255,255,255,.96) 0%, rgba(245,240,232,.92) 100%);
     }
 
-    .hero-shot img {
+    .hero-shot > img {
       width: 100%;
       max-height: 620px;
       object-fit: contain;
@@ -311,7 +312,7 @@
       display: block;
       margin: 0 auto .95rem;
       object-fit: cover;
-      border-radius: 28px;
+      border-radius: 22.4%;
       box-shadow: 0 18px 36px rgba(0,0,0,.14);
     }
 
@@ -446,7 +447,7 @@
       <section class="hero">
         <div class="hero-copy">
           <div class="hero-brand">
-            <img id="app-icon" class="hero-brand-icon" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-gaussmeter-control/main/assets/gaussmeter_icon.png?v=20260522" alt="RapidPy app icon" />
+            <img id="app-icon" class="hero-brand-icon" src="../images/app-icons/gaussmeter-control.svg" alt="RapidPy app icon" />
             <div class="eyebrow">RapidPy subsystem page</div>
           </div>
           <div id="status-pill" class="status wip">In progress</div>
@@ -489,7 +490,7 @@
         status: "Released",
         statusClass: "ready",
         summary: "Driver-backed operator panel for the FW Bell 908A gaussmeter with session logging, alarm thresholds, and live plotting.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-gaussmeter-control/main/assets/gaussmeter_icon.png?v=20260522",
+        icon: "../images/app-icons/gaussmeter-control.svg",
         screenshot: "../images/gaussmeter_app.png",
         screenshotAlt: "RapidPy Gaussmeter Control screenshot",
         placeholderIcon: "🧲",
@@ -519,7 +520,7 @@
         status: "Released",
         statusClass: "ready",
         summary: "Three-axis SQUID live-view logger for viscous remanent magnetisation decay experiments.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-vrm-logger/main/assets/vrm_icon.png?v=20260522",
+        icon: "../images/app-icons/vrm-logger.svg",
         screenshot: "../images/vrm_logger_app.png?v=20261214",
         screenshotAlt: "RapidPy VRM Decay Logger screenshot",
         placeholderIcon: "📉",
@@ -555,8 +556,8 @@
         status: "Released",
         statusClass: "ready",
         summary: "Diagnostic panel for ADwin digital I/O, DAC and ADC validation, and dense loopback waveform capture.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-adwin-comms/main/assets/adwin_icon.png?v=20260522",
-        screenshot: "../images/adwin-comms-workspace.png",
+        icon: "../images/app-icons/adwin-comms.svg",
+        screenshot: "../images/adwin-comms-workspace.png?v=20261215",
         screenshotAlt: "ADwin tester source preview with the safety strip above three resizable cards",
         placeholderIcon: "⚡",
         facts: [
@@ -601,8 +602,8 @@
         status: "Bench utility",
         statusClass: "wip",
         summary: "Switch the rod vacuum valve and cooling air through an MCC USB-234, or check all its outputs with a meter, either standalone or from the RapidPy Diagnostics menu.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-usb234-output-test/main/assets/usb234_output_test.png",
-        screenshot: "../images/usb234-output-test.png",
+        icon: "../images/app-icons/usb234-output-test.svg",
+        screenshot: "../images/usb234-output-test.png?v=20261215",
         screenshotAlt: "USB-234 Output Test interface preview with dedicated controls for each output",
         facts: [
           ["Module", "RapidPy/usb234_output_test"],
@@ -634,7 +635,7 @@
         status: "Bench · software verified, station meter reply pending",
         statusClass: "wip",
         summary: "Commission an MS2 meter with an MS2B sensor over RS-232. Take zero, sample, and drift-corrected readings, plot them live, and record them to CSV.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-susceptibility-meter/main/assets/susceptibility_meter.png",
+        icon: "../images/app-icons/susceptibility-meter.svg",
         facts: [
           ["Module", "RapidPy/susceptibility_meter"],
           ["Hardware", "Powered Bartington MS2, MS2B sensor, and RS-232 cable"],
@@ -665,7 +666,7 @@
         status: "Released",
         statusClass: "ready",
         summary: "Utility for identifying RAPID serial devices on Windows before opening a subsystem control app.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-com-port-mapper/main/assets/com_port_mapper_icon.png?v=20260522",
+        icon: "../images/app-icons/com-port-mapper.svg",
         screenshot: "../images/com_port_mapper_app.png",
         screenshotAlt: "RapidPy COM Port Mapper screenshot",
         placeholderIcon: "🔌",
@@ -695,7 +696,7 @@
         status: "In Progress",
         statusClass: "wip",
         summary: "Alternating-field coil tuning panel for ADwin-driven AF ramps, relay selection, and field calibration workflows.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-af-tuner/main/assets/af_tuner_icon.png?v=20260522",
+        icon: "../images/app-icons/af-tuner.svg",
         screenshot: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/RAPID/main/docs/images/af-tuner-overview.png",
         screenshotAlt: "RapidPy AF Tuner screenshot",
         placeholderIcon: "🎛️",
@@ -731,7 +732,7 @@
         status: "In Progress",
         statusClass: "wip",
         summary: "Board-timed AF clipping scans and waveform preview.",
-        placeholderIcon: "?",
+        icon: "../images/app-icons/af-clip-test.svg",
         facts: [["Backend", "ADwin-light-16"]],
         description: ["Confirm the shared relay wiring in the ADwin tester before running a clipping scan. The source update was tested with fakes."],
         launch: "python RapidPy/af_clip_test/main.py",
@@ -759,7 +760,7 @@
         status: "Bench pilot · XY verified",
         statusClass: "wip",
         summary: "Follow the sample changer, lift and turn motor in one window. XYZ Control replaces Changer XY Control and Up/Down Control in the installed Windows suite.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control/main/assets/xyz_control_icon.png",
+        icon: "../images/app-icons/xyz-control.svg",
         facts: [
           ["Start menu", "RapidPy XYZ Control"],
           ["Hardware", "QuickSilver controllers for enabled axes"],
@@ -826,7 +827,7 @@
         status: "In Progress",
         statusClass: "wip",
         summary: "Operate and diagnose the changer, lift and turning axes from a standalone panel.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-dc-motor-control/main/assets/dc_motor_control_icon.png",
+        icon: "../images/app-icons/dc-motor-control.svg",
         facts: [
           ["Module", "RapidPy/dc_motor_control"],
           ["Hardware", "Quicksilver motor controllers on the station serial ports"]
@@ -882,7 +883,7 @@
         status: "In Progress",
         statusClass: "wip",
         summary: "Unified operator shell that launches and coordinates the migrated subsystem panels while the full Python backend comes online.",
-        placeholderIcon: "⚗️",
+        icon: "../images/app-icons/system-shell.svg",
         facts: [
           ["Module", "RapidPy/system_shell"],
           ["VB6 role", "frmProgram.frm launcher"],
@@ -924,7 +925,7 @@
         status: "Station utility",
         statusClass: "wip",
         summary: "Review and save station settings and exchange them as INI or JSON.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-settings-editor/main/assets/settings_editor_icon.png",
+        icon: "../images/app-icons/settings-editor.svg",
         facts: [
           ["Module", "RapidPy/settings_editor"],
           ["Input", "Station INI and JSON settings"]
@@ -946,7 +947,7 @@
         status: "Station utility",
         statusClass: "wip",
         summary: "View local USB or network camera video.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-webcam-viewer/main/assets/webcam_viewer_icon.png",
+        icon: "../images/app-icons/webcam-viewer.svg",
         facts: [
           ["Module", "RapidPy/webcam_viewer"],
           ["Hardware", "USB camera or reachable network stream"]
@@ -968,7 +969,7 @@
         status: "Simulation utility",
         statusClass: "wip",
         summary: "Exercise the manual measurement workflow using simulated runs.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-manual-measurement-harness/main/assets/manual_measurement_harness_icon.png",
+        icon: "../images/app-icons/manual-measurement-harness.svg",
         facts: [
           ["Module", "RapidPy/manual_measurement_harness"],
           ["Mode", "NoComm"]
@@ -990,7 +991,7 @@
         status: "Released",
         statusClass: "ready",
         summary: "Standalone demagnetisation data viewer for CIT, MagIC, and CSV inputs with 2D/3D views, stereonets, moment curves, and quick next-step guidance.",
-        icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-data-viewer/main/assets/data_viewer_icon.png?v=20260526",
+        icon: "../images/app-icons/data-viewer.svg",
         placeholderIcon: "📊",
         facts: [
           ["Module", "RapidPy/data_viewer"],

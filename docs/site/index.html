@@ -7,6 +7,7 @@
   <meta name="description" content="Open-source Python replacement for the RAPID VB6 paleomagnetic magnetometer controller. Modern 64-bit apps for rock magnetism labs." />
 
   <!-- Fonts -->
+  <link rel="icon" type="image/svg+xml" href="images/app-icons/rapid-main.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -69,6 +70,13 @@
       font-size: 1.15rem;
       color: var(--maroon);
       text-decoration: none;
+    }
+
+    .hero-icon {
+      display: block;
+      margin-bottom: 1.5rem;
+      border-radius: 22.4%;
+      box-shadow: 0 14px 34px rgba(0,0,0,.28);
     }
 
     .nav-logo-badge {
@@ -446,7 +454,7 @@
     .module-card-icon {
       width: 64px;
       height: 64px;
-      border-radius: 16px;
+      border-radius: 22.4%;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -459,7 +467,6 @@
     .module-card-icon-large {
       width: 80px;
       height: 80px;
-      border-radius: 20px;
     }
 
     .module-card-icon-asset {
@@ -812,6 +819,7 @@
 <!-- ── Navigation ───────────────────────────────────────────────────────── -->
 <nav>
   <a href="#" class="nav-logo">
+    <img src="images/app-icons/rapid-main.svg" alt="" width="32" height="32" />
     <span class="nav-logo-badge">RAPID</span>
     RapidPy
   </a>
@@ -830,6 +838,7 @@
   <div class="hero-orb hero-orb-2"></div>
 
   <div class="hero-content">
+    <img class="hero-icon" src="images/app-icons/rapid-main.svg" alt="RapidPy icon: a sample tray under the changer arm" width="112" height="112" />
     <div class="hero-eyebrow">
       <span class="hero-eyebrow-dot"></span>
       Open Source · GPLv3
@@ -962,7 +971,7 @@
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-gaussmeter-control/main/assets/gaussmeter_icon.png?v=20260522" alt="RapidPy Gaussmeter Control icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/gaussmeter-control.svg" alt="RapidPy Gaussmeter Control icon" loading="lazy" />
           </div>
           <span class="module-badge badge-ready">Released</span>
         </div>
@@ -998,7 +1007,7 @@
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-vrm-logger/main/assets/vrm_icon.png?v=20260522" alt="RapidPy VRM Decay Logger icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/vrm-logger.svg" alt="RapidPy VRM Decay Logger icon" loading="lazy" />
           </div>
           <span class="module-badge badge-ready">Released</span>
         </div>
@@ -1026,7 +1035,7 @@
       <a class="module-card-media-link" href="apps/index.html#adwin-comms">
         <img
           class="module-card-image"
-          src="images/adwin-comms-workspace.png"
+          src="images/adwin-comms-workspace.png?v=20261215"
           alt="ADwin tester source preview with controls and console beside the waveform plot"
           loading="lazy"
           onerror="this.style.display='none'"
@@ -1035,7 +1044,7 @@
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-adwin-comms/main/assets/adwin_icon.png?v=20260522" alt="RapidPy ADwin Communications Tester icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/adwin-comms.svg" alt="RapidPy ADwin Communications Tester icon" loading="lazy" />
           </div>
           <span class="module-badge badge-ready">Released</span>
         </div>
@@ -1070,13 +1079,13 @@
     <!-- USB-234 Output Test -->
     <div class="module-card">
       <a class="module-card-media-link" href="apps/index.html#usb234-output-test">
-        <img class="module-card-image" src="images/usb234-output-test.png"
+        <img class="module-card-image" src="images/usb234-output-test.png?v=20261215"
           alt="USB-234 bench tester preview with one row per output" loading="lazy" />
       </a>
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-usb234-output-test/main/assets/usb234_output_test.png" alt="USB-234 Output Test icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/usb234-output-test.svg" alt="USB-234 Output Test icon" loading="lazy" />
           </div>
           <span class="module-badge badge-wip">Bench utility</span>
         </div>
@@ -1099,7 +1108,7 @@
       <a class="module-card-media-link" href="apps/index.html#susceptibility-meter">
         <div class="module-card-image-placeholder">
           <div class="module-card-icon module-card-icon-large">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-susceptibility-meter/main/assets/susceptibility_meter.png" alt="Bartington Susceptibility Meter icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/susceptibility-meter.svg" alt="Bartington Susceptibility Meter icon" loading="lazy" />
           </div>
         </div>
       </a>
@@ -1131,13 +1140,13 @@
       </a>
       <div class="module-card-image-placeholder" style="display:none;">
         <div class="module-card-icon module-card-icon-large">
-          <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-com-port-mapper/main/assets/com_port_mapper_icon.png?v=20260522" alt="RapidPy COM Port Mapper icon" loading="lazy" />
+          <img class="module-card-icon-asset" src="images/app-icons/com-port-mapper.svg" alt="RapidPy COM Port Mapper icon" loading="lazy" />
         </div>
       </div>
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-com-port-mapper/main/assets/com_port_mapper_icon.png?v=20260522" alt="RapidPy COM Port Mapper icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/com-port-mapper.svg" alt="RapidPy COM Port Mapper icon" loading="lazy" />
           </div>
           <span class="module-badge badge-ready">Released</span>
         </div>
@@ -1171,13 +1180,13 @@
       </a>
       <div class="module-card-image-placeholder" style="display:none;">
         <div class="module-card-icon module-card-icon-large">
-          <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-af-tuner/main/assets/af_tuner_icon.png?v=20260522" alt="RapidPy AF Tuner icon" loading="lazy" />
+          <img class="module-card-icon-asset" src="images/app-icons/af-tuner.svg" alt="RapidPy AF Tuner icon" loading="lazy" />
         </div>
       </div>
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-af-tuner/main/assets/af_tuner_icon.png?v=20260522" alt="RapidPy AF Tuner icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/af-tuner.svg" alt="RapidPy AF Tuner icon" loading="lazy" />
           </div>
           <span class="module-badge badge-wip">In Progress</span>
         </div>
@@ -1206,14 +1215,14 @@
     <!-- XYZ Control -->
     <div class="module-card">
       <a class="module-card-title-link module-card-image-placeholder" href="apps/index.html#xyz-control" aria-label="Open XYZ Control app page">
-        <div class="module-card-icon module-card-icon-large" style="width:80px; height:80px; border-radius:20px;">
-          <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control/main/assets/xyz_control_icon.png" alt="RapidPy XYZ Control icon" loading="lazy" />
+        <div class="module-card-icon module-card-icon-large">
+          <img class="module-card-icon-asset" src="images/app-icons/xyz-control.svg" alt="RapidPy XYZ Control icon" loading="lazy" />
         </div>
       </a>
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control/main/assets/xyz_control_icon.png" alt="" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/xyz-control.svg" alt="" loading="lazy" />
           </div>
           <span class="module-badge badge-wip">Bench pilot · XY verified</span>
         </div>
@@ -1244,15 +1253,15 @@
     <div class="module-card">
       <a class="module-card-media-link" href="apps/index.html#rapid-v4-main-shell" aria-label="Open RAPID v4 Main Shell app page">
         <div class="module-card-image-placeholder" aria-hidden="true">
-          <div class="module-card-icon" style="background: linear-gradient(135deg,#4a0111,#7A0219); width:80px; height:80px; border-radius:20px;">
-            <span style="font-size:2rem">⚗️</span>
+          <div class="module-card-icon module-card-icon-large">
+            <img class="module-card-icon-asset" src="images/app-icons/system-shell.svg" alt="" loading="lazy" />
           </div>
         </div>
       </a>
       <div class="module-card-body">
         <div class="module-card-header">
-          <div class="module-card-icon" style="background: linear-gradient(135deg,#4a0111,#7A0219);">
-            <span style="font-size:1.4rem">⚗️</span>
+          <div class="module-card-icon">
+            <img class="module-card-icon-asset" src="images/app-icons/system-shell.svg" alt="RAPID v4 Main Shell icon" loading="lazy" />
           </div>
           <span class="module-badge badge-wip">In Progress</span>
         </div>
@@ -1297,14 +1306,14 @@
     <!-- RapidPy DataViewer — Released -->
     <div class="module-card">
       <a class="module-card-title-link module-card-image-placeholder" href="apps/index.html#data-viewer" aria-label="Open RapidPy DataViewer app page">
-        <div class="module-card-icon module-card-icon-large" style="background: #CBB15C; width:80px; height:80px; border-radius:20px;">
-          <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-data-viewer/main/assets/data_viewer_icon.png?v=20260526" alt="RapidPy DataViewer icon" loading="lazy" />
+        <div class="module-card-icon module-card-icon-large">
+          <img class="module-card-icon-asset" src="images/app-icons/data-viewer.svg" alt="RapidPy DataViewer icon" loading="lazy" />
         </div>
       </a>
       <div class="module-card-body">
         <div class="module-card-header">
-          <div class="module-card-icon" style="background: #CBB15C;">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-data-viewer/main/assets/data_viewer_icon.png?v=20260526" alt="RapidPy DataViewer icon" loading="lazy" />
+          <div class="module-card-icon">
+            <img class="module-card-icon-asset" src="images/app-icons/data-viewer.svg" alt="RapidPy DataViewer icon" loading="lazy" />
           </div>
           <span class="module-badge badge-ready">Released</span>
         </div>
@@ -1405,7 +1414,7 @@
       <div class="module-card-body">
         <div class="module-card-header">
           <div class="module-card-icon">
-            <img class="module-card-icon-asset" src="https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control/main/assets/xyz_control_icon.png" alt="RapidPy XYZ Control icon" loading="lazy" />
+            <img class="module-card-icon-asset" src="images/app-icons/xyz-control.svg" alt="RapidPy XYZ Control icon" loading="lazy" />
           </div>
           <span class="module-badge badge-wip">Bench-untested</span>
         </div>

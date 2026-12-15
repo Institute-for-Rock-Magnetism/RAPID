@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="data-viewer-title data-viewer-desc">
+  <title id="data-viewer-title">Data Viewer Zijderveld demagnetization plot icon</title>
+  <desc id="data-viewer-desc">A milky-white frosted-glass plot panel on a pale cool grey tile showing crossed slate orthogonal axes and two linear demagnetization trajectories converging on a gold origin: filled maroon circles above and open slate circles below.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="data-viewer-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="data-viewer-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="data-viewer-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="data-viewer-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="data-viewer-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="data-viewer-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="data-viewer-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="data-viewer-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="data-viewer-panel-clip"><rect x="80" y="80" width="352" height="352" rx="48"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#data-viewer-tile-bg)"/>
+  <!-- Milky Glass Panel (panel-clip) -->
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="url(#data-viewer-glass-fill)" filter="url(#data-viewer-panel-shadow)"/>
+  <g clip-path="url(#data-viewer-panel-clip)">
+    <rect x="80" y="80" width="352" height="352" fill="url(#data-viewer-glass-sheen)"/>
+    <rect x="82.5" y="82.5" width="347" height="347" rx="45.5" fill="none" stroke="url(#data-viewer-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="none" stroke="url(#data-viewer-glass-rim)" stroke-width="3.6"/>
+  <!-- Zijderveld Orthogonal Axes & Demagnetization Vectors -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- Orthogonal axes -->
+    <line x1="116" y1="256" x2="396" y2="256" stroke="#5a6b82" stroke-width="14"/>
+    <line x1="306" y1="116" x2="306" y2="396" stroke="#5a6b82" stroke-width="14"/>
+    <!-- Converging demagnetization trajectories -->
+    <line x1="132" y1="140" x2="306" y2="256" stroke="#881337" stroke-width="14"/>
+    <line x1="132" y1="372" x2="306" y2="256" stroke="#2c3a4f" stroke-width="14"/>
+    <!-- Filled maroon markers (horizontal projection) -->
+    <circle cx="132" cy="140" r="18" fill="#881337"/>
+    <circle cx="190" cy="178.7" r="18" fill="#881337"/>
+    <circle cx="248" cy="217.3" r="18" fill="#881337"/>
+    <!-- Open slate rings (vertical projection) -->
+    <circle cx="132" cy="372" r="15" fill="#f2f6fb" stroke="#2c3a4f" stroke-width="14"/>
+    <circle cx="190" cy="333.3" r="15" fill="#f2f6fb" stroke="#2c3a4f" stroke-width="14"/>
+    <circle cx="248" cy="294.7" r="15" fill="#f2f6fb" stroke="#2c3a4f" stroke-width="14"/>
+    <!-- Gold origin point -->
+    <circle cx="306" cy="256" r="18" fill="#c07f0c"/>
+  </g>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

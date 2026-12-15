@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 24 464 464" role="img" aria-labelledby="webcam-viewer-title webcam-viewer-desc">
+  <title id="webcam-viewer-title">Webcam Viewer station camera icon</title>
+  <desc id="webcam-viewer-desc">A milky-white frosted-glass panel on a pale cool grey tile featuring an elevated frosted-glass capsule webcam on a compact slate stand with a large round slate and gold lens and a solid maroon record indicator light.</desc>
+  <defs>
+    <!-- Uniform pale cool grey tile (subtle vertical lightness shift, ΔL = 3.3%) -->
+    <linearGradient id="webcam-viewer-tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ebf0f6"/>
+      <stop offset="100%" stop-color="#e1e7ef"/>
+    </linearGradient>
+
+    <!-- Primary milky-white translucent glass fill (135 deg top-left light) -->
+    <linearGradient id="webcam-viewer-glass-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="55%" stop-color="#f7fafe" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#edf2f8" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Elevated secondary milky-white glass fill -->
+    <linearGradient id="webcam-viewer-glass-elev" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+      <stop offset="55%" stop-color="#fafcfe" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#f0f4fa" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <!-- Clean even diagonal sheen (linear only, no radial orbs or blobs) -->
+    <linearGradient id="webcam-viewer-glass-sheen" x1="0" y1="0" x2="0.82" y2="0.82">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Crisp top-left inner glass bevel -->
+    <linearGradient id="webcam-viewer-glass-inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crisp white top-left glass hairline rim -->
+    <linearGradient id="webcam-viewer-glass-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="66%" stop-color="#dce4ef" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#9fb0c6" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <!-- Soft neutral drop shadows for floating glass panels -->
+    <filter id="webcam-viewer-panel-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1e293b" flood-opacity="0.21"/>
+    </filter>
+    <filter id="webcam-viewer-elev-shadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1e293b" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="webcam-viewer-panel-clip"><rect x="80" y="80" width="352" height="352" rx="48"/></clipPath>
+    <clipPath id="webcam-viewer-cam-clip"><rect x="120" y="144" width="272" height="168" rx="84"/></clipPath>
+  </defs>
+  <!-- Base Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="url(#webcam-viewer-tile-bg)"/>
+  <!-- Milky Glass Panel (panel-clip) -->
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="url(#webcam-viewer-glass-fill)" filter="url(#webcam-viewer-panel-shadow)"/>
+  <g clip-path="url(#webcam-viewer-panel-clip)">
+    <rect x="80" y="80" width="352" height="352" fill="url(#webcam-viewer-glass-sheen)"/>
+    <rect x="82.5" y="82.5" width="347" height="347" rx="45.5" fill="none" stroke="url(#webcam-viewer-glass-inner)" stroke-width="4.5"/>
+  </g>
+  <rect x="80" y="80" width="352" height="352" rx="48" fill="none" stroke="url(#webcam-viewer-glass-rim)" stroke-width="3.6"/>
+  <!-- Compact Webcam Stand & Base -->
+  <g>
+    <rect x="232" y="308" width="48" height="48" rx="10" fill="#5a6b82"/>
+    <rect x="174" y="350" width="164" height="30" rx="15" fill="#2c3a4f"/>
+  </g>
+
+  <!-- Elevated Milky-Glass Webcam Housing, Round Lens & Accent Record Light -->
+  <rect x="120" y="144" width="272" height="168" rx="84" fill="url(#webcam-viewer-glass-elev)" filter="url(#webcam-viewer-elev-shadow)"/>
+  <g clip-path="url(#webcam-viewer-cam-clip)">
+    <rect x="120" y="144" width="272" height="168" fill="url(#webcam-viewer-glass-sheen)"/>
+  </g>
+  <rect x="120" y="144" width="272" height="168" rx="84" fill="none" stroke="#2c3a4f" stroke-width="16"/>
+
+  <!-- Concentric Round Optical Lens & Maroon Record Indicator -->
+  <g>
+    <circle cx="242" cy="228" r="56" fill="#2c3a4f"/>
+    <circle cx="242" cy="228" r="34" fill="#f2f6fb" stroke="#c07f0c" stroke-width="14"/>
+    <circle cx="242" cy="228" r="16" fill="#2c3a4f"/>
+    <circle cx="234" cy="220" r="6" fill="#f2f6fb"/>
+    <!-- Accent record light -->
+    <circle cx="342" cy="200" r="18" fill="#881337"/>
+  </g>
+  <!-- Thin Tile Border -->
+  <rect x="26.0" y="26.0" width="460.0" height="460.0" rx="102.0" fill="none" stroke="#98a7bc" stroke-width="4.0"/>
+</svg>

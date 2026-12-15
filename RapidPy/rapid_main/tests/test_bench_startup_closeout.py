@@ -137,7 +137,11 @@ class Usb234LifecycleTests(unittest.TestCase):
         self.assertEqual(self.daq.analog_output.call_args_list, [
             call(0, 0.0, BIP10VOLTS), call(1, 0.0, BIP10VOLTS),
         ])
-        self.daq.digital_output.assert_not_called()
+        self.assertEqual(self.daq.digital_output.call_args_list, [
+            call(AUXPORT, bit, level)
+            for bit, level in ((0, True), (1, True), (2, False), (3, False), (5, False), (6, False))
+        ])
+        self.assertEqual(self.daq.release_digital_output.call_args_list, [call(AUXPORT, 4), call(AUXPORT, 7)])
 
     def test_live_owner_keeps_usb_output_controls_disarmed(self):
         with other_process("adwin_comms") as (owner, _):
@@ -178,9 +182,7 @@ class Usb234LifecycleTests(unittest.TestCase):
         self.assertEqual(self.store.pending()["plan"]["channel"], ["digital", 2])
         self.assertEqual(self.daq.mock_calls, [
             call.digital_output(AUXPORT, 1, True),
-            call.analog_output(0, 0.0, BIP10VOLTS),
-            call.analog_output(1, 0.0, BIP10VOLTS),
-            *(call.release_digital_output(AUXPORT, bit) for bit in range(8)),
+            call.digital_output(AUXPORT, 1, True),  # off: VB6 rests IRM fire high
             call.digital_output(AUXPORT, 2, True),
         ])
 
@@ -194,19 +196,22 @@ class Usb234LifecycleTests(unittest.TestCase):
         self.assertEqual(self.opened, [])
         self.assertEqual(self.store.pending()["token"], token)
 
-    def test_close_releases_live_hold(self):
+    def test_close_drives_the_held_vacuum_valve_low_and_leaves_it_driven(self):
         self._arm()
-        self._activate(4)
+        self._activate(6)
         self.dialog.reject()
         wait_until(lambda: not self.dialog.isVisible())
         self.assertIsNone(self.store.pending())
-        self.assertEqual(self.daq.release_digital_output.call_count, 8)
+        self.assertEqual(self.daq.mock_calls, [
+            call.digital_output(AUXPORT, 6, True), call.digital_output(AUXPORT, 6, False)])
 
     def test_close_retry_then_close_anyway_leaves_operation_pending(self):
         self._arm()
-        self._activate(4)
+        self._activate(6)
         before = self.store.pending()
-        self.daq.analog_output.side_effect = OSError("Board unplugged")
+        self.daq.reset_mock()
+        for command in (self.daq.analog_output, self.daq.digital_output, self.daq.release_digital_output):
+            command.side_effect = OSError("Board unplugged")
         with patch("rapidpy_common.safety_ui.ask_close_unverified",
                    side_effect=["retry", "close_anyway"]) as ask:
             self.dialog.close()
@@ -214,7 +219,8 @@ class Usb234LifecycleTests(unittest.TestCase):
         self.assertEqual(ask.call_count, 2)
         self.assertIn("No physical readback", ask.call_args.args[1])
         self.assertEqual(self.store.pending(), before)
-        self.assertEqual(self.daq.release_digital_output.call_count, 16)
+        # The held valve first, then every output on the retry.
+        self.assertEqual(len(self.daq.mock_calls), 1 + 10)
 
     def test_startup_failure_keeps_record_and_waits_for_explicit_recovery(self):
         token = self._seed_own_record()

@@ -614,9 +614,9 @@
         ],
         launch: "conda activate paleomag\npython RapidPy/usb234_output_test/main.py",
         notes: [
-          "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> Startup attempts recovery once on the original USB-234. Select Recover now if the check fails. Selecting another output releases the previous hold, and closing resets held outputs. OFF means the driver accepted the commands. Check the physical outputs with a meter, especially after Close anyway.",
+          "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> Startup attempts recovery once on the original USB-234. Select Recover now if the check fails. Changing a level writes only that output. Selecting another output, Off and closing drive the previous output to its off level and hold it there. OFF means the driver accepted the commands. Check the physical outputs with a meter, especially after Close anyway.",
           "The built-in tester is under Diagnostics → USB-234 Output Test in Hardware mode with the station idle.",
-          "Disconnect the lab harness before confirming the bench setup. This initializes both analog channels to 0 V and returns all digital lines to input mode."
+          "Disconnect the lab harness before confirming the bench setup. This sets both analog channels to 0 V and each digital line to its VB6 off level: High for DIO0 and DIO1, Low for DIO2, DIO3, DIO5 and DIO6. DIO4 and DIO7 return to input mode. Low on DIO1 fires the IRM, so keep DIO0 and DIO1 disconnected from the IRM/ARM box."
         ],
         links: [
           ["App source folder", "RapidPy/usb234_output_test", "https://github.com/Institute-for-Rock-Magnetism/rapidpy-usb234-output-test"],

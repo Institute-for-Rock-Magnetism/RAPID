@@ -78,8 +78,13 @@ The tester selects the connected USB-234 or prompts for a serial number when
 several are connected. Disconnect the lab harness and confirm the bench setup
 to initialize all outputs. DIO0–DIO7 and AOUT0–AOUT1 have dedicated controls and
 **Off** buttons. AOUT0 accepts 0.000–1.000 V. The active output stays set until
-you switch it off, reset all outputs, or close the test. Open **Test Guide**
-for meter setup, pin numbers, and expected readings.
+you switch it off, reset all outputs, or close the test. As in VB6, changing a
+level writes only that line, and **Off** drives the line to its VB6 off level and
+holds it: High for DIO0 (ARM relay) and DIO1 (IRM fire), Low for DIO2, DIO3, DIO5
+and DIO6. VB6 never drives DIO4 or DIO7, so Off returns those to input mode. Keep
+DIO0 and DIO1 disconnected from the IRM/ARM box: the board powers up with every
+line weakly pulled low, and low fires the IRM. Open **Test Guide** for meter
+setup, pin numbers, and expected readings.
 
 ## iPhone and iPad companion
 

@@ -51,11 +51,18 @@ class Usb234OutputTestDialogTests(unittest.TestCase):
         self.dialog.deleteLater()
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
+    @staticmethod
+    def _off_call(bit):
+        # VB6 rest levels: ARM disconnected, IRM not firing, everything else low.
+        if bit in (4, 7):
+            return call.release_digital_output(AUXPORT, bit)
+        return call.digital_output(AUXPORT, bit, bit in (0, 1))
+
     def _all_off_calls(self):
         return [
             call.analog_output(0, 0.0, BIP10VOLTS),
             call.analog_output(1, 0.0, BIP10VOLTS),
-            *(call.release_digital_output(AUXPORT, bit) for bit in range(8)),
+            *(self._off_call(bit) for bit in range(8)),
         ]
 
     def _arm_bench(self):
@@ -107,16 +114,39 @@ class Usb234OutputTestDialogTests(unittest.TestCase):
                 self._wait_for_io()
                 self.assertEqual(self.daq.mock_calls, [
                     call.digital_output(AUXPORT, bit, False),
-                    *self._all_off_calls(),
                     call.digital_output(AUXPORT, bit, True),
                 ])
                 self.assertTrue(off.isEnabled())
                 self.daq.reset_mock()
                 off.click()
                 self._wait_for_io()
-                self.assertEqual(self.daq.mock_calls, self._all_off_calls())
+                self.assertEqual(self.daq.mock_calls, [self._off_call(bit)])
                 self.assertTrue(adjacent.isEnabled())
                 self.daq.reset_mock()
+
+    def test_reset_all_during_a_hold_switches_every_output_off(self):
+        self._arm_bench()
+        self.dialog._command_buttons[("digital", 6)][1].click()
+        self._wait_for_io()
+        self.dialog._reset_button.click()
+        self._wait_for_io()
+        self.assertEqual(self.daq.mock_calls, [
+            call.digital_output(AUXPORT, 6, True), self._off_call(6), *self._all_off_calls()])
+        self.assertFalse(self.dialog._session.is_holding())
+        self.assertIsNone(self.dialog._session.store.pending())
+
+    def test_failed_level_change_returns_the_line_to_its_off_level(self):
+        self._arm_bench()
+        low, high = self.dialog._command_buttons[("digital", 6)]
+        high.click()
+        self._wait_for_io()
+        self.daq.reset_mock()
+        self.daq.digital_output.side_effect = [RuntimeError("write failed"), None]
+        low.click()
+        self._wait_for_io()
+        self.assertIn("write failed", self.dialog._status.text())
+        self.assertEqual(self.daq.mock_calls, [call.digital_output(AUXPORT, 6, False), self._off_call(6)])
+        self.assertFalse(self.dialog._session.is_holding())
 
     def test_custom_aout0_range_blocks_invalid_values_and_off_zeroes_output(self):
         self._arm_bench()
@@ -136,18 +166,18 @@ class Usb234OutputTestDialogTests(unittest.TestCase):
                 self._wait_for_io()
                 self.assertEqual(self.daq.mock_calls, [
                     call.analog_output(0, float(text), BIP10VOLTS),
-                    *self._all_off_calls(),
+                    call.analog_output(0, 0.0, BIP10VOLTS),
                 ])
                 self.daq.reset_mock()
 
-    def test_close_resets_all_outputs_after_using_aout1(self):
+    def test_close_switches_off_the_output_in_use(self):
         self._arm_bench()
         _, one_volt = self.dialog._command_buttons[("analog", 1)]
         one_volt.click()
         self._wait_for_io()
         self.dialog.reject()
         self.wait_until(lambda: self.dialog._closeout._confirmed)
-        self.assertEqual(self.daq.mock_calls, [call.analog_output(1, 1.0, BIP10VOLTS), *self._all_off_calls()])
+        self.assertEqual(self.daq.mock_calls, [call.analog_output(1, 1.0, BIP10VOLTS), call.analog_output(1, 0.0, BIP10VOLTS)])
 
     def test_startup_reset_attempts_all_lines_and_blocks_test_on_error(self):
         self.daq.analog_output.side_effect = [RuntimeError("AOUT0 offline"), 32768]
@@ -162,21 +192,20 @@ class Usb234OutputTestDialogTests(unittest.TestCase):
 
     def test_failed_reset_blocks_further_commands_until_cleanup(self):
         self._arm_bench()
-        self.daq.digital_output.side_effect = RuntimeError("write failed")
-        self.daq.release_digital_output.side_effect = RuntimeError("reset failed")
+        self.daq.digital_output.side_effect = RuntimeError("board offline")
         self.dialog.show()
         self.wait_until(lambda: self.dialog._startup_done)
         _, high = self.dialog._command_buttons[("digital", 2)]
         high.click()
         self._wait_for_io()
-        self.assertIn("reset failed", self.dialog._status.text())
+        self.assertIn("Off commands failed on DIO2", self.dialog._status.text())
         self.assertFalse(high.isEnabled())
         self.assertTrue(self.dialog._reset_button.isEnabled())
         with patch("rapidpy_common.safety_ui.ask_close_unverified", return_value="cancel") as ask:
             self.dialog.close()
             self.wait_until(lambda: ask.called and not self.dialog._closing_requested)
         self.assertTrue(self.dialog.isVisible())
-        self.daq.release_digital_output.side_effect = None
+        self.daq.digital_output.side_effect = None
         self.dialog._reset_button.click()
         self._wait_for_io()
         self.assertTrue(high.isEnabled())

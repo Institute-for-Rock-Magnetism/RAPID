@@ -18,6 +18,20 @@ class OperatorLayoutTests(GuiRig, unittest.TestCase):
         cls.addClassCleanup(cls.app.setFont, cls.app.font())
         apply_glassmorphism_theme(cls.app)
 
+    def test_overview_readouts_sit_beside_the_all_motors_traces(self):
+        self.ready()
+        w = self.window()
+        w.resize(1260, 830)
+        self.app.processEvents()
+        space = w.workspaces["overview"]
+        self.assertEqual(set(space.cards), {"console", "all"})
+        self.assertEqual(space.cards["all"].width(), space.width())
+        card = w.graphs["all"]
+        for i, name in enumerate(("x", "y", "z", "turn")):
+            actual = w.rows[name][0]
+            self.assertTrue(card.traces[i].side.isAncestorOf(actual))
+            self.assertLess(actual.mapTo(card, QtCore.QPoint()).x(), card.traces[i].plot.x())
+
     def test_header_and_embedded_controls(self):
         self.ready()
         w = self.window()

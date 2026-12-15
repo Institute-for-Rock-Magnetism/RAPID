@@ -205,7 +205,7 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
         w = self.window()
         self.assertEqual([w.tab_bar.tabText(i) for i in range(w.tabs.count())],
                          ["Overview", "XY stage", "Z lift", "Rotator"])
-        keys = ({"axes", "console", "all"}, {"tray", "console", "x", "y"},
+        keys = ({"console", "all"}, {"tray", "console", "x", "y"},
                 {"lift", "console", "z"}, {"compass", "controls", "console", "turn"})
         self.assertFalse(w.console_button.isChecked())
         self.assertTrue(all(space.cards["console"].isHidden() for space in w.workspaces.values()))
@@ -252,12 +252,14 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
         w = self.window()
         w.console_button.click()
         space = w.workspaces["overview"]
-        space.move_card("console", "right", 0, True)
+        self.app.processEvents()
+        self.assertTrue(space.dividers["columns"].isVisible())
         w.console_button.click()
         self.app.processEvents()
-        self.assertEqual(space.cards["axes"].width(), space.width())
+        # Axis readouts live in the All motors card, which spans the tab once the console hides.
+        self.assertEqual(space.cards["all"].width(), space.width())
         self.assertFalse(space.dividers["columns"].isVisible())
-        self.assertFalse(any("Console" in label for _, label in space.move_targets("axes")))
+        self.assertFalse(any("Console" in label for _, label in space.move_targets("all")))
         w.tabs.setCurrentIndex(3)
         w.close()
         second = self.window()

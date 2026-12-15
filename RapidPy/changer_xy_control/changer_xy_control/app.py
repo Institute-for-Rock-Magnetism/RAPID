@@ -68,6 +68,7 @@ from rapidpy_common.ui import (  # noqa: E402
     apply_window_bounds_guard,
     set_app_icon,
 )
+from rapidpy_common.widgets import ContentComboBox  # noqa: E402
 
 
 from .profile import (
@@ -516,7 +517,7 @@ QMainWindow#changerWindow QWidget#glassBackdrop QTableWidget#cupTable {{
     gridline-color: rgba(122, 2, 25, 0.09);
     font-family: Consolas, "Cascadia Mono", monospace;
     font-size: 10.5px;
-    selection-background-color: rgba(253, 181, 21, 0.45);
+    selection-background-color: rgba(122, 2, 25, 0.11);
     selection-color: {GLASS.ink};
 }}
 QMainWindow#changerWindow QWidget#glassBackdrop QTableWidget#cupTable QHeaderView::section {{
@@ -1690,10 +1691,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_port_row(self, layout: QtWidgets.QGridLayout, row: int, key: str, label_text: str) -> None:
         label = QtWidgets.QLabel(label_text)
         label.setMinimumWidth(62)
-        combo = QtWidgets.QComboBox()
+        combo = ContentComboBox()
         combo.setEditable(True)
         combo.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
-        combo.setMinimumWidth(68)
         combo.setFixedHeight(25)
         combo.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         combo.setAccessibleName(f"{label_text} COM port")
@@ -2077,10 +2077,9 @@ class MainWindow(QtWidgets.QMainWindow):
         hero_layout.addLayout(switches_bar)
         center_layout.addWidget(live_hero)
 
-        # Stage Model card (dominant tray view)
+        # Stage Model card (dominant tray view; no drop-shadow on live StageScene ancestor)
         stage_card = QtWidgets.QFrame()
         stage_card.setObjectName("card")
-        apply_glass_shadow(stage_card, blur=26, offset_y=6, alpha=26)
         stage_layout = QtWidgets.QVBoxLayout(stage_card)
         stage_layout.setContentsMargins(11, 9, 11, 9)
         stage_layout.setSpacing(5)

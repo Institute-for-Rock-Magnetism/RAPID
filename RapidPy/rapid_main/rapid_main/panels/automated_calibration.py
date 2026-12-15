@@ -43,6 +43,7 @@ from rapid_main.autocal import (
 from rapid_main.config import AppConfig
 from rapid_main.glass_theme import TOKENS, set_semantic_status
 from rapidpy_common.glass import style_glass_plot
+from rapidpy_common.widgets import ContentComboBox
 
 try:
     import numpy as np
@@ -1309,7 +1310,7 @@ class AutomatedCalibrationPanel(QtWidgets.QWidget):
             w.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
             return w
 
-        self.procedure_combo = QtWidgets.QComboBox()
+        self.procedure_combo = ContentComboBox()
         self.procedure_combo.setAccessibleName("Procedure")
         self.procedure_combo.addItem("AF coil curve", "curve")
         self.procedure_combo.addItem("Verify AF curve", "verify")
@@ -1317,7 +1318,7 @@ class AutomatedCalibrationPanel(QtWidgets.QWidget):
         grid.addWidget(_lbl("Procedure:"), 0, 0)
         grid.addWidget(self.procedure_combo, 0, 1)
 
-        self.coil_combo = QtWidgets.QComboBox()
+        self.coil_combo = ContentComboBox()
         self.coil_combo.setAccessibleName("Coil")
         self.coil_combo.addItem("Axial (Z)", Coil.AXIAL)
         self.coil_combo.addItem("Transverse", Coil.TRANSVERSE)
@@ -1325,7 +1326,7 @@ class AutomatedCalibrationPanel(QtWidgets.QWidget):
         grid.addWidget(_lbl("Coil:"), 0, 2)
         grid.addWidget(self.coil_combo, 0, 3)
 
-        self.meter_combo = QtWidgets.QComboBox()
+        self.meter_combo = ContentComboBox()
         self.meter_combo.setAccessibleName("Meter")
         self.meter_combo.addItem("USB (auto-detect)", MeterChoice.AUTO_USB)
         self.meter_combo.addItem("Hirst 908A (serial)", MeterChoice.HIRST_SERIAL)
@@ -1334,7 +1335,7 @@ class AutomatedCalibrationPanel(QtWidgets.QWidget):
         grid.addWidget(self.meter_combo, 1, 1)
 
         self._serial_port_label = _lbl("Serial port:")
-        self.serial_port_combo = QtWidgets.QComboBox()
+        self.serial_port_combo = ContentComboBox()
         self.serial_port_combo.setAccessibleName("Serial port")
         self.serial_port_combo.addItem("Select COM port", None)
         for port in range(1, 257):

@@ -250,7 +250,7 @@ QMainWindow#systemShellWindow QWidget#glassBackdrop QFrame#metaBox {{
 QMainWindow#systemShellWindow QWidget#glassBackdrop QLabel#panelPath {{
     color: {GLASS.muted};
     font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 9.5px;
+    font-size: 9px;
 }}
 QMainWindow#systemShellWindow QWidget#glassBackdrop QLabel#panelIcon {{
     background: rgba(255, 255, 255, 0.88);
@@ -460,7 +460,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
         layout = QtWidgets.QVBoxLayout(tile)
-        layout.setContentsMargins(10, 7, 10, 7)
+        layout.setContentsMargins(9, 7, 9, 7)
         layout.setSpacing(5)
 
         top = QtWidgets.QHBoxLayout()
@@ -520,7 +520,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         btn = QtWidgets.QPushButton("Launch")
         btn.setObjectName("accent")
-        btn.setMinimumWidth(76)
+        btn.setMinimumWidth(64)
         btn.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
         btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn.setAccessibleName(f"Launch {spec.label}")

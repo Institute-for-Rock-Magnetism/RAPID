@@ -46,6 +46,7 @@ from rapidpy_common.ui import (  # noqa: E402
     set_app_icon,
     workspace_window_size,
 )
+from rapidpy_common.widgets import ContentComboBox  # noqa: E402
 
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
@@ -138,7 +139,8 @@ QMainWindow#dcMotorWindow QWidget#glassBackdrop QLabel#valuePill {{
     border-bottom-left-radius: 3px;
     border-top-right-radius: 8px;
     border-bottom-right-radius: 8px;
-    padding: 5px 9px;
+    padding: 4px 8px;
+    min-height: 22px;
     color: {GLASS.ink};
     font-family: Consolas, "Cascadia Mono", monospace;
     font-size: 11px;
@@ -154,7 +156,7 @@ QMainWindow#dcMotorWindow QWidget#glassBackdrop QLabel#valuePill[prominence="pri
     font-weight: 760;
 }}
 QMainWindow#dcMotorWindow QWidget#glassBackdrop QLabel#valuePill[channel="target"] {{
-    border-left: 3.5px solid #d69f00;
+    border-left: 3.5px solid #b45309;
 }}
 QMainWindow#dcMotorWindow QWidget#glassBackdrop QLabel#valuePill[channel="actual"] {{
     border-left: 3.5px solid #7a0219;
@@ -633,7 +635,7 @@ class MainWindow(QtWidgets.QMainWindow):
         axis_hdr.addWidget(self._axis_addr_badge)
         axis_layout.addLayout(axis_hdr)
 
-        self.axis_combo = QtWidgets.QComboBox()
+        self.axis_combo = ContentComboBox()
         self.axis_combo.addItems(list(self.axes.keys()))
         self.axis_combo.setAccessibleName("Active motor axis")
         self.axis_combo.setToolTip("Select the motor axis for direct moves and live telemetry")
@@ -795,10 +797,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pause_plot.setAccessibleName("Pause live telemetry trace updates")
         window_lbl = QtWidgets.QLabel("Window:")
         window_lbl.setObjectName("hint")
-        self.history_combo = QtWidgets.QComboBox()
+        self.history_combo = ContentComboBox()
         self.history_combo.addItems(["30 s", "60 s", "120 s", "240 s"])
         self.history_combo.setCurrentText("60 s")
-        self.history_combo.setFixedWidth(84)
         self.history_combo.setAccessibleName("Trace history window duration")
         window_lbl.setBuddy(self.history_combo)
         self.clear_plot_btn = QtWidgets.QPushButton("Clear")
@@ -841,8 +842,9 @@ class MainWindow(QtWidgets.QMainWindow):
         hero_layout.addLayout(values)
         r.addWidget(hero_card)
 
-        # Center Card: Live Telemetry Plots
-        plots_card = self._make_card()
+        # Center Card: Live Telemetry Plots (no drop-shadow on live plot ancestor)
+        plots_card = QtWidgets.QFrame()
+        plots_card.setObjectName("card")
         plots_layout = QtWidgets.QVBoxLayout(plots_card)
         plots_layout.setContentsMargins(11, 7, 11, 8)
         plots_layout.setSpacing(5)
@@ -1030,10 +1032,9 @@ class MainWindow(QtWidgets.QMainWindow):
         graph.setBackground("#fffdf9")
         graph.ci.layout.setContentsMargins(6, 2, 10, 2)
         graph.ci.layout.setVerticalSpacing(2)
-        # Five vertically aligned traces share one exact X-axis; a 370 px
-        # minimum keeps all five traces plus the Elapsed (s) axis visible
-        # without scrolling at 1280x800 and expands generously at 1920x1080.
-        graph.setMinimumHeight(370)
+        # Five vertically aligned traces share one exact X-axis; 560 px keeps
+        # each plot's vertical axis title legible without overlapping adjacent plots.
+        graph.setMinimumHeight(560)
 
         position_plot = graph.addPlot(row=0, col=0)
         error_plot = graph.addPlot(row=1, col=0)
@@ -1093,7 +1094,7 @@ class MainWindow(QtWidgets.QMainWindow):
             legend.setBrush(pg.mkBrush(255, 253, 249, 225))
             legend.setPen(pg.mkPen(122, 2, 25, 36))
         self._curves["target"] = position_plot.plot(
-            pen=pg.mkPen("#d69f00", width=2), name="Target / input command"
+            pen=pg.mkPen("#b45309", width=2), name="Target / input command"
         )
         self._curves["actual"] = position_plot.plot(
             pen=pg.mkPen("#7a0219", width=2), name="Actual / output feedback"

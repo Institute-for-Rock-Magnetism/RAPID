@@ -360,6 +360,12 @@ QMainWindow#settingsEditorWindow QWidget#glassBackdrop QListWidget::item:selecte
     font-weight: 700;
     border-left: 3px solid {GLASS.maroon};
 }}
+QMainWindow#settingsEditorWindow QWidget#glassBackdrop QWidget#relayWiringSummary {{
+    background: rgba(255, 253, 250, 0.78);
+    border: 1px solid rgba(122, 2, 25, 0.16);
+    border-left: 3.5px solid {GLASS.maroon};
+    border-radius: 11px;
+}}
 QMainWindow#settingsEditorWindow QWidget#glassBackdrop QTableWidget#entryTable {{
     background: rgba(255, 255, 255, 0.96);
     alternate-background-color: rgba(250, 245, 241, 0.90);
@@ -367,7 +373,7 @@ QMainWindow#settingsEditorWindow QWidget#glassBackdrop QTableWidget#entryTable {
     border-radius: 10px;
     padding: 0px;
     gridline-color: rgba(122, 2, 25, 0.10);
-    selection-background-color: rgba(253, 181, 21, 0.48);
+    selection-background-color: rgba(122, 2, 25, 0.11);
     selection-color: #261E21;
     font-size: 11.5px;
 }}
@@ -660,6 +666,9 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
         self._relay_wiring = RelayWiringSummary()
+        if self._relay_wiring.layout() is not None:
+            self._relay_wiring.layout().setContentsMargins(12, 8, 12, 8)
+            self._relay_wiring.layout().setSpacing(6)
         layout.addWidget(self._relay_wiring)
 
         # Top telemetry strip: active file path, document counts, and snapshot count

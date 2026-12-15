@@ -271,10 +271,9 @@ QWidget#glassBackdrop QPushButton#accent[running="true"]:hover {{
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FEF08A, stop:1 #F59E0B);
 }}
 QWidget#glassBackdrop QPushButton#safetyRecover {{
-    color: #881318;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(255, 241, 242, 0.96), stop:1 rgba(254, 226, 226, 0.90));
-    border: 1.5px solid rgba(185, 28, 28, 0.62);
+    color: #FFF9EB;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #B91C1C, stop:1 {GLASS.maroon_dark});
+    border: 1px solid rgba(255, 255, 255, 0.40);
     border-radius: 9px;
     padding: 6px 14px;
     min-height: 26px;
@@ -282,11 +281,11 @@ QWidget#glassBackdrop QPushButton#safetyRecover {{
 }}
 QWidget#glassBackdrop QPushButton#safetyRecover:hover:enabled {{
     color: #fff9eb;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #b91c1c, stop:1 #7f1d1d);
-    border-color: #7f1d1d;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #DC2626, stop:1 #6B0218);
+    border-color: rgba(255, 255, 255, 0.55);
 }}
 QWidget#glassBackdrop QPushButton#safetyRecover:focus:enabled {{
-    border: 2px solid {GLASS.maroon};
+    border: 2px solid {GLASS.gold};
 }}
 QWidget#glassBackdrop QPushButton#safetyRecover:disabled {{
     color: rgba(127, 29, 29, 0.50);
@@ -793,10 +792,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._controls_scroll.setFocus()
 
     @staticmethod
-    def _make_card(title: str) -> tuple[QtWidgets.QFrame, QtWidgets.QVBoxLayout, QtWidgets.QHBoxLayout]:
+    def _make_card(title: str, *, shadow: bool = True) -> tuple[QtWidgets.QFrame, QtWidgets.QVBoxLayout, QtWidgets.QHBoxLayout]:
         frame = QtWidgets.QFrame()
         frame.setObjectName("card")
-        apply_glass_shadow(frame, blur=22, offset_y=5, alpha=26)
+        if shadow:
+            apply_glass_shadow(frame, blur=22, offset_y=5, alpha=26)
         layout = QtWidgets.QVBoxLayout(frame)
         layout.setContentsMargins(11, 8, 11, 8)
         layout.setSpacing(6)
@@ -1401,7 +1401,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return frame
 
     def _build_plot_card(self) -> QtWidgets.QFrame:
-        frame, layout, top_row = self._make_card("Clipping Curve & Waveform Preview")
+        frame, layout, top_row = self._make_card("Clipping Curve & Waveform Preview", shadow=False)
 
         self.save_plot_btn = QtWidgets.QPushButton("Save Plot")
         self.save_plot_btn.setObjectName("compactBtn")

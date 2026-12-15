@@ -18,6 +18,7 @@ from rapid_main.susceptibility_transport import SusceptibilitySerialClient
 from rapidpy_common.bartington import MS2_COMMAND_END
 from rapidpy_common.ui import apply_liquid_glass_theme, apply_window_bounds_guard, set_app_icon
 from rapidpy_common.safety_ui import ask_close_unverified
+from rapidpy_common.widgets import ContentComboBox
 from .diagnostics import MODEM_INPUTS, MeterDiagnostics
 from .port_probe import DiagnosticReleaseError, probe_ms2
 from .meter import (
@@ -40,7 +41,7 @@ QLabel#meterStatus[status="ready"] {{ background: #e9f1e9; color: #24502e; }}
 QLabel#meterStatus[status="active"] {{ background: #f4e0e5; color: {TOKENS.maroon_dark}; }}
 QLabel#meterStatus[status="warning"] {{ background: #fff1cf; color: #51360d; }}
 QLabel#meterStatus[status="error"] {{ background: #f9e1e3; color: #791525; }}
-QPlainTextEdit#meterConsole {{ background: #fff; border: 1px solid #e5d8d9; border-radius: 6px; }}
+QPlainTextEdit#meterConsole {{ background: #22191C; color: #FFF3D6; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 6px 8px; }}
 """
 
 
@@ -147,9 +148,8 @@ class MeterWindow(QtWidgets.QWidget):
 
         connection = self._card(layout, "Connection")
         row = QtWidgets.QHBoxLayout()
-        self.port = QtWidgets.QComboBox()
+        self.port = ContentComboBox()
         self.port.setAccessibleName("Serial port")
-        self.port.setMinimumContentsLength(32)
         self.framing = QtWidgets.QLineEdit()
         self.framing.setAccessibleName("Baud, parity, data bits, stop bits")
         self.framing.setMaximumWidth(128)
@@ -182,11 +182,11 @@ class MeterWindow(QtWidgets.QWidget):
         self.listen_button.clicked.connect(self._toggle_listen)
         self.loopback_button = QtWidgets.QPushButton("Loopback test…")
         self.loopback_button.clicked.connect(self._test_loopback)
-        self.probe_command = QtWidgets.QComboBox()
+        self.probe_command = ContentComboBox()
         self.probe_command.addItem("M (measure)", "M")
         self.probe_command.addItem("Z (zero in air)", "Z")
         self.probe_command.setAccessibleName("Single probe command")
-        self.probe_terminator = QtWidgets.QComboBox()
+        self.probe_terminator = ContentComboBox()
         self.probe_terminator.addItem("CR", MS2_COMMAND_END)
         self.probe_terminator.addItem("CRLF", b"\r\n")
         self.probe_terminator.setAccessibleName("Probe command terminator")
@@ -219,10 +219,10 @@ class MeterWindow(QtWidgets.QWidget):
             row.addWidget(button)
         actions.addLayout(row)
         row = QtWidgets.QHBoxLayout()
-        self.meter_units = QtWidgets.QComboBox()
+        self.meter_units = ContentComboBox()
         self.meter_units.addItems(["CGS", "SI"])
         self.meter_units.setAccessibleName("Meter front-panel units")
-        self.meter_range = QtWidgets.QComboBox()
+        self.meter_range = ContentComboBox()
         self.meter_range.addItems(["1.0", "0.1"])
         self.meter_range.setAccessibleName("Meter front-panel range multiplier")
         row.addWidget(QtWidgets.QLabel("Match the meter switches"))
@@ -248,7 +248,7 @@ class MeterWindow(QtWidgets.QWidget):
         self.csv_name.setObjectName("meterDetail")
         self.csv_name.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.csv_name.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-        self.log_mode = QtWidgets.QComboBox()
+        self.log_mode = ContentComboBox()
         self.log_mode.addItems(["Continuous", "Timed"])
         self.log_mode.setAccessibleName("Logging mode")
         self.log_mode.currentIndexChanged.connect(self._sync_controls)

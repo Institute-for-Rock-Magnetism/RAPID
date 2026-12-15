@@ -251,7 +251,7 @@ class TwinCompactCard(QtWidgets.QFrame):
             self._grid.addWidget(self._center_box, 0, 1)
             self._grid.addWidget(self._right_box, 0, 2, QtCore.Qt.AlignmentFlag.AlignTop)
             self._grid.setColumnStretch(0, 0)
-            self._grid.setColumnStretch(1, 2)
+            self._grid.setColumnStretch(1, 1)
             self._grid.setColumnStretch(2, 1)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # type: ignore[override]

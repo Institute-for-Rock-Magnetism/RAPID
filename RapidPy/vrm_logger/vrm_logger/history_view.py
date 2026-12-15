@@ -12,6 +12,7 @@ from pathlib import Path
 
 from rapidpy_common.plots import pg
 from rapidpy_common.safety_ui import LifecycleRunner
+from rapidpy_common.widgets import ContentComboBox
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import archive as _archive
@@ -507,7 +508,7 @@ class HistoryView(QtWidgets.QWidget):
         self.detail_title.setObjectName("plotTitle")
         self.detail_title.setToolTip("Session Detail")
         plot_hdr.addWidget(self.detail_title, stretch=1)
-        self.unit_combo = QtWidgets.QComboBox(plot_body)
+        self.unit_combo = ContentComboBox(plot_body)
         self.unit_combo.addItems(["Volts", "Moment"])
         self.unit_combo.setAccessibleName("History display units")
         self.unit_combo.setVisible(False)

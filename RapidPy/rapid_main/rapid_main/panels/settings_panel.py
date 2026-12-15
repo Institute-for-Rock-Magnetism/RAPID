@@ -14,6 +14,7 @@ from rapid_main.config import (
 from rapid_main.legacy_ini import import_vb6_ini
 from rapid_main.holder_model import HOLDER_MODELS
 from rapidpy_common.af_relay_widget import RelayWiringSummary
+from rapidpy_common.widgets import ContentComboBox
 
 
 def _sec_hdr(text: str) -> QtWidgets.QLabel:
@@ -153,17 +154,17 @@ class SettingsPanel(QtWidgets.QWidget):
         fl.setSpacing(10)
         fl.setLabelAlignment(QtCore.Qt.AlignRight)
 
-        self._squid_port = QtWidgets.QComboBox()
+        self._squid_port = ContentComboBox()
         self._squid_port.setEditable(True)
         self._squid_port.addItems(["COM1", "COM2", "COM3", "COM4"])
         fl.addRow("Serial port:", self._squid_port)
 
-        self._squid_baud = QtWidgets.QComboBox()
+        self._squid_baud = ContentComboBox()
         self._squid_baud.addItems(["1200", "2400", "4800", "9600", "19200"])
         self._squid_baud.setCurrentText("9600")
         fl.addRow("Baud rate:", self._squid_baud)
 
-        self._squid_range = QtWidgets.QComboBox()
+        self._squid_range = ContentComboBox()
         self._squid_range.addItems(["1×", "10×", "100×", "1000×"])
         fl.addRow("Default range:", self._squid_range)
 
@@ -172,7 +173,7 @@ class SettingsPanel(QtWidgets.QWidget):
         self._squid_samples.setValue(4)
         fl.addRow("Samples per position:", self._squid_samples)
 
-        self._holder_model = QtWidgets.QComboBox()
+        self._holder_model = ContentComboBox()
         self._holder_model.addItems(HOLDER_MODELS)
         self._holder_model.setToolTip(
             "Next holder measurement only. Moment subtracts only above both limits. "
@@ -215,11 +216,11 @@ class SettingsPanel(QtWidgets.QWidget):
         self._irm_max_field.setSingleStep(50)
         fl.addRow("Max IRM field:", self._irm_max_field)
 
-        self._irm_axis = QtWidgets.QComboBox()
+        self._irm_axis = ContentComboBox()
         self._irm_axis.addItems(["Z (up-axis)", "X", "Y"])
         fl.addRow("Default axis:", self._irm_axis)
 
-        self._irm_ramp = QtWidgets.QComboBox()
+        self._irm_ramp = ContentComboBox()
         self._irm_ramp.addItems(["Slow (60 s)", "Medium (30 s)", "Fast (10 s)"])
         fl.addRow("Ramp speed:", self._irm_ramp)
 
@@ -306,7 +307,7 @@ class SettingsPanel(QtWidgets.QWidget):
         self._af_peak.setSuffix(" mT")
         fl.addRow("Peak AF field:", self._af_peak)
 
-        self._af_ramp_speed = QtWidgets.QComboBox()
+        self._af_ramp_speed = ContentComboBox()
         self._af_ramp_speed.addItems(["Slow (3 Hz)", "Medium (8 Hz)", "Fast (15 Hz)"])
         fl.addRow("Ramp speed:", self._af_ramp_speed)
 
@@ -345,12 +346,12 @@ class SettingsPanel(QtWidgets.QWidget):
 
         fl.addRow(_sec_hdr("Sensor Connection"))
 
-        self._vac_port = QtWidgets.QComboBox()
+        self._vac_port = ContentComboBox()
         self._vac_port.setEditable(True)
         self._vac_port.addItems([f"COM{i}" for i in range(1, 9)])
         fl.addRow("Serial port:", self._vac_port)
 
-        self._vac_baud = QtWidgets.QComboBox()
+        self._vac_baud = ContentComboBox()
         self._vac_baud.addItems(["1200", "2400", "4800", "9600"])
         self._vac_baud.setCurrentText("9600")
         fl.addRow("Baud rate:", self._vac_baud)
@@ -392,17 +393,17 @@ class SettingsPanel(QtWidgets.QWidget):
         )
         fl.addRow("", self._susc_enabled)
 
-        self._susc_port = QtWidgets.QComboBox()
+        self._susc_port = ContentComboBox()
         self._susc_port.setEditable(True)
         self._susc_port.addItems(["", *[f"COM{i}" for i in range(1, 17)]])
         fl.addRow("Serial port:", self._susc_port)
 
-        self._susc_baud = QtWidgets.QComboBox()
+        self._susc_baud = ContentComboBox()
         self._susc_baud.setEditable(True)
         self._susc_baud.addItems(["1200", "2400", "4800", "9600", "19200"])
         fl.addRow("Baud rate:", self._susc_baud)
 
-        self._susc_parity = QtWidgets.QComboBox()
+        self._susc_parity = ContentComboBox()
         self._susc_parity.addItems(["N", "E", "O", "M", "S"])
         fl.addRow("Parity:", self._susc_parity)
 
@@ -410,7 +411,7 @@ class SettingsPanel(QtWidgets.QWidget):
         self._susc_bytesize.setRange(5, 8)
         fl.addRow("Data bits:", self._susc_bytesize)
 
-        self._susc_stopbits = QtWidgets.QComboBox()
+        self._susc_stopbits = ContentComboBox()
         self._susc_stopbits.addItems(["1", "1.5", "2"])
         fl.addRow("Stop bits:", self._susc_stopbits)
 
@@ -452,11 +453,11 @@ class SettingsPanel(QtWidgets.QWidget):
 
         fl.addRow(_sec_hdr("File Format"))
 
-        self._df_format = QtWidgets.QComboBox()
+        self._df_format = ContentComboBox()
         self._df_format.addItems(["CSV (comma-separated)", "Tab-Delimited", "SRM Format"])
         fl.addRow("Output format:", self._df_format)
 
-        self._df_naming = QtWidgets.QComboBox()
+        self._df_naming = ContentComboBox()
         self._df_naming.addItems([
             "SampleName_Date",
             "Date_SampleName",
@@ -509,12 +510,12 @@ class SettingsPanel(QtWidgets.QWidget):
 
         fl.addRow(_sec_hdr("Motor Connection"))
 
-        self._ch_port = QtWidgets.QComboBox()
+        self._ch_port = ContentComboBox()
         self._ch_port.setEditable(True)
         self._ch_port.addItems([f"COM{i}" for i in range(1, 9)])
         fl.addRow("Serial port:", self._ch_port)
 
-        self._ch_baud = QtWidgets.QComboBox()
+        self._ch_baud = ContentComboBox()
         self._ch_baud.addItems(["9600", "19200", "38400", "57600", "115200"])
         fl.addRow("Baud rate:", self._ch_baud)
         self._motor_station_summary = QtWidgets.QLabel()

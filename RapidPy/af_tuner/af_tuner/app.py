@@ -1513,7 +1513,6 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_plot_card(self) -> QtWidgets.QFrame:
         frame = QtWidgets.QFrame()
         frame.setObjectName("card")
-        apply_glass_shadow(frame, blur=28, offset_y=7, alpha=32)
         layout = QtWidgets.QVBoxLayout(frame)
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(10)
@@ -1618,7 +1617,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.sweep_ramp_curve = self.sweep_plot.plot(
             name="Ramp peak",
-            pen=pg.mkPen("#c9a227", width=1.6, style=QtCore.Qt.PenStyle.DashLine),
+            pen=pg.mkPen("#b45309", width=1.8, style=QtCore.Qt.PenStyle.DashLine),
             symbol=None,
         )
         self.sweep_monitor_curve.setClipToView(True)

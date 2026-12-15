@@ -39,6 +39,7 @@ from rapidpy_common.ui import (  # noqa: E402
     set_app_icon,
     workspace_window_size,
 )
+from rapidpy_common.widgets import ContentComboBox  # noqa: E402
 
 _ICON_NAME = "webcam_viewer_icon.png"
 
@@ -690,7 +691,7 @@ class WebcamWidget(QtWidgets.QWidget):
         source_hdr.addWidget(self._source_type_pill)
         source_layout.addLayout(source_hdr)
 
-        self._cam_combo = QtWidgets.QComboBox()
+        self._cam_combo = ContentComboBox()
         self._cam_combo.setMinimumWidth(160)
         self._cam_combo.setAccessibleName("Camera source selector")
         self._cam_combo.setAccessibleDescription("Choose a connected USB camera or an IP / RTSP stream")
@@ -714,11 +715,10 @@ class WebcamWidget(QtWidgets.QWidget):
         source_layout.addWidget(self._url_edit)
         source_layout.addWidget(self._url_hint)
 
-        self._fps_combo = QtWidgets.QComboBox()
+        self._fps_combo = ContentComboBox()
         for fps in ("1", "5", "10", "15", "30"):
             self._fps_combo.addItem(fps)
         self._fps_combo.setCurrentText("10")
-        self._fps_combo.setFixedWidth(92)
         self._fps_combo.setToolTip("Maximum preview refresh rate (frames per second)")
         self._fps_combo.setAccessibleName("Maximum preview refresh rate in frames per second")
 
@@ -784,6 +784,11 @@ class WebcamWidget(QtWidgets.QWidget):
         self._snap_dir_lbl = QtWidgets.QLabel(str(self._snapshot_dir))
         self._snap_dir_lbl.setObjectName("pathReadout")
         self._snap_dir_lbl.setWordWrap(True)
+        self._snap_dir_lbl.setMinimumWidth(0)
+        self._snap_dir_lbl.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored,
+            QtWidgets.QSizePolicy.Policy.Preferred,
+        )
         self._snap_dir_lbl.setToolTip(str(self._snapshot_dir))
         self._snap_dir_lbl.setAccessibleName("Current snapshot output directory path")
         snap_layout.addWidget(self._snap_dir_lbl)
@@ -878,7 +883,8 @@ class WebcamWidget(QtWidgets.QWidget):
         controls_layout.addWidget(self._connect_btn)
 
         # ── Right hero panel: dominant live stage video feed ──────────────────
-        hero_card = self._make_card("liveHeroCard")
+        hero_card = QtWidgets.QFrame()
+        hero_card.setObjectName("liveHeroCard")
         hero_layout = QtWidgets.QVBoxLayout(hero_card)
         hero_layout.setContentsMargins(14, 10, 14, 12)
         hero_layout.setSpacing(8)

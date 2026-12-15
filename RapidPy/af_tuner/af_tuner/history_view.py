@@ -34,6 +34,7 @@ def _bootstrap_common_imports() -> None:
 _bootstrap_common_imports()
 from rapidpy_common.af_history import AfHistory, FiringTrace  # noqa: E402
 from rapidpy_common.dense_plot import DensePlot, DenseSeries, WAVEFORM_HINT, nearest_sample, waveform_curve  # noqa: E402
+from rapidpy_common.widgets import ContentComboBox  # noqa: E402
 
 
 # UMN shared warm-glass palette tokens (aligned with rapid_main/glass_theme.py & restyled AF Tuner)
@@ -295,14 +296,14 @@ QWidget#afHistoryView QTableWidget {{
     border-radius: 10px;
     gridline-color: rgba(122, 2, 25, 0.10);
     font-size: 11px;
-    selection-background-color: rgba(253, 181, 21, 0.34);
+    selection-background-color: rgba(122, 2, 25, 0.11);
     selection-color: {_INK};
 }}
 QWidget#afHistoryView QTableWidget::item {{
     padding: 3px 6px;
 }}
 QWidget#afHistoryView QTableWidget::item:selected {{
-    background: rgba(253, 181, 21, 0.38);
+    background: rgba(122, 2, 25, 0.11);
     color: {_INK};
 }}
 QWidget#afHistoryView QHeaderView::section {{
@@ -1067,8 +1068,7 @@ class AfHistoryView(QtWidgets.QWidget):
         lbl = QtWidgets.QLabel(label_text)
         lbl.setObjectName("filterLabel")
         parent_layout.addWidget(lbl)
-        combo = QtWidgets.QComboBox()
-        combo.setMinimumWidth(min_width)
+        combo = ContentComboBox()
         for text, data in items:
             combo.addItem(text, data)
         combo.currentIndexChanged.connect(self._on_filter_changed)
@@ -1247,7 +1247,6 @@ class AfHistoryView(QtWidgets.QWidget):
     def _build_waveform_card(self) -> QtWidgets.QFrame:
         card = QtWidgets.QFrame()
         card.setObjectName("historyCard")
-        _apply_subtle_shadow(card)
         layout = QtWidgets.QVBoxLayout(card)
         layout.setContentsMargins(12, 9, 12, 10)
         layout.setSpacing(6)
@@ -1355,7 +1354,6 @@ class AfHistoryView(QtWidgets.QWidget):
     def _build_trend_card(self) -> QtWidgets.QFrame:
         card = QtWidgets.QFrame()
         card.setObjectName("historyCard")
-        _apply_subtle_shadow(card)
         layout = QtWidgets.QVBoxLayout(card)
         layout.setContentsMargins(12, 9, 12, 10)
         layout.setSpacing(6)

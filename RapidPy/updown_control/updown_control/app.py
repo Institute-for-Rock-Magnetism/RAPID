@@ -39,6 +39,7 @@ from rapidpy_common.glass import (  # noqa: E402
     install_glass_shell,
 )
 from rapidpy_common.ui import apply_card_shadow, apply_window_bounds_guard, load_app_icon, set_app_icon  # noqa: E402
+from rapidpy_common.widgets import ContentComboBox  # noqa: E402
 from rapidpy_common.resources import asset_directory  # noqa: E402
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore, default_safety_path
 from rapidpy_common.motor_diagnostic_safety import motor_diagnostic_operation, recover_motor_diagnostic
@@ -1170,10 +1171,10 @@ class VerticalProfileWidget(QtWidgets.QWidget):
             color = QtGui.QColor(indicator.color)
             if indicator.side == "left":
                 anchor_x = center_x - indicator.bar_half_width
-                tick_end = body_rect.left() - 10
-                max_avail = max(96.0, tick_end - panel.left() - 14.0)
+                tick_end = body_rect.left() - 8
+                max_avail = max(96.0, tick_end - panel.left() - 6.0)
                 chip_w = min(210.0, max_avail)
-                label_rect = QtCore.QRectF(max(panel.left() + 8.0, tick_end - chip_w - 6.0), label_y, chip_w, label_height)
+                label_rect = QtCore.QRectF(max(panel.left() + 4.0, tick_end - chip_w - 2.0), label_y, chip_w, label_height)
                 line_end = label_rect.right() + 2
                 text_align = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
             else:
@@ -2827,11 +2828,11 @@ class MainWindow(QtWidgets.QMainWindow):
         section_hdr.setObjectName("sectionEyebrow")
         layout.addWidget(section_hdr, 0, 0, 1, 5)
 
-        self.motor_port_combo = QtWidgets.QComboBox()
+        self.motor_port_combo = ContentComboBox()
         self.motor_port_combo.setEditable(True)
-        self.squid_port_combo = QtWidgets.QComboBox()
+        self.squid_port_combo = ContentComboBox()
         self.squid_port_combo.setEditable(True)
-        self.vacuum_port_combo = QtWidgets.QComboBox()
+        self.vacuum_port_combo = ContentComboBox()
         self.vacuum_port_combo.setEditable(True)
         self.refresh_ports_btn = QtWidgets.QPushButton("Refresh")
         self.connect_motor_btn = QtWidgets.QPushButton("Connect")
@@ -3003,7 +3004,6 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_profile_card(self, parent: QtWidgets.QVBoxLayout) -> None:
         card = QtWidgets.QFrame()
         card.setObjectName("card")
-        apply_glass_shadow(card, blur=26, offset_y=6, alpha=26)
         layout = QtWidgets.QVBoxLayout(card)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(6)
@@ -3114,6 +3114,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         for hint_lbl in (self.z_velocity_estimate, self.jog_step_estimate, self.target_raw_hint):
             hint_lbl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Minimum)
+        self.z_velocity_estimate.setMinimumHeight(40)
+        self.target_raw_hint.setMinimumHeight(40)
 
         grid = QtWidgets.QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)

@@ -331,7 +331,7 @@ QMainWindow#comPortMapperWindow QWidget#glassBackdrop QTableWidget#portTable {{
     border: 1px solid rgba(122, 2, 25, 0.18);
     border-radius: 11px;
     gridline-color: rgba(122, 2, 25, 0.10);
-    selection-background-color: rgba(253, 181, 21, 0.50);
+    selection-background-color: rgba(122, 2, 25, 0.11);
     selection-color: #261E21;
     font-size: 11px;
 }}

@@ -69,6 +69,7 @@ from rapidpy_common.ui import (
 from rapidpy_common.resources import asset_directory
 from rapidpy_common.paths import absolute_io_path
 from rapidpy_common.safety_ui import LifecycleRunner, ask_close_unverified
+from rapidpy_common.widgets import ContentComboBox
 
 
 _PLOT_AXIS_PEN = "#5F5154"
@@ -661,10 +662,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.history_view.refresh()
 
     @staticmethod
-    def _make_card(object_name: str = "card") -> QtWidgets.QFrame:
+    def _make_card(object_name: str = "card", *, shadow: bool = True) -> QtWidgets.QFrame:
         card = QtWidgets.QFrame()
         card.setObjectName(object_name)
-        apply_glass_shadow(card, blur=24.0, offset_y=6.0, alpha=26)
+        if shadow:
+            apply_glass_shadow(card, blur=24.0, offset_y=6.0, alpha=26)
         return card
 
     @staticmethod
@@ -734,13 +736,9 @@ class MainWindow(QtWidgets.QMainWindow):
         header.trailing.addWidget(self.stop_btn)
 
         # ---- Controls (Left scrollable card rail) ----
-        self.port_combo = QtWidgets.QComboBox()
+        self.port_combo = ContentComboBox()
         self.port_combo.setAccessibleName("SQUID serial COM port")
         self.port_combo.setToolTip("Serial port connected to the 2G SQUID magnetometer (1200,N,8,1)")
-        self.port_combo.setSizeAdjustPolicy(
-            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.port_combo.setMinimumContentsLength(7)
 
         self.refresh_btn = QtWidgets.QPushButton("Refresh")
         self.refresh_btn.setAccessibleName("Refresh serial ports")
@@ -760,12 +758,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.interval_spin.setAccessibleName("Sampling interval in seconds")
         self.interval_spin.setToolTip("Time between SQUID readings (0.05 to 3600.0 s)")
 
-        self.spacing_combo = QtWidgets.QComboBox()
+        self.spacing_combo = ContentComboBox()
         self.spacing_combo.addItems(["Linear", "Log"])
         self.spacing_combo.setAccessibleName("Sampling step scale")
         self.spacing_combo.setToolTip("Linear constant interval or logarithmic geometric time spacing")
 
-        self.unit_combo = QtWidgets.QComboBox()
+        self.unit_combo = ContentComboBox()
         self.unit_combo.addItems(["Volts", "Moment"])
         self.unit_combo.setAccessibleName("Display units")
         self.unit_combo.setToolTip("Plot and readout units: Volts (V) or calibrated Moment (emu)")
@@ -1041,8 +1039,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         right_layout.addWidget(hero_card)
 
-        # Plot Card (dominant central visual)
-        view_card = self._make_card()
+        # Plot Card (dominant central visual; no drop-shadow on live plot ancestor)
+        view_card = self._make_card(shadow=False)
         view_card.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Expanding,
             QtWidgets.QSizePolicy.Policy.Expanding,

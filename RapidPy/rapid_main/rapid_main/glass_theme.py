@@ -389,7 +389,7 @@ QHeaderView::section {{
 QTableWidget, QTableView {{
     alternate-background-color: rgba(248, 242, 236, 178);
     gridline-color: rgba(122, 2, 25, 26);
-    selection-background-color: rgba(253, 181, 21, 100);
+    selection-background-color: rgba(122, 2, 25, 0.11);
     selection-color: {TOKENS.ink};
 }}
 QToolTip {{
@@ -412,11 +412,19 @@ def apply_main_glass_theme(app: QtWidgets.QApplication) -> None:
 def install_glass_elevation(root: QtWidgets.QWidget) -> int:
     """Apply restrained elevation to main content cards, once per card."""
 
+    try:
+        from rapidpy_common.plots import pg
+        plot_types: tuple[type, ...] = (pg.PlotWidget, pg.GraphicsLayoutWidget)
+    except Exception:
+        plot_types = ()
+
     count = 0
     for card in root.findChildren(QtWidgets.QFrame):
         if card.objectName() not in {"card", "livePanel"}:
             continue
         if card.graphicsEffect() is not None:
+            continue
+        if plot_types and any(card.findChildren(pt) for pt in plot_types):
             continue
         shadow = QtWidgets.QGraphicsDropShadowEffect(card)
         shadow.setBlurRadius(26)

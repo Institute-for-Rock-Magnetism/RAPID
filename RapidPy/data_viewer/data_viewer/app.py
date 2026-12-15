@@ -41,6 +41,7 @@ from rapidpy_common.glass import (
 )
 from rapidpy_common.ui import apply_window_bounds_guard, load_app_icon, set_app_icon
 from rapidpy_common.resources import asset_directory
+from rapidpy_common.widgets import ContentComboBox
 
 FitBounds = tuple[tuple[str, int] | None, tuple[str, int] | None]
 _COMPACT_VIEW_WIDTH = 850
@@ -417,7 +418,7 @@ QMainWindow#dataViewerWindow QWidget#glassBackdrop QTableWidget {{
     border: 1px solid rgba(122, 2, 25, 0.15);
     border-radius: 10px;
     gridline-color: rgba(122, 2, 25, 0.08);
-    selection-background-color: rgba(253, 181, 21, 0.32);
+    selection-background-color: rgba(122, 2, 25, 0.11);
     selection-color: {GLASS.ink};
 }}
 QMainWindow#dataViewerWindow QWidget#glassBackdrop QHeaderView::section {{
@@ -725,7 +726,7 @@ class ZijderveldWidget(QtWidgets.QWidget):
             controls.setSpacing(8)
             proj_lbl = QtWidgets.QLabel("Projection")
             proj_lbl.setObjectName("fieldLabel")
-            self._projection = QtWidgets.QComboBox()
+            self._projection = ContentComboBox()
             self._projection.setAccessibleName("Zijderveld projection")
             self._projection.addItem("N–S projection", "ns")
             self._projection.addItem("E–W projection", "ew")
@@ -1084,7 +1085,7 @@ class SusceptibilityWidget(QtWidgets.QWidget):
         axis_row.setSpacing(8)
         axis_lbl = QtWidgets.QLabel("Horizontal axis")
         axis_lbl.setObjectName("fieldLabel")
-        self._axis = QtWidgets.QComboBox()
+        self._axis = ContentComboBox()
         self._axis.setAccessibleName("Susceptibility horizontal axis")
         self._axis.setToolTip("Choose measurement order, AF levels as stored in the RMG, or treatment temperature.")
         self._axis.currentIndexChanged.connect(self._refresh)
@@ -1559,7 +1560,7 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._load_demo_btn.clicked.connect(self._load_demo)
         controls.addWidget(_control_group(self._open_file_btn, self._open_magic_btn, self._load_demo_btn))
 
-        self._coord_combo = QtWidgets.QComboBox()
+        self._coord_combo = ContentComboBox()
         self._coord_combo.setAccessibleName("Coordinate system")
         self._coord_combo.addItem("Specimen", "specimen")
         self._coord_combo.addItem("Geographic", "geographic")
@@ -1573,18 +1574,16 @@ class ZijderveldWindow(QtWidgets.QMainWindow):
         self._scale_csd.toggled.connect(self._update_all)
         controls.addWidget(_control_group(self._scale_csd))
 
-        self._view_combo = QtWidgets.QComboBox()
+        self._view_combo = ContentComboBox()
         self._view_combo.setAccessibleName("Specimen plot")
         self._view_combo.addItems(["Zijderveld (2D)", "Vectors (3D)"])
         self._view_combo.currentIndexChanged.connect(self._sync_directional_stack)
         controls.addWidget(_control_group(_field_label("Plot"), self._view_combo))
 
-        self._fit_start = QtWidgets.QComboBox()
-        self._fit_end = QtWidgets.QComboBox()
+        self._fit_start = ContentComboBox()
+        self._fit_end = ContentComboBox()
         for combo, name in ((self._fit_start, "Fit start"), (self._fit_end, "Fit end")):
             combo.setAccessibleName(name)
-            combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(10)
             combo.currentTextChanged.connect(combo.setToolTip)
             combo.currentIndexChanged.connect(self._handle_fit_range_change)
         controls.addWidget(_control_group(_field_label("Fit from"), self._fit_start))
@@ -2024,7 +2023,11 @@ def _panel_card(
 ) -> QtWidgets.QFrame:
     card = QtWidgets.QFrame()
     card.setObjectName(object_name)
-    apply_glass_shadow(card, blur=24, offset_y=6, alpha=26)
+    has_live_plot = _HAS_PG and bool(
+        content.findChildren(pg.PlotWidget) or content.findChildren(pg.GraphicsLayoutWidget)
+    )
+    if not has_live_plot:
+        apply_glass_shadow(card, blur=24, offset_y=6, alpha=26)
     layout = QtWidgets.QVBoxLayout(card)
     layout.setContentsMargins(11, 8, 11, 10)
     layout.setSpacing(6)

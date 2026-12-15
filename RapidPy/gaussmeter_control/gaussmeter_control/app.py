@@ -45,6 +45,7 @@ from rapidpy_common.glass import (  # noqa: E402
 )
 from rapidpy_common.ui import apply_window_bounds_guard, load_app_icon, set_app_icon  # noqa: E402
 from rapidpy_common.resources import asset_directory  # noqa: E402
+from rapidpy_common.widgets import ContentComboBox  # noqa: E402
 
 
 _SEMANTIC_PREFIXES: dict[str, str] = {
@@ -562,7 +563,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         port_row = QtWidgets.QHBoxLayout()
         port_row.setSpacing(6)
-        self.port_combo = QtWidgets.QComboBox()
+        self.port_combo = ContentComboBox()
         self.port_combo.setEditable(True)
         self.port_combo.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
         self.port_combo.setAccessibleName("Serial COM port")
@@ -637,21 +638,21 @@ class MainWindow(QtWidgets.QMainWindow):
         grid.addWidget(self._field_label("Poll interval (ms)", self.poll_spin), 0, 0)
         grid.addWidget(self.poll_spin, 0, 1)
 
-        self.mode_combo = QtWidgets.QComboBox()
+        self.mode_combo = ContentComboBox()
         self.mode_combo.setAccessibleName("Measurement mode")
         for index, label in enumerate(MODE_LABELS):
             self.mode_combo.addItem(label, index)
         grid.addWidget(self._field_label("Measurement mode", self.mode_combo), 1, 0)
         grid.addWidget(self.mode_combo, 1, 1)
 
-        self.units_combo = QtWidgets.QComboBox()
+        self.units_combo = ContentComboBox()
         self.units_combo.setAccessibleName("Instrument units")
         for index, label in enumerate(BASE_UNIT_LABELS):
             self.units_combo.addItem(label, index)
         grid.addWidget(self._field_label("Units", self.units_combo), 2, 0)
         grid.addWidget(self.units_combo, 2, 1)
 
-        self.range_combo = QtWidgets.QComboBox()
+        self.range_combo = ContentComboBox()
         self.range_combo.setAccessibleName("Measurement range")
         for label, value in RANGE_OPTIONS:
             self.range_combo.addItem(label, value)
@@ -929,11 +930,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._plot_summary_label.setObjectName("subtitle")
         plot_header_layout.addWidget(self._plot_summary_label)
         plot_header_layout.addStretch(1)
-        self.plot_units_combo = QtWidgets.QComboBox()
+        self.plot_units_combo = ContentComboBox()
         self.plot_units_combo.setAccessibleName("Plot vertical axis units")
         for cfg in _PLOT_UNIT_CONFIGS:
             self.plot_units_combo.addItem(cfg[0])
-        self.plot_units_combo.setFixedWidth(92)
         self.plot_units_combo.setCurrentIndex(0)
         plot_header_layout.addWidget(self._field_label("Plot units", self.plot_units_combo))
         plot_header_layout.addWidget(self.plot_units_combo)
@@ -1023,7 +1023,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._status_meta_label.setObjectName("statusBarMeta")
         status_bar.addPermanentWidget(self._status_meta_label)
 
-        for card in (conn_card, settings_card, cmd_card, sampling_card, plot_card):
+        for card in (conn_card, settings_card, cmd_card, sampling_card):
             apply_glass_shadow(card, blur=24, offset_y=5, alpha=26)
         apply_glass_shadow(status_panel, blur=28, offset_y=6, alpha=32)
 

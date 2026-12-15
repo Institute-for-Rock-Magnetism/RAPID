@@ -235,6 +235,19 @@ class PortsAndTrayTests(GuiRig, unittest.TestCase):
         self.assertEqual(len(self.moves), 2)
         self.assertIn("clearance", w.warning.label.text())
 
+    def test_cross_is_centred_on_a_cup_the_stage_rests_in(self):
+        self.ready()
+        w = self.window()
+        tray, table = w.tray, self.c.station.table
+        reach = abs(self.c.station.motion.one_step) * .1
+        x, y = table.xy_target(46)
+        near = {"x": x - 1, "y": y + round(.9 * reach)}  # outside the 2% motion check
+        self.assertIsNone(self.c.station.observed_slot(near))
+        self.assertEqual(tray.point(near), tray.centers[46])
+        far = {"x": x, "y": y + round(2 * reach)}
+        self.assertIsNone(tray.display_slot(far))
+        self.assertNotEqual(tray.point(far), tray.centers[46])
+
     def test_load_preview_respects_soft_limits(self):
         self.ready()
         w = self.window()

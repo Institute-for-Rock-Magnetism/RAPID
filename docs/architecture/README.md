@@ -2,7 +2,7 @@
 
 `rapidpy.architecture.json` is the typed source of truth for the interactive
 system map published at
-<https://duserzym.github.io/RAPID/architecture.html>.
+<https://institute-for-rock-magnetism.github.io/RAPID/architecture.html>.
 
 It is rendered with [archify](https://github.com/tt-a1i/archify) (MIT), a
 standalone Node renderer: no API key, no LLM at render time. Editing the JSON

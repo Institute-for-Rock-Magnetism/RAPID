@@ -101,7 +101,7 @@ class AboutDialog(QtWidgets.QDialog):
         self._github_btn.setAccessibleName("Open RAPID repository on GitHub")
         self._github_btn.clicked.connect(
             lambda: QtGui.QDesktopServices.openUrl(
-                QtCore.QUrl("https://github.com/duserzym/RAPID")
+                QtCore.QUrl("https://github.com/Institute-for-Rock-Magnetism/RAPID")
             )
         )
         self._ok_btn = QtWidgets.QPushButton("OK")

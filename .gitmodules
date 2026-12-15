@@ -1,0 +1,57 @@
+[submodule "RapidPy/rapidpy_common"]
+	path = RapidPy/rapidpy_common
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-common.git
+[submodule "RapidPy/adwin_comms"]
+	path = RapidPy/adwin_comms
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-adwin-comms.git
+[submodule "RapidPy/af_clip_test"]
+	path = RapidPy/af_clip_test
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-af-clip-test.git
+[submodule "RapidPy/af_tuner"]
+	path = RapidPy/af_tuner
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-af-tuner.git
+[submodule "RapidPy/changer_xy_control"]
+	path = RapidPy/changer_xy_control
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-changer-xy-control.git
+[submodule "RapidPy/data_viewer"]
+	path = RapidPy/data_viewer
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-data-viewer.git
+[submodule "RapidPy/dc_motor_control"]
+	path = RapidPy/dc_motor_control
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-dc-motor-control.git
+[submodule "RapidPy/manual_measurement_harness"]
+	path = RapidPy/manual_measurement_harness
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-manual-measurement-harness.git
+[submodule "RapidPy/sample_prep_queue_builder"]
+	path = RapidPy/sample_prep_queue_builder
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-sample-prep-queue-builder.git
+[submodule "RapidPy/susceptibility_meter"]
+	path = RapidPy/susceptibility_meter
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-susceptibility-meter.git
+[submodule "RapidPy/system_shell"]
+	path = RapidPy/system_shell
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-system-shell.git
+[submodule "RapidPy/usb234_output_test"]
+	path = RapidPy/usb234_output_test
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-usb234-output-test.git
+[submodule "RapidPy/vrm_logger"]
+	path = RapidPy/vrm_logger
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-vrm-logger.git
+[submodule "RapidPy/xyz_control"]
+	path = RapidPy/xyz_control
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control.git
+[submodule "RapidPy/com_port_mapper"]
+	path = RapidPy/com_port_mapper
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-com-port-mapper.git
+[submodule "RapidPy/gaussmeter_control"]
+	path = RapidPy/gaussmeter_control
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-gaussmeter-control.git
+[submodule "RapidPy/settings_editor"]
+	path = RapidPy/settings_editor
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-settings-editor.git
+[submodule "RapidPy/updown_control"]
+	path = RapidPy/updown_control
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-updown-control.git
+[submodule "RapidPy/webcam_viewer"]
+	path = RapidPy/webcam_viewer
+	url = https://github.com/Institute-for-Rock-Magnetism/rapidpy-webcam-viewer.git

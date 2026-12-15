@@ -1,6 +1,6 @@
 # RAPID update releases
 
-RAPID Main and RapidPy VRM Logger share the release feed for `duserzym/RAPID`.
+RAPID Main and RapidPy VRM Logger share the release feed for `Institute-for-Rock-Magnetism/RAPID`.
 Station installs use the versioned Windows installer and only check for updates.
 Only RAPID Main can install an update to the portable `RapidPyMain` folder.
 Source checkouts check only when you click **Check now** and link to the GitHub

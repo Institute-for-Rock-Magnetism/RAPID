@@ -31,7 +31,7 @@ from rapidpy_common.updates import InstrumentUpdater, add_update_button, update_
 from vrm_logger.updates import busy_reason as vrm_busy_reason
 
 RAPIDPY = Path(__file__).resolve().parents[2]
-ARCHIVE_URL = "https://github.com/duserzym/RAPID/releases/download/v9.0.0/test.zip"
+ARCHIVE_URL = "https://github.com/Institute-for-Rock-Magnetism/RAPID/releases/download/v9.0.0/test.zip"
 
 
 class UpdateTests(unittest.TestCase):
@@ -139,7 +139,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(rapid_main.__version__, rapidpy_common.__version__)
         main, vrm = update_config(), update_config(vrm=True)
         self.assertEqual((main.app_name, vrm.app_name), ("RAPID", "RapidPy VRM Logger"))
-        self.assertEqual(main.repo, "duserzym/RAPID")
+        self.assertEqual(main.repo, "Institute-for-Rock-Magnetism/RAPID")
         self.assertEqual(main.feed_url, vrm.feed_url)
         self.assertEqual(main.pubkey, vrm.pubkey)
         self.assertNotEqual(main.settings_app, vrm.settings_app)
@@ -268,6 +268,20 @@ class UpdateTests(unittest.TestCase):
         self.wait_for_workers(updater)
         self.assertEqual(updater.state.info.version, "9.0.0")
         self.assertEqual(button_view(updater.state, updater.version).action, "page")
+
+    def test_module_has_its_own_version_and_feed(self):
+        import xyz_control
+        config = update_config(app="xyz_control", app_name="RapidPy XYZ Control",
+                               repo="Institute-for-Rock-Magnetism/rapidpy-xyz-control")
+        self.assertEqual(config.feed_url, "https://github.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control"
+                                          "/releases/latest/download/latest.json")
+        self.assertEqual(config.settings_app, "RapidPy-xyz_control")
+        with patch.object(QtCore, "QSettings", return_value=self.settings):
+            updater = add_update_button(self.window, config, busy_reason=self.check_gate,
+                                        version=xyz_control.__version__)
+        self.addCleanup(updater.shutdown)
+        self.assertEqual(updater.version, xyz_control.__version__)
+        self.assertIsNone(updater.root)  # check only
 
     def test_button_is_added_to_status_bar(self):
         with patch.object(QtCore, "QSettings", return_value=self.settings):

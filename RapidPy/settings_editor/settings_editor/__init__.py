@@ -1,1 +1,0 @@
-"""RapidPy settings editor package."""

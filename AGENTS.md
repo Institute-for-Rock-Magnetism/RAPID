@@ -2,11 +2,19 @@
 
 ## Keep the public RAPID website current
 
-- Update [the RAPID website](https://duserzym.github.io/RAPID/) when code reaches a public or operator-facing milestone. Examples include a new app or diagnostic, an important workflow change, newly supported hardware, a change in migration readiness, or a release that changes how users install or run RAPID.
+- Update [the RAPID website](https://institute-for-rock-magnetism.github.io/RAPID/) when code reaches a public or operator-facing milestone. Examples include a new app or diagnostic, an important workflow change, newly supported hardware, a change in migration readiness, or a release that changes how users install or run RAPID.
 - Edit the deployed source under `docs/site/` in the same change as the milestone. If the code is already merged, make a follow-up website commit. Update the affected app page in `docs/site/apps/index.html` and the homepage in `docs/site/index.html` when it introduces an app or changes a public project milestone.
 - Describe what users can do, how to launch it, and any relevant hardware or installation requirements. Cite the source, documentation, or public release. Label bench, pilot, and released capabilities according to verified status. Use current screenshots only when they help explain the change.
 - Check the affected page routes, links, and assets before pushing. The existing [Pages workflow](.github/workflows/pages.yml) deploys changes to `docs/site/` from `main`. After publication, verify the updated page at the public URL and record that URL in the milestone handoff.
 - Keep routine refactors and internal-only fixes in the code history unless they change operator instructions or public status.
+
+## Module repositories
+
+- RAPID (this repository, `Institute-for-Rock-Magnetism/RAPID`) is the integrated app. Every other RapidPy module, including the shared backend `rapidpy_common`, is its own repository under `Institute-for-Rock-Magnetism`, pinned here as a git submodule at its old path `RapidPy/<module>`. The map, release rules and remaining coupling are in [docs/MODULE_REPOS.md](docs/MODULE_REPOS.md).
+- Clone with `--recurse-submodules`; after a pull run `git submodule update --init --recursive`.
+- Change a module inside `RapidPy/<module>`: commit and push there first, then commit the new pointer in RAPID and push. Never leave RAPID pointing at a module commit that is not on that module's `origin/main`.
+- Each module keeps its own version (`<package>.__version__`) and tags `vX.Y.Z` in its own repository. RAPID releases are suite releases that list the pinned module versions. Label each release bench-verified, pilot or released by its verified status.
+- Integration tests stay in `RapidPy/rapid_main/tests` and run from RAPID with `tools/test_rapid_main.py`.
 
 ## Install compiled apps on the station after every build
 

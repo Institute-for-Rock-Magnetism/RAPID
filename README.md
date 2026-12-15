@@ -20,22 +20,30 @@ operator workflow, and the remaining VB6 replacement gates.
 
 RapidPy is now beyond the initial three-app milestone. The repository currently contains seven released modules, additional in-progress migration panels, and bench or support utilities, with public app pages under the GitHub Pages site and a shared Windows pilot suite under `dist/RapidPy/`.
 
-- **Website overview:** https://duserzym.github.io/RAPID/
-- **Interactive system map:** https://duserzym.github.io/RAPID/architecture.html
-- **App pages:** https://duserzym.github.io/RAPID/apps/index.html
+- **Website overview:** https://institute-for-rock-magnetism.github.io/RAPID/
+- **Interactive system map:** https://institute-for-rock-magnetism.github.io/RAPID/architecture.html
+- **App pages:** https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html
 - **Manual index:** [docs/compiled-apps-manual-index.md](docs/compiled-apps-manual-index.md)
+
+### Module repositories
+
+RAPID is the integrated app. Each module under `RapidPy/` is its own repository
+under [Institute-for-Rock-Magnetism](https://github.com/Institute-for-Rock-Magnetism)
+with its own releases, pinned here as a git submodule. Clone with
+`git clone --recurse-submodules https://github.com/Institute-for-Rock-Magnetism/RAPID.git`.
+See [docs/MODULE_REPOS.md](docs/MODULE_REPOS.md).
 
 ### Module Snapshot
 
 | App | Status | Module | Current packaging | Documentation |
 |---|---|---|---|---|
-| Gaussmeter Control | Released | `RapidPy/gaussmeter_control` | `dist/RapidPy_Gaussmeter.exe` | [Manual](docs/gaussmeter-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#gaussmeter-control) |
-| VRM Decay Logger | Released | `RapidPy/vrm_logger` | `dist/RapidPyVRM.exe` | [Manual](docs/vrm-logger-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#vrm-decay-logger) |
-| ADwin Communications Tester | Released | `RapidPy/adwin_comms` | `dist/RapidPyADWin.exe` | [Manual](docs/adwin-comms-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#adwin-comms) |
-| COM Port Mapper | Released | `RapidPy/com_port_mapper` | `dist/RapidPyCOMMapper.exe` | [README](RapidPy/com_port_mapper/README.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#com-port-mapper) |
-| XYZ Control | Bench-untested | `RapidPy/xyz_control` | `dist/RapidPy/RapidPyXYZ.exe` | [Manual](docs/xyz-control-user-manual.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#xyz-control) |
-| RapidPy DataViewer | Released utility | `RapidPy/data_viewer` | Source launcher today | [App page](https://duserzym.github.io/RAPID/apps/index.html#data-viewer) |
-| AF Tuner | In progress | `RapidPy/af_tuner` | `dist/RapidPyAFTuner.exe` | [README](RapidPy/af_tuner/README.md) · [App page](https://duserzym.github.io/RAPID/apps/index.html#af-tuner) |
+| Gaussmeter Control | Released | `RapidPy/gaussmeter_control` | `dist/RapidPy_Gaussmeter.exe` | [Manual](docs/gaussmeter-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#gaussmeter-control) |
+| VRM Decay Logger | Released | `RapidPy/vrm_logger` | `dist/RapidPyVRM.exe` | [Manual](docs/vrm-logger-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#vrm-decay-logger) |
+| ADwin Communications Tester | Released | `RapidPy/adwin_comms` | `dist/RapidPyADWin.exe` | [Manual](docs/adwin-comms-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#adwin-comms) |
+| COM Port Mapper | Released | `RapidPy/com_port_mapper` | `dist/RapidPyCOMMapper.exe` | [README](RapidPy/com_port_mapper/README.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#com-port-mapper) |
+| XYZ Control | Bench pilot · XY verified (v4.1.0) | `RapidPy/xyz_control` | `dist/RapidPy/RapidPyXYZ.exe` | [Manual](docs/xyz-control-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#xyz-control) |
+| RapidPy DataViewer | Released utility | `RapidPy/data_viewer` | Source launcher today | [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#data-viewer) |
+| AF Tuner | In progress | `RapidPy/af_tuner` | `dist/RapidPyAFTuner.exe` | [README](RapidPy/af_tuner/README.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#af-tuner) |
 | RAPID v4 System Shell | In progress | `RapidPy/system_shell` | `dist/RapidPySystemShell.exe` | [README](RapidPy/system_shell/README.md) |
 | DC Motor Control | Migration / bench | `RapidPy/dc_motor_control` | `dist/RapidPyDCMotors.exe` | [README](RapidPy/dc_motor_control/README.md) |
 | AF Clip Test | Bench utility | `RapidPy/af_clip_test` | `dist/RapidPyAFClipTest.exe` | [README](RapidPy/af_clip_test/README.md) |
@@ -56,16 +64,16 @@ RapidPy is now beyond the initial three-app milestone. The repository currently 
 
 ## Architecture
 
-[![RapidPy architecture: operator shell and panels feed a queue compiler and measurement worker; a bracketed acquisition, flux-count guard, and holder correction sit inside the P0 integrity gates and publish through a bundle transaction; fail-closed hardware contracts reach the SQUID, sample changer, AF demagnetiser, and vacuum system.](docs/site/images/rapidpy-architecture.png)](https://duserzym.github.io/RAPID/architecture.html)
+[![RapidPy architecture: operator shell and panels feed a queue compiler and measurement worker; a bracketed acquisition, flux-count guard, and holder correction sit inside the P0 integrity gates and publish through a bundle transaction; fail-closed hardware contracts reach the SQUID, sample changer, AF demagnetiser, and vacuum system.](docs/site/images/rapidpy-architecture.png)](https://institute-for-rock-magnetism.github.io/RAPID/architecture.html)
 
-**[Open the interactive system map ↗](https://duserzym.github.io/RAPID/architecture.html)** — pan, zoom, hover any box for its source files, or step through four guided views:
+**[Open the interactive system map ↗](https://institute-for-rock-magnetism.github.io/RAPID/architecture.html)** — pan, zoom, hover any box for its source files, or step through four guided views:
 
 | View | What it shows |
 |---|---|
-| [01 · Measurement block path](https://duserzym.github.io/RAPID/architecture.html#view=measurement-path) | One specimen from the sequence panel to a published, provenance-stamped output bundle |
-| [02 · Flux-count rejection](https://duserzym.github.io/RAPID/architecture.html#view=flux-rejection) | A one-count step between the bracketing zeros is rejected; the holder correction never moves |
-| [03 · Fail-closed hardware mode](https://duserzym.github.io/RAPID/architecture.html#view=fail-closed) | A missing driver, port, adapter, or calibration blocks preflight instead of becoming a simulator |
-| [04 · Evidence and replay](https://duserzym.github.io/RAPID/architecture.html#view=evidence) | Recorded blocks replay through the same guard, and only a complete run is ever published |
+| [01 · Measurement block path](https://institute-for-rock-magnetism.github.io/RAPID/architecture.html#view=measurement-path) | One specimen from the sequence panel to a published, provenance-stamped output bundle |
+| [02 · Flux-count rejection](https://institute-for-rock-magnetism.github.io/RAPID/architecture.html#view=flux-rejection) | A one-count step between the bracketing zeros is rejected; the holder correction never moves |
+| [03 · Fail-closed hardware mode](https://institute-for-rock-magnetism.github.io/RAPID/architecture.html#view=fail-closed) | A missing driver, port, adapter, or calibration blocks preflight instead of becoming a simulator |
+| [04 · Evidence and replay](https://institute-for-rock-magnetism.github.io/RAPID/architecture.html#view=evidence) | Recorded blocks replay through the same guard, and only a complete run is ever published |
 
 Reading it left to right: the **operator shell** drives a **workflow engine**, which runs the
 **measurement core** — a bracketed acquisition (zero, four orientations, zero), a flux-count

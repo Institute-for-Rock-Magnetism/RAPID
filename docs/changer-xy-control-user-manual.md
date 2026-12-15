@@ -4,7 +4,7 @@
 
 This manual covers the original Python replacement for the RAPID X/Y sample changer panel. The app follows the VB6 changer behavior closely, but exposes the machine state in a more operator-friendly way with live switch readback, editable cup positions, snapshot-backed settings save, and raw-velocity helper text translated into estimated cm/s.
 
-![RAPID changer tray overview](https://raw.githubusercontent.com/duserzym/RAPID/main/resources/x-y_stage.png)
+![RAPID changer tray overview](https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/RAPID/main/resources/x-y_stage.png)
 
 The published website currently uses the high-resolution tray photograph above as the visual reference for this app page. It matches the physical geometry the Python changer UI is built around and avoids shipping a broken image link while published UI screenshots are still being captured.
 

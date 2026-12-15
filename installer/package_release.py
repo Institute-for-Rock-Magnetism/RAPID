@@ -58,7 +58,7 @@ def main(argv=None) -> int:
                     output.write(file, Path("RapidPyMain") / file.relative_to(bundle))
         if args.sign_with:
             build_feed(
-                repo="duserzym/RAPID", version=__version__, notes_file=args.notes_file,
+                repo="Institute-for-Rock-Magnetism/RAPID", version=__version__, notes_file=args.notes_file,
                 archives={"windows-x86_64": archive}, pubkey_file=args.pubkey_file,
                 out=stage / "latest.json", sign_with=args.sign_with,
             )

@@ -1,1 +1,0 @@
-"""RapidPy VRM logger package."""

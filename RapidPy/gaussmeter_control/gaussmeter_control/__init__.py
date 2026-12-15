@@ -1,1 +1,0 @@
-"""RapidPy gaussmeter control app."""

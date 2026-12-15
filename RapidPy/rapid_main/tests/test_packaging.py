@@ -86,6 +86,9 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("rapid_main_assets", packages)
         self.assertIn("rapidpy_common", packages)
         self.assertIn("usb234_output_test", packages)
+        common = pyproject.parent / "rapidpy_common"
+        shared = {f"rapidpy_common.{path.parent.name}" for path in common.glob("*/__init__.py")}
+        self.assertEqual(shared - set(packages), {"rapidpy_common.tests"})
 
     def test_startup_report_finds_required_modules_and_packaged_icon(self) -> None:
         report = collect_startup_environment(optional_modules=())

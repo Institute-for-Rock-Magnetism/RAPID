@@ -14,7 +14,7 @@
 - Clone with `--recurse-submodules`; after a pull run `git submodule update --init --recursive`.
 - Change a module inside `RapidPy/<module>`: commit and push there first, then commit the new pointer in RAPID and push. Never leave RAPID pointing at a module commit that is not on that module's `origin/main`.
 - Each module keeps its own version (`<package>.__version__`) and tags `vX.Y.Z` in its own repository. RAPID releases are suite releases that list the pinned module versions. Label each release bench-verified, pilot or released by its verified status.
-- Integration tests stay in `RapidPy/rapid_main/tests` and run from RAPID with `tools/test_rapid_main.py`.
+- Modules never import `rapid_main`; shared code belongs in `rapidpy_common`. Each module's tests live in `RapidPy/<module>/tests`, integration tests in `RapidPy/rapid_main/tests`. Run all of them from RAPID with `tools/test_rapid_main.py`, or one module with `--suite <module>`.
 
 ## Install compiled apps on the station after every build
 

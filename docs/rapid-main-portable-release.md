@@ -407,7 +407,6 @@ and PyInstaller. The default build interpreter is the repository `.venv`:
 ```powershell
 .\installer\build_rapid_main.ps1
 .\.venv\Scripts\python.exe tools\test_rapid_main.py
-.\.venv\Scripts\python.exe tools\test_rapid_main.py --suite data_viewer
 ```
 
 The build packages a newly staged installation wheel, including metadata,

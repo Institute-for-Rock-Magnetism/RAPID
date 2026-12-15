@@ -133,7 +133,7 @@ and are not referenced by the provenance index or the published outputs.
 | Acquisition hook | `rapid_main/acquisition.py` (`motion_capture=` on `BracketedAcquisitionService`) |
 | Settings | `SquidConfig.stream_*`, `SquidConfig.motion_capture_*` |
 | UI | `rapid_main/dialogs/squid_comm.py`, `rapid_main/dialogs/squid_stream.py` |
-| Tests | `rapid_main/tests/test_squid_stream.py`, `test_signal_analysis.py`, `test_motion_capture.py`, `test_squid_stream_dialog.py` |
+| Tests | `updown_control/tests/test_squid_stream.py`, `rapidpy_common/tests/test_signal_analysis.py`, `rapid_main/tests/test_motion_capture.py`, `rapid_main/tests/test_squid_stream_dialog.py` |
 
 ## Validation plan (bench)
 

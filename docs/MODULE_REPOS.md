@@ -11,7 +11,7 @@ the U-Pb lab suite (`upblab` pins its modules; RAPID pins its modules too).
 | Path in RAPID | Repository | Role |
 | --- | --- | --- |
 | (this repository) | [RAPID](https://github.com/Institute-for-Rock-Magnetism/RAPID) | Integrated app: RAPID Main (`RapidPy/rapid_main`), the suite build and station installer, integration tests, VB6 reference, website |
-| `RapidPy/rapidpy_common` | [rapidpy-common](https://github.com/Institute-for-Rock-Magnetism/rapidpy-common) | Shared backend: hardware transports, SilverMax/serial helpers, glass theme, updater |
+| `RapidPy/rapidpy_common` | [rapidpy-common](https://github.com/Institute-for-Rock-Magnetism/rapidpy-common) | Shared backend: hardware transports, SilverMax/serial helpers, station config, data model, file readers and writers, instrument twin, glass theme, updater |
 | `RapidPy/xyz_control` | [rapidpy-xyz-control](https://github.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control) | XYZ Control |
 | `RapidPy/adwin_comms` | [rapidpy-adwin-comms](https://github.com/Institute-for-Rock-Magnetism/rapidpy-adwin-comms) | ADwin Communications Tester |
 | `RapidPy/af_clip_test` | [rapidpy-af-clip-test](https://github.com/Institute-for-Rock-Magnetism/rapidpy-af-clip-test) | AF Clip Test |
@@ -57,8 +57,7 @@ git submodule update --init --recursive
 
 1. Change the code inside `RapidPy/<module>` (that folder is the module's own
    repository), commit there and push to the module's `main`.
-2. Run the integration tests from RAPID: `tools/test_rapid_main.py`. The tests
-   still live in `RapidPy/rapid_main/tests` and cover every module.
+2. Run that module's tests, then everything, from RAPID (see [Tests](#tests)).
 3. In RAPID, commit the new submodule pointer (`git add RapidPy/<module>`) and
    push. Build and install as before.
 
@@ -74,17 +73,63 @@ git submodule update --init --recursive
 - Installs on the station stay check-only. Only `tools/install_windows_apps.ps1`
   switches the installed version.
 
-## Still coupled (follow-up work)
+## Dependencies between modules
 
-Some modules import RAPID Main code, so they build and test only inside the
-RAPID workspace for now:
+Dependencies point one way: RAPID Main uses the modules, and every module uses
+`rapidpy_common`. No module imports RAPID Main when it loads.
+`RapidPy/rapid_main/tests/test_module_independence.py` imports every file of
+every module with `rapid_main` blocked and fails if that changes.
 
-- XYZ Control uses the twin model and cutaway, config and queue station code
-  from `rapid_main`.
-- DataViewer, Manual Measurement Harness and Sample Prep Queue Builder use
-  RAPID Main data model, readers and the queue compiler. RAPID Main imports
-  DataViewer back.
+Some modules also use a sibling module. Clone it next to them:
 
-Moving that shared code (twin, config, data model, readers) into
-`rapidpy-common`, and the per-module tests out of `rapid_main/tests` into each
-module, makes those modules standalone.
+| Module | Also needs |
+| --- | --- |
+| XYZ Control | Changer XY, DC Motor Control |
+| Changer XY | DC Motor Control |
+| COM Port Mapper | Susceptibility Meter |
+| Manual Measurement Harness | RAPID Main, only to start a run |
+
+The Manual Measurement Harness exists to exercise RAPID Main's measurement
+worker. It opens without RAPID Main and shows a message if a run is started
+without it.
+
+### Shared code that moved out of RAPID Main
+
+This code moved to `rapidpy_common` on 2026-12-15. Change it there:
+
+| Old name | New name |
+| --- | --- |
+| `rapid_main.twin` | `rapidpy_common.twin` |
+| `rapid_main.panels.twin_cutaway`, `rapid_main.panels.twin_presenter` | `rapidpy_common.twin_cutaway`, `rapidpy_common.twin_presenter` |
+| `rapid_main.config`, `holder_model`, `magnetometer` | `rapidpy_common.config`, `holder_model`, `magnetometer` |
+| `rapid_main.data_model`, `geometry`, `analysis`, `specimen_paths`, `thermal`, `treatment_labels` | the same names in `rapidpy_common` |
+| `rapid_main.io` readers, writers and bundles: `bundle_history`, `bundle_publication`, `cit_sam`, `magic_method_codes`, `magic_specimen_writer`, `magic_writer`, `measurement_bundle`, `rmg_reader`, `rmg_writer`, `sam_reader`, `specimen_reader`, `specimen_writer` | the same names in `rapidpy_common.io` |
+| `rapid_main.queue_compiler`, `queue_station`, `glass_theme`, `communication_log`, `dac`, `susceptibility_transport` | the same names in `rapidpy_common` |
+| `rapid_main.hardware_contracts._build_motor_controller_config` | `rapidpy_common.motor_config.build_motor_controller_config` |
+
+The old names still work. Each is an alias of the same module object, so classes
+are identical under both names. New code should use the new names.
+
+## Tests
+
+Each module keeps its own tests in `RapidPy/<module>/tests`. Tests that cover
+RAPID Main, or several modules together, stay in `RapidPy/rapid_main/tests`.
+Fakes shared by several modules are in `rapidpy_common/tests`.
+
+```powershell
+.\.venv\Scripts\python.exe tools\test_rapid_main.py
+```
+
+```powershell
+.\.venv\Scripts\python.exe tools\test_rapid_main.py --suite xyz_control
+```
+
+The first command runs every suite, each in its own process. Module suites run
+without RAPID Main on the path. `--pattern test_x.py` finds a file in any suite.
+
+Use this runner on the station PC. It blocks hardware access and redirects the
+settings, and a plain `python -m unittest` does neither. Some older VRM Logger
+tests are written for pytest; the runner lists them as not run.
+
+Modules have no build files of their own. The suite wheel and the installed apps
+are still built from RAPID.

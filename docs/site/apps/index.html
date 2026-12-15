@@ -468,6 +468,7 @@
           <h3>Run from source</h3>
           <pre id="launch-command"></pre>
           <p id="suite-install">For the Windows pilot, run <code>tools\build_and_install_all.ps1</code> from a checkout, then open the app from Start under RapidPy. The <a href="https://github.com/Institute-for-Rock-Magnetism/RAPID/blob/main/installer/README.md">suite installer</a> updates the shared runtime for new launches while open apps keep their version. See the operator notes for hardware requirements.</p>
+          <p id="check-for-updates"><strong>Check for updates:</strong> every installed app shows its version beside two arrows, at the bottom right or in the header. Click it to compare your version with the latest release and open its download page. Apps also check shortly after they open and every 6 hours. A dot means a new version is out. The station installer installs it.</p>
         </article>
         <article class="content-card">
           <h3>Operator notes</h3>
@@ -607,7 +608,7 @@
           ["Module", "RapidPy/usb234_output_test"],
           ["Backend", "MCC Universal Library on Windows"],
           ["Outputs", "DIO0–DIO7 and AOUT0–AOUT1"],
-          ["Release", "v4.1.1 · own repository and release track"]
+          ["Release", "v4.1.2 · own repository and release track"]
         ],
         description: [
           "Each digital row provides Low, High, and Off. AOUT0 accepts 0.000–1.000 V, and AOUT1 provides 0.50 V and 1.00 V presets.",
@@ -763,7 +764,7 @@
           ["Start menu", "RapidPy XYZ Control"],
           ["Hardware", "QuickSilver controllers for enabled axes"],
           ["Setup", "XYZ Ports and local calibration · RAPID motor map optional"],
-          ["Release", "v4.1.1 · own repository and release track"]
+          ["Release", "v4.1.2 · own repository and release track"]
         ],
         description: [
           "On first launch XYZ imports saved Changer XY and Up/Down settings into its own file. Review COM ports and addresses in Ports, then click a cup on the familiar 100-cup map or drag the lift to preview a target before choosing Move.",
@@ -775,7 +776,6 @@
         notes: [
           "<strong>Bench pilot.</strong> On 15 December 2026 the operator confirmed XY homing and cup-to-cup moves on the RAPID station with the installed app. Z lift, LOAD, the rotator and STOP ALL still need bench confirmation. Tests also use fake motors and offscreen Qt.",
           "The Z lift tab has a full-width Home Z button. Dragging near the top snaps to Home, and no Z target can go above home. The lift moves at 5 cm/s unless you save another speed.",
-          "Choose <strong>Check for updates</strong> in the status bar to see the latest XYZ release. The station installer still installs new versions.",
           "The app starts disconnected and disarmed. RAPID’s No-Comm switch does not prevent XYZ from connecting to enabled motors. Double-clicking a cup commits the move when armed.",
           "Interlocks require fresh, stationary readings and valid references. XY travel needs the lift at the top with its switch active. Lowering requires homed XY aligned with one calibrated slot or hole.",
           "<strong>STOP ALL</strong> disarms motion and requests a halt on every connected motor. Verify standstill before resuming. Re-arm and re-home after stopping.",

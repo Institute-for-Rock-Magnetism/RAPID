@@ -1,11 +1,50 @@
-# RAPID update releases
+# RAPID and module update releases
 
-RAPID Main and RapidPy VRM Logger share the release feed for `Institute-for-Rock-Magnetism/RAPID`.
-Station installs use the versioned Windows installer and only check for updates.
-Only RAPID Main can install an update to the portable `RapidPyMain` folder.
-Source checkouts check only when you click **Check now** and link to the GitHub
-release page. The standalone VRM Logger and VRM inside the portable bundle
-also offer manual checks and the release link.
+Every installed app has a **Check for updates** button that shows the running
+version beside two arrows, as in the U-Pb apps. It is at the bottom right of the
+window. The USB-234 tester, the Susceptibility Meter and the COM Port Mapper's
+tray window have it in the window itself.
+
+- A click checks now and opens the result, with a link to the download page.
+- Installed apps also check 8 seconds after opening and every 6 hours. A dot
+  marks a new version. Source checkouts check only when you click.
+- The check is one request for `latest.json` on GitHub.
+- RAPID Main reads the releases of `Institute-for-Rock-Magnetism/RAPID`. Every
+  other app reads the releases of its own repository.
+
+Apps on the station only check. `tools/install_windows_apps.ps1` switches the
+installed version. Until a signing key exists, the portable copy also only
+checks. With one, only RAPID Main can install an update, and only to the
+portable `RapidPyMain` folder.
+
+## Adding the button to an app
+
+Set `__version__` in the app's package and call the shared helper in `main()`
+after `show()`:
+
+```python
+from rapidpy_common.updates import start_module_updates
+from . import __version__
+
+start_module_updates(window, "af_tuner", "RapidPy AF Tuner", __version__)
+```
+
+Pass `layout=` for a window without a status bar.
+`RapidPy/rapid_main/tests/test_update_buttons.py` starts every app and fails if
+its button is missing, hidden or reads the wrong feed.
+
+## Module releases
+
+1. Raise `__version__` in the module, push it, then build the suite in RAPID.
+2. Write the feed. The URL is the suite download that contains the module.
+
+   ```powershell
+   python installer/write_check_feed.py --version 4.1.1 --notes-file notes.md --url https://github.com/Institute-for-Rock-Magnetism/RAPID/releases/download/v4.1.1/RapidPy-4.1.1-windows-x64.zip --out latest.json
+   ```
+
+3. Publish `v<version>` in the module's repository with `latest.json` attached.
+   State the verified status in the title or notes. A pre-release is invisible to
+   the button.
 
 ## Signing key
 

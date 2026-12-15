@@ -64,9 +64,12 @@ git submodule update --init --recursive
 ## Releases
 
 - Each module has its own semantic version and tags `vX.Y.Z` in its own
-  repository. An app with an update check reads its own version
-  (`<package>.__version__`) and its own feed,
+  repository. Every installed app has a Check for updates button that reads its
+  own version (`<package>.__version__`) and its own feed,
   `https://github.com/Institute-for-Rock-Magnetism/<repo>/releases/latest/download/latest.json`.
+  Attach `latest.json` to every app release and don't mark it as a pre-release,
+  or the button reports that nothing has been published. See
+  [rapid-updates.md](rapid-updates.md#module-releases).
 - RAPID's releases are suite releases: the integrated app plus the pinned
   module versions, listed in the release notes.
 - Label every release by verified status: bench-verified, pilot, or released.

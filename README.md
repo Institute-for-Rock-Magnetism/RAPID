@@ -33,6 +33,9 @@ with its own releases, pinned here as a git submodule. Clone with
 `git clone --recurse-submodules https://github.com/Institute-for-Rock-Magnetism/RAPID.git`.
 See [docs/MODULE_REPOS.md](docs/MODULE_REPOS.md).
 
+Every installed app shows its version beside two arrows. Click it to check that
+module's releases. See [docs/rapid-updates.md](docs/rapid-updates.md).
+
 ### Module Snapshot
 
 | App | Status | Module | Current packaging | Documentation |
@@ -41,7 +44,7 @@ See [docs/MODULE_REPOS.md](docs/MODULE_REPOS.md).
 | VRM Decay Logger | Released | `RapidPy/vrm_logger` | `dist/RapidPyVRM.exe` | [Manual](docs/vrm-logger-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#vrm-decay-logger) |
 | ADwin Communications Tester | Released | `RapidPy/adwin_comms` | `dist/RapidPyADWin.exe` | [Manual](docs/adwin-comms-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#adwin-comms) |
 | COM Port Mapper | Released | `RapidPy/com_port_mapper` | `dist/RapidPyCOMMapper.exe` | [README](RapidPy/com_port_mapper/README.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#com-port-mapper) |
-| XYZ Control | Bench pilot · XY verified (v4.1.1) | `RapidPy/xyz_control` | `dist/RapidPy/RapidPyXYZ.exe` | [Manual](docs/xyz-control-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#xyz-control) |
+| XYZ Control | Bench pilot · XY verified (v4.1.2) | `RapidPy/xyz_control` | `dist/RapidPy/RapidPyXYZ.exe` | [Manual](docs/xyz-control-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#xyz-control) |
 | RapidPy DataViewer | Released utility | `RapidPy/data_viewer` | Source launcher today | [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#data-viewer) |
 | AF Tuner | In progress | `RapidPy/af_tuner` | `dist/RapidPyAFTuner.exe` | [README](RapidPy/af_tuner/README.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#af-tuner) |
 | RAPID v4 System Shell | In progress | `RapidPy/system_shell` | `dist/RapidPySystemShell.exe` | [README](RapidPy/system_shell/README.md) |

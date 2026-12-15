@@ -133,14 +133,14 @@ class UpdateTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((folder / name).read_bytes()).hexdigest(), expected)
 
-    def test_version_and_shared_feed(self):
+    def test_version_and_feeds(self):
         project = tomllib.loads((RAPIDPY / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(rapidpy_common.__version__, project["project"]["version"])
         self.assertEqual(rapid_main.__version__, rapidpy_common.__version__)
-        main, vrm = update_config(), update_config(vrm=True)
-        self.assertEqual((main.app_name, vrm.app_name), ("RAPID", "RapidPy VRM Logger"))
+        main, vrm = update_config(), update_config("vrm_logger", "RapidPy VRM Decay Logger")
+        self.assertEqual((main.app_name, vrm.app_name), ("RAPID", "RapidPy VRM Decay Logger"))
         self.assertEqual(main.repo, "Institute-for-Rock-Magnetism/RAPID")
-        self.assertEqual(main.feed_url, vrm.feed_url)
+        self.assertEqual(vrm.repo, "Institute-for-Rock-Magnetism/rapidpy-vrm-logger")
         self.assertEqual(main.pubkey, vrm.pubkey)
         self.assertNotEqual(main.settings_app, vrm.settings_app)
 
@@ -269,10 +269,79 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(updater.state.info.version, "9.0.0")
         self.assertEqual(button_view(updater.state, updater.version).action, "page")
 
+    def check_only(self, version, *, opener=None):
+        """As built today: no signing key, so the app can check but never install."""
+        config = update_config("xyz_control", "RapidPy XYZ Control")
+        self.assertEqual(config.pubkey, "")
+        feed = json.dumps({"version": "4.2.0", "notes": "New notes",
+                           "platforms": {platform_key(): {"url": ARCHIVE_URL, "signature": ""}}}).encode()
+
+        def open_feed(request, *, timeout):
+            self.assertEqual(request.full_url, config.feed_url)
+            response = io.BytesIO(feed)
+            response.headers = {"Content-Length": str(len(feed))}
+            return response
+
+        updater = InstrumentUpdater(config, version, self.window, settings=self.settings, runner=self.commands.append,
+                                    busy_reason=self.check_gate, opener=opener or open_feed, show_progress=False)
+        self.addCleanup(updater.shutdown)
+        return updater
+
+    def test_unsigned_build_reports_the_real_result(self):
+        for version, status, text in (("4.2.0", "none", "Up to date (v4.2.0)"),
+                                      ("4.1.1", "available", "Update available: v4.2.0\nCurrent version: v4.1.1")):
+            with self.subTest(version=version):
+                updater = self.check_only(version)
+                updater.check(manual=True)
+                self.wait_for_workers(updater)
+                view = button_view(updater.state, version, updater.auto_download)
+                self.assertEqual((updater.state.status, view.text), (status, text))
+                self.assertEqual(view.badge, status == "available")
+
+    def test_check_only_opens_the_release_page_and_never_downloads(self):
+        self.settings.setValue("updates/auto_download", True)
+        updater = self.check_only("4.1.1")
+        button = updates.VersionButton(updater, self.window)
+        updater.check(manual=True)
+        self.wait_for_workers(updater)
+        self.assertEqual(updater.state.status, "available")  # an old auto-download choice changes nothing
+        self.assertEqual(button.popover.action.text(), "Open download page")
+        self.assertTrue(button.popover.auto.isHidden())
+        with patch.object(updates.QtGui.QDesktopServices, "openUrl") as open_url:
+            button.popover.action.click()
+        self.assertEqual(open_url.call_args[0][0].toString(), updater.config.download_page)
+        self.assertEqual((updater._jobs, self.commands), ([], []))
+
+    def test_notes_of_the_found_release_show_once_after_it_is_installed(self):
+        first = self.check_only("4.1.1")
+        first.start()
+        first.check(manual=True)
+        self.wait_for_workers(first)
+        shown = []
+        for _ in range(2):
+            updater = self.check_only("4.2.0")
+            updater.whatsNew.connect(lambda version, notes: shown.append((version, notes)))
+            updater.start()
+            QtTest.QTest.qWait(20)
+        self.assertEqual(shown, [("4.2.0", "New notes")])
+
+    def test_installed_copy_checks_by_itself_and_a_source_checkout_does_not(self):
+        updater = self.check_only("4.1.1")
+        updater.start()
+        self.assertFalse(updater._timer.isActive() or updater._initial_timer.isActive())
+        release = self.tmp / "versions" / "build"
+        release.mkdir(parents=True)
+        (release / "build_manifest.json").write_text("{}")
+        with patch.object(updates, "sys", SimpleNamespace(
+                frozen=True, executable=str(release / "RapidPyXYZ.exe"), platform="win32",
+                _MEIPASS=str(release / "_internal"))):
+            updater = self.check_only("4.1.1")
+            updater.start()
+            self.assertTrue(updater._timer.isActive() and updater._initial_timer.isActive())
+
     def test_module_has_its_own_version_and_feed(self):
         import xyz_control
-        config = update_config(app="xyz_control", app_name="RapidPy XYZ Control",
-                               repo="Institute-for-Rock-Magnetism/rapidpy-xyz-control")
+        config = update_config("xyz_control", "RapidPy XYZ Control")
         self.assertEqual(config.feed_url, "https://github.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control"
                                           "/releases/latest/download/latest.json")
         self.assertEqual(config.settings_app, "RapidPy-xyz_control")
@@ -285,7 +354,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_button_is_added_to_status_bar(self):
         with patch.object(QtCore, "QSettings", return_value=self.settings):
-            updater = add_update_button(self.window, update_config(vrm=True), busy_reason=self.check_gate)
+            updater = add_update_button(self.window, update_config("vrm_logger", "VRM"), busy_reason=self.check_gate)
         self.addCleanup(updater.shutdown)
         button = self.window.statusBar().findChild(QtWidgets.QToolButton, "CheckUpdatesButton")
         self.assertIsNotNone(button)

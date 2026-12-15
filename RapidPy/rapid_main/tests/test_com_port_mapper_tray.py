@@ -37,6 +37,7 @@ class TrayPortTests(unittest.TestCase):
               patch.object(mapper, 'apply_window_bounds_guard'),
               patch.object(mapper, 'apply_glassmorphism_theme'),
               patch.object(mapper, 'set_app_icon'),
+              patch('rapidpy_common.updates.start_module_updates'),
               patch.object(mapper, 'MainWindow', side_effect=AssertionError('automatic sweep')),
               patch.object(tray_ports, 'TrayPortsDialog') as dialog):
             mapper.main()

@@ -88,6 +88,20 @@ class MotorTransportEvidenceTests(unittest.TestCase):
         self.assertEqual(sum("! 10 0000 0004" in item for item in log.output), 3)
         self.assertEqual(serial.writes, [b"@16 3 0\r\n", b"@16 2\r\n", b"@16 145\r\n", b"@16 12 1\r\n"])
 
+    def test_driver_enable_and_immediate_stop_frames(self):
+        axis = MotorAxisConfig("X", 1, 16)
+        client, serial, _ = self._client([b"* 10\r", b"* 10\r", b"* 10\r", b"* 10\r"])
+        client.enable_driver(axis)
+        self.assertEqual(client.stop_immediately(axis), "* 10")
+        self.assertEqual(client.cancel_stop(axis), "* 10")
+        # TTP before EMD so the servo holds in place. The base cancel stop stays HLT.
+        self.assertEqual(serial.writes, [b"@16 146\r\n", b"@16 227\r\n", b"@16 3 -1\r\n", b"@16 2\r\n"])
+
+    def test_driver_enable_refusal_is_reported(self):
+        client, _, _ = self._client([b"! 10 0092 0004\r"])
+        with self.assertRaisesRegex(HardwareError, r"@16 146.*NAK"):
+            client.enable_driver(MotorAxisConfig("X", 1, 16))
+
     def _home_client(self, hit):
         start = b"# 10 000C 0000 0009\r"
         released = b"# 10 0014 0000\r"

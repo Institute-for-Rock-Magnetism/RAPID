@@ -80,10 +80,18 @@ class Motor:
         self.rig.__dict__.setdefault("torques", []).append((axis.motor_id, percent))
         return "# 10 0095"
 
-    def halt(self, axis):
+    def stop_immediately(self, axis):
         self.rig.halts.append(axis.motor_id)
         if self.rig.failed_port == self.port:
+            raise OSError("stop failure")
+
+    def halt(self, axis):
+        self.rig.__dict__.setdefault("hlt", []).append(axis.motor_id)
+        if self.rig.failed_port == self.port:
             raise OSError("halt failure")
+
+    def enable_driver(self, axis):
+        self.rig.__dict__.setdefault("enabled", []).append(axis.motor_id)
 
     def stop(self, axis):
         self.rig.stops.append(axis.motor_id)

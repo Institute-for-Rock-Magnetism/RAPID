@@ -99,7 +99,7 @@ class SamplerTests(Rig, unittest.TestCase):
             try:
                 self.assertTrue(self.x.started.wait(2))
                 job = pool.submit(self.c.stop)
-                self.until(lambda: all(any(line.endswith(b" 2\r\n") for line in w.writes)
+                self.until(lambda: all(any(line.endswith(b" 3 -1\r\n") for line in w.writes)
                                        for w in self.wires[1:]))
                 self.assertFalse(job.done())
                 self.assertTrue(self.c._stopping.is_set())
@@ -114,7 +114,7 @@ class SamplerTests(Rig, unittest.TestCase):
             print("STOP ALL after fake read released, ms", round(latency * 1000, 2))
             self.assertLess(latency, .25)
         lines = [line.decode().strip().split(" ", 1)[1] for line in self.x.writes]
-        self.assertEqual(lines[lines.index("12 0 1 6 7") + 1], "2")
+        self.assertEqual(lines[lines.index("12 0 1 6 7") + 1], "3 -1")
         self.until(lambda: len(self.x.requests) > 1)
 
     def test_direct_halt_has_priority_while_first_query_holds_lock(self):

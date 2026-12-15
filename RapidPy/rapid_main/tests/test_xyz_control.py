@@ -1,4 +1,5 @@
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -110,6 +111,52 @@ class ControllerTests(Rig, unittest.TestCase):
         self.assertFalse(any(wait for _, wait in xy))
         self.assertEqual(self.c.homed >= {"x", "y"}, True)
 
+    def test_xy_homing_keeps_polling_a_long_sweep_until_the_axis_stops(self):
+        self.c.connect()
+        self.c.arm()
+        self.c.home("z")
+        client, axis = self.c._bound("x")
+        move_motor = client.move_motor
+        read_registers = client.read_registers
+        sweep = None
+        durations = []
+
+        def move(motor, distance, speed, **options):
+            nonlocal sweep
+            self.assertIsNone(sweep, "dispatched the next pass before X settled")
+            start, edge = self.raw[axis.motor_id], client.edge
+            result = move_motor(motor, distance, speed, **options)
+            sweep = (self.now, start, client.edge, -4000 if distance < 0 else 120)
+            self.raw[axis.motor_id], client.edge = start, edge
+            return result
+
+        def sleep(seconds):
+            nonlocal sweep
+            self.now += seconds
+            if sweep is None:
+                return
+            start_time, start, target_edge, target = sweep
+            elapsed = self.now - start_time
+            self.raw[axis.motor_id] = start + round((target - start) * min(elapsed / 2.5, 1))
+            if elapsed >= 2.25:
+                client.edge = target_edge
+            if elapsed >= 2.5:
+                durations.append(elapsed)
+                sweep = None
+
+        def registers(motor, numbers):
+            position, velocity = read_registers(motor, numbers)
+            return position, 1 if sweep is not None else velocity
+
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=sleep)
+        with (patch("xyz_control.controller.time", clock), patch.object(client, "move_motor", move),
+              patch.object(client, "read_registers", registers)):
+            self.c.home("xy", confirmed=True)
+        self.assertEqual(len(durations), 2)
+        self.assertEqual(self.c.load_counts["x"], -4120)
+        self.assertEqual(self.c.positions["x"], 0)
+        self.assertTrue({"x", "y"} <= self.c.homed)
+
     def test_cup_move_starts_x_and_y_together_like_vb6(self):
         self.ready()
         self.waits = []
@@ -129,6 +176,23 @@ class ControllerTests(Rig, unittest.TestCase):
             self.c.move(target)
         speeds = [speed for motor, speed in self.speeds if motor == 1]
         self.assertEqual(speeds[1], round(.5 * speeds[0]))
+
+    def test_cup_move_refreshes_admission_after_a_long_x_retry(self):
+        self.ready()
+        self.short = 1
+        client, _ = self.c._bound("x")
+        move_motor = client.move_motor
+
+        def move(axis, target, speed, **options):
+            if options["wait_for_stop"]:
+                self.now += 3
+                self.short = None
+            return move_motor(axis, target, speed, **options)
+
+        target = {"x": self.c.positions["x"] + 1000, "y": self.c.positions["y"]}
+        with patch.object(client, "move_motor", move):
+            self.c.move(target)
+        self.assertEqual(self.moves, [(1, target["x"]), (4, target["y"])] * 2)
 
     def test_stalled_xy_axis_fails_homing_with_the_motor_reply(self):
         self.c.connect()
@@ -175,12 +239,32 @@ class ControllerTests(Rig, unittest.TestCase):
         self.assertIsNone(self.store.pending())
         self.assertTrue(self.store.read()["record"]["safe_state_confirmed"])
 
+    def test_connect_reenables_every_driver_and_stop_never_disables_one(self):
+        # SilverMax HLT disables the driver: later moves are ACKed but never turn.
+        self.c.connect()
+        self.assertCountEqual(self.enabled, [1, 2, 3, 4])
+        self.c.stop()
+        self.assertCountEqual(self.halts, [1, 2, 3, 4])
+        self.assertEqual(getattr(self, "hlt", []), [])
+
+    def test_xyz_client_cancel_stops_without_halt(self):
+        from xyz_control.telemetry import TelemetryClient
+        client = TelemetryClient()
+        with patch.object(client, "stop_immediately", return_value="* 10") as stop, \
+                patch.object(client, "halt") as halt:
+            client._motion_cancel_check = lambda: True
+            with self.assertRaises(HardwareError):
+                client._check_motion_cancel(self.c.station.axes["x"])
+        stop.assert_called_once()
+        halt.assert_not_called()
+
     def test_stop_always_attempts_every_controller(self):
         self.c.connect()
         self.failed_port = "COM31"
         with self.store.operation_lease(), self.assertRaisesRegex(HardwareSafetyError, "Halt unverified"):
             self.c.stop()
         self.assertCountEqual(self.halts, [1, 2, 3, 4])
+        self.assertEqual(self.hlt, [1])  # HLT only as the fallback when STP fails
         self.assertFalse(self.c.armed)
 
     def test_jog_refuses_drift_before_dispatch(self):

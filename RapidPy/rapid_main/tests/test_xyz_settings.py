@@ -248,6 +248,23 @@ class PortsAndTrayTests(GuiRig, unittest.TestCase):
         self.assertIsNone(self.c.station.observed_slot(far))
         self.assertNotEqual(tray.point(far), tray.centers[46])
 
+    def test_lift_drag_snaps_to_home_and_never_previews_above_it(self):
+        self.ready()
+        w = self.window()
+        w.tabs.setCurrentWidget(w.workspaces["z"])
+        for _ in range(5):
+            self.app.processEvents()
+        cut, seen = w.cutaway, []
+        cut.preview.connect(lambda target, label: seen.append((target["z"], label)))
+        home = cut.point(0)
+        for y in (home.y() - 40, home.y() + 12):  # above home, and just below it
+            cut._select(y)
+        cut.target = 0
+        cut.nudge(1)
+        self.assertEqual(seen, [(0, "Home")] * 3)
+        self.assertEqual(w.controls["z"].destination.maximum(), 0)
+        self.assertEqual(w.home_z.text(), "Home Z")
+
     def test_load_runs_the_corner_switch_search(self):
         self.ready()
         w = self.window()

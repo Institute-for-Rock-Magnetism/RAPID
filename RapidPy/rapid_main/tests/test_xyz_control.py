@@ -159,12 +159,17 @@ class ControllerTests(Rig, unittest.TestCase):
 
     def test_cup_move_starts_x_and_y_together_like_vb6(self):
         self.ready()
-        self.waits = []
+        self.waits, self.notified = [], []
+        self.stops.clear()
         target = dict(zip(("x", "y"), self.c.station.table.xy_home))
         target = {"x": target["x"] + 500, "y": target["y"] - 400}
         self.c.move(target)
         self.assertEqual(self.waits, [(1, False), (4, False)])
-        self.assertEqual(sorted(self.waited), [1, 4])
+        # Both axes are polled on every pass, so the twin follows X and Y together.
+        polled = [motor for motor, _ in self.notified]
+        self.assertEqual(polled[:2], [1, 4])
+        # The joint wait stops each XY axis, then the journal verifies every axis.
+        self.assertEqual(sorted(self.stops[:2]), [1, 4])
         self.assertEqual({k: self.c.positions[k] for k in target}, target)
 
     def test_cup_move_retries_at_half_speed_then_reports_slop(self):

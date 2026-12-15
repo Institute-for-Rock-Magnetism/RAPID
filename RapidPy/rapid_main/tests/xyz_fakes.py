@@ -9,7 +9,7 @@ from unittest.mock import patch
 from PySide6 import QtTest, QtWidgets
 
 from rapid_main.config import AppConfig
-from rapidpy_common.hardware import MotorControllerConfig, MotorTelemetry, MoveResult
+from rapidpy_common.hardware import HardwareError, MotorControllerConfig, MotorTelemetry, MoveResult
 from rapidpy_common.hardware_safety import HardwareSafetyStore
 from rapidpy_common.sample_tray import tray_logical_position
 from xyz_control.app import MainWindow
@@ -132,6 +132,15 @@ class Motor:
         self.rig.raw[axis.motor_id] = target
         self.observe(axis, 0, target)
         return MoveResult(target, target, True)
+
+    def _check_motion_cancel(self, axis=None):
+        check = getattr(self, "_motion_cancel_check", None)
+        if check is not None and check():
+            raise HardwareError("Motor motion cancelled or its operation deadline expired.")
+
+    def _notify_position(self, axis, position):
+        self.rig.__dict__.setdefault("notified", []).append((axis.motor_id, position))
+        self.observe(axis, 0, position)
 
     def wait_for_motor_stop(self, axis):
         self.rig.__dict__.setdefault("waited", []).append(axis.motor_id)

@@ -788,6 +788,11 @@ def _paint_simulated_hatching(
 class TwinCutawayWidget(QtWidgets.QWidget):
     """To-scale, texturally rich QPainter cutaway (full or 92x76 compact thumbnail)."""
 
+    font_scale = 1.0  # Hosts with room (XYZ Control) enlarge every cutaway label.
+
+    def _scaled_font(self, pixel_size: int, *, bold: bool = False) -> QtGui.QFont:
+        return _tabular_font(self.font(), max(1, round(pixel_size * self.font_scale)), bold=bold)
+
     def __init__(
         self,
         presenter: TwinPresenter,
@@ -943,7 +948,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
         painter.setBrush(pal.surface)
         painter.drawRoundedRect(inner, 8.0, 8.0)
         painter.setPen(pal.fault_text)
-        painter.setFont(_tabular_font(self.font(), 10 if self._compact else 13, bold=True))
+        painter.setFont(self._scaled_font(10 if self._compact else 13, bold=True))
         painter.drawText(
             inner.adjusted(6.0, 6.0, -6.0, -6.0),
             QtCore.Qt.AlignmentFlag.AlignCenter | QtCore.Qt.TextFlag.TextWordWrap,
@@ -1119,7 +1124,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
         caption = calibration_caption(geometry)
         if not tr.calibrated or not tr.diameters_calibrated:
             cap_rect = QtCore.QRectF(rect.left() + 10.0, rect.bottom() - 19.0, rect.width() - 20.0, 15.0)
-            painter.setFont(_tabular_font(self.font(), 10, bold=not tr.calibrated))
+            painter.setFont(self._scaled_font(10, bold=not tr.calibrated))
             painter.setPen(pal.warning_text if not tr.calibrated else pal.muted)
             painter.drawText(cap_rect, QtCore.Qt.AlignmentFlag.AlignCenter, caption)
 
@@ -1414,7 +1419,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
         # Pump housing.
         painter.setBrush(_build_metal_brush(pump_rect.left(), pump_rect.right(), pal))
         painter.drawRoundedRect(pump_rect, 4.0, 4.0)
-        painter.setFont(_tabular_font(self.font(), 8, bold=True))
+        painter.setFont(self._scaled_font(8, bold=True))
         painter.setPen(pal.ink if not pal.dark else QtGui.QColor("#F4EEF0"))
         painter.drawText(pump_rect, QtCore.Qt.AlignmentFlag.AlignCenter, "VAC")
 
@@ -1428,7 +1433,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
         painter.setPen(QtGui.QPen(pal.outline, 1.0))
         painter.drawLine(QtCore.QPointF(spine_x, tr.top_y), QtCore.QPointF(spine_x, tr.bottom_y))
 
-        font = _tabular_font(self.font(), 10)
+        font = self._scaled_font(10)
         painter.setFont(font)
         painter.setPen(pal.muted)
         painter.drawText(
@@ -1491,7 +1496,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
         elbow_x = tr.callout_rect.left() - 2.0
         text_x = tr.callout_rect.left() + 4.0
         text_w = max(40.0, tr.callout_rect.width() - 6.0)
-        font = _tabular_font(self.font(), 11, bold=False)
+        font = self._scaled_font(11, bold=False)
         painter.setFont(font)
 
         for anchor_y, label_y, text, kind in placed:
@@ -1810,10 +1815,13 @@ class TwinCutawayWidget(QtWidgets.QWidget):
             painter.setBrush(pal.muted)
             painter.drawRoundedRect(collar, 1.5, 1.5)
             if not self._compact:
-                painter.setFont(_tabular_font(self.font(), 9, bold=True))
+                painter.setFont(self._scaled_font(9, bold=True))
                 painter.setPen(pal.warning_text)
+                # Size the box to the (possibly scaled) font so the note never clips.
+                metrics = painter.fontMetrics()
                 painter.drawText(
-                    QtCore.QRectF(cx + 8.0, y - 7.0, 110.0, 14.0),
+                    QtCore.QRectF(cx + 8.0, y - metrics.height() / 2, metrics.horizontalAdvance("Specimen pos unknown") + 4,
+                                  metrics.height()),
                     QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                     "Specimen pos unknown",
                 )
@@ -1834,7 +1842,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
                     painter.setPen(QtGui.QPen(pal.gold, 1.0))
                     painter.setBrush(pal.surface_strong)
                     painter.drawRoundedRect(pill_rect, 5.0, 5.0)
-                    painter.setFont(_tabular_font(self.font(), 9, bold=True))
+                    painter.setFont(self._scaled_font(9, bold=True))
                     painter.setPen(pal.ink)
                     painter.drawText(pill_rect, QtCore.Qt.AlignmentFlag.AlignCenter, f"{arrow} {lift.speed:.1f} cm/s")
 
@@ -1844,7 +1852,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
                 painter.setPen(QtGui.QPen(pal.warning_border, 1.1))
                 painter.setBrush(pal.warning_bg)
                 painter.drawRoundedRect(badge, 5.0, 5.0)
-                painter.setFont(_tabular_font(self.font(), 9, bold=True))
+                painter.setFont(self._scaled_font(9, bold=True))
                 painter.setPen(pal.warning_text)
                 painter.drawText(badge, QtCore.Qt.AlignmentFlag.AlignCenter, f"Stale · {format_age(lift.age_s)}")
 
@@ -1890,7 +1898,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
             painter.drawEllipse(QtCore.QPointF(cx, cy), 1.8, 1.8)
 
             # Readout next to drive head.
-            painter.setFont(_tabular_font(self.font(), 10, bold=True))
+            painter.setFont(self._scaled_font(10, bold=True))
             painter.setPen(pal.ink)
             speed_txt = f" · {turn.speed:.0f}°/s" if turn.speed and turn.speed > 0.0 else ""
             painter.drawText(
@@ -1899,7 +1907,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
                 f"{wrapped:.0f}°{speed_txt}",
             )
         else:
-            painter.setFont(_tabular_font(self.font(), 10))
+            painter.setFont(self._scaled_font(10))
             painter.setPen(pal.muted)
             painter.drawText(
                 QtCore.QRectF(housing.right() + 6.0, cy - 8.0, 54.0, 16.0),

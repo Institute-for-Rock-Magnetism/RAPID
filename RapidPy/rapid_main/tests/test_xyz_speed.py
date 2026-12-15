@@ -93,12 +93,12 @@ class ConversionTests(unittest.TestCase):
 
 
 class ManualSpeedTests(Rig, unittest.TestCase):
-    def test_first_launch_without_saved_velocity_uses_one_cm_per_second(self):
+    def test_first_launch_without_saved_velocity_uses_five_cm_per_second(self):
         settings.XYZ_PATH.unlink()
         settings.UPDOWN_PATH.write_text("{}")
         self.ini.write_text(self.ini.read_text().replace("UpDownMotor1cm=100",
                                                           "UpDownMotor1cm=961\nTurningMotor1rps=16000000"))
-        self.assertEqual(self.create().settings.z_velocity_raw, 1_922_000)
+        self.assertEqual(self.create().settings.z_velocity_raw, 9_610_000)  # 5 cm/s at 961 counts/cm
 
     def test_snapshot_migration_and_persistence(self):
         data = json.loads(settings.XYZ_PATH.read_text())

@@ -178,8 +178,8 @@ class Usb234LifecycleTests(unittest.TestCase):
             with self.store.operation_lease():
                 self.fail("Station operation was not reserved while driving an output.")
         self._activate(2)
-        self.assertNotEqual(self.store.pending()["token"], first["token"])
-        self.assertEqual(self.store.pending()["plan"]["channel"], ["digital", 2])
+        self.assertIsNone(self.store.pending())
+        self.assertEqual(self.store.valves.pending()["plan"]["channel"], ["digital", 2])
         self.assertEqual(self.daq.mock_calls, [
             call.digital_output(AUXPORT, 1, True),
             call.digital_output(AUXPORT, 1, True),  # off: VB6 rests IRM fire high
@@ -201,14 +201,91 @@ class Usb234LifecycleTests(unittest.TestCase):
         self._activate(6)
         self.dialog.reject()
         wait_until(lambda: not self.dialog.isVisible())
-        self.assertIsNone(self.store.pending())
+        self.assertIsNone(self.store.valves.pending())
         self.assertEqual(self.daq.mock_calls, [
             call.digital_output(AUXPORT, 6, True), call.digital_output(AUXPORT, 6, False)])
+
+    @contextmanager
+    def _xyz_move(self):
+        """A live XYZ Control motor command, as its controller journals it."""
+        xyz = HardwareSafetyStore(self.store.path, shares_valves=True)
+        with xyz.operation_lease():
+            token = xyz.begin("motion_diagnostic", {
+                "action": "move", "helper": "xyz_control", "owner_app": "xyz_control"}, {})
+            try:
+                yield
+            finally:
+                self.assertEqual(self.store.pending()["token"], token)
+                xyz.finish(token, {}, SimpleNamespace(
+                    safe_state_confirmed=True, simulated=False,
+                    to_dict=lambda: {"safe_state_confirmed": True, "simulated": False}))
+
+    def test_valves_switch_while_xyz_moves_and_other_outputs_wait(self):
+        self._arm()
+        with self._xyz_move():
+            wait_until(lambda: not self.dialog._motion.isHidden())
+            self._activate(6)
+            self.dialog._command_buttons["digital", 6][0].click()
+            wait_until(lambda: not self.dialog._work_active)
+            self.assertEqual(self.daq.mock_calls, [
+                call.digital_output(AUXPORT, 6, True), call.digital_output(AUXPORT, 6, False)])
+            self.daq.reset_mock()
+            self._activate(1)
+            self.assertIn("XYZ Control is moving", self.dialog._status.text())
+            self.assertEqual(self.daq.mock_calls, [])  # the held vacuum is left alone
+            self.assertEqual(self.dialog._session.active, ("digital", 6))
+            self.assertTrue(self.dialog._command_buttons["digital", 6][1].isEnabled())
+            self.assertTrue(self.dialog._off_buttons["digital", 6].isEnabled())
+            self.daq.reset_mock()
+            self._activate(2)
+            self.dialog._reset_button.click()
+            wait_until(lambda: not self.dialog._work_active)
+            self.assertIn("other outputs were not reset", self.dialog._status.text())
+            self.assertEqual({entry.args[1] for entry in self.daq.mock_calls}, {2, 6})
+            self.assertFalse(self.dialog._session.is_holding())
+        wait_until(self.dialog._motion.isHidden)
+        self.daq.reset_mock()
+        self._activate(1)
+        self.daq.digital_output.assert_called_once_with(AUXPORT, 1, True)
+
+    def test_xyz_moves_beside_a_held_valve_but_not_beside_another_output(self):
+        self._arm()
+        self._activate(6)
+        with self._xyz_move():
+            self.assertTrue(self.dialog._session.is_holding())
+        with self.assertRaisesRegex(HardwareSafetyError, "USB-234 Output Test"), self.store.operation_lease():
+            self.fail("Another app used the instrument while the valve was on.")
+        self._activate(5)
+        with self.assertRaises(HardwareSafetyError), self._xyz_move():
+            self.fail("XYZ moved while the pump output was held.")
+
+    def test_arming_waits_for_xyz_to_stop(self):
+        self._show()
+        with self._xyz_move():
+            self.dialog._armed.setChecked(True)
+            wait_until(lambda: not self.dialog._work_active)
+            self.assertIn("XYZ Control is moving", self.dialog._status.text())
+            self.assertFalse(self.dialog._output_ready)
+        self.assertEqual(self.daq.mock_calls, [])
+        self.dialog._reset_button.click()
+        wait_until(lambda: not self.dialog._work_active)
+        self.assertTrue(self.dialog._output_ready)
+
+    def test_interrupted_valve_test_recovers_only_the_valves(self):
+        self.store.valves.begin("station_diagnostic", {
+            "action": "hold_output", "helper": "usb234_output_test", "owner_app": "usb234_output_test",
+            "board_serial": "ORIGINAL", "channel": ["digital", 6],
+        }, {"board_serial": "ORIGINAL", "channel_map": self.dialog._session.channel_map})
+        self._show()
+        self.assertIsNone(self.store.valves.pending())
+        self.assertEqual(self.daq.mock_calls, [
+            call.digital_output(AUXPORT, 2, False), call.digital_output(AUXPORT, 6, False)])
 
     def test_close_retry_then_close_anyway_leaves_operation_pending(self):
         self._arm()
         self._activate(6)
-        before = self.store.pending()
+        before = self.store.valves.pending()
+        self.assertIsNotNone(before)
         self.daq.reset_mock()
         for command in (self.daq.analog_output, self.daq.digital_output, self.daq.release_digital_output):
             command.side_effect = OSError("Board unplugged")
@@ -218,9 +295,9 @@ class Usb234LifecycleTests(unittest.TestCase):
             wait_until(lambda: not self.dialog.isVisible())
         self.assertEqual(ask.call_count, 2)
         self.assertIn("No physical readback", ask.call_args.args[1])
-        self.assertEqual(self.store.pending(), before)
-        # The held valve first, then every output on the retry.
-        self.assertEqual(len(self.daq.mock_calls), 1 + 10)
+        self.assertEqual(self.store.valves.pending(), before)
+        # The held valve first, then both valves on the retry.
+        self.assertEqual(len(self.daq.mock_calls), 1 + 2)
 
     def test_startup_failure_keeps_record_and_waits_for_explicit_recovery(self):
         token = self._seed_own_record()

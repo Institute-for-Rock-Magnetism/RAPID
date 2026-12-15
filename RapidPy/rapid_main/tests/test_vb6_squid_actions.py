@@ -52,7 +52,8 @@ class LegacySquidActionsTest(unittest.TestCase):
         backend.connect_for_acquisition = Mock()
         with self.assertRaisesRegex(DiagnosticContractError, "ownership"):
             backend.run_legacy_diagnostic("initialize", owns_device=lambda: False)
-        with patch("rapidpy_common.hardware_safety.HardwareSafetyStore.pending", return_value={"family": "queue"}):
+        with (patch("rapidpy_common.hardware_safety.HardwareSafetyStore.pending", return_value={"family": "queue"}),
+              patch("rapidpy_common.hardware_safety.ValveSafetyStore.pending", return_value=None)):
             with self.assertRaisesRegex(DiagnosticContractError, "original station"):
                 backend.run_legacy_diagnostic("initialize", owns_device=lambda: True)
         backend.connect_for_acquisition.assert_not_called()

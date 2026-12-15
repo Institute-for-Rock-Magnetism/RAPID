@@ -75,7 +75,7 @@ test independently, launch `rapid-usb234-test` after installing RapidPy, run
 `RapidPyUSB234Test.exe` in the portable bundle.
 
 The tester selects the connected USB-234 or prompts for a serial number when
-several are connected. Disconnect the lab harness and confirm the bench setup
+several are connected. Disconnect the IRM and ARM lines and confirm the setup
 to initialize all outputs. DIO0–DIO7 and AOUT0–AOUT1 have dedicated controls and
 **Off** buttons. AOUT0 accepts 0.000–1.000 V. The active output stays set until
 you switch it off, reset all outputs, or close the test. As in VB6, changing a
@@ -86,6 +86,12 @@ close it, because reconnecting between commands can pulse the lines. VB6 never d
 DIO0 and DIO1 disconnected from the IRM/ARM box: the board powers up with every
 line weakly pulled low, and low fires the IRM. Open **Test Guide** for meter
 setup, pin numbers, and expected readings.
+
+Cooling air (DIO2) and the rod vacuum valve (DIO6) can stay on and switch while
+XYZ Control connects, homes or moves. Turning the rod vacuum off during a move
+can drop a sample, and the tester shows a reminder while XYZ is moving. The other
+outputs wait until XYZ stops. One output is active at a time, so turning the
+cooling air on turns the rod vacuum off.
 
 ## iPhone and iPad companion
 

@@ -52,3 +52,18 @@ Earlier treatment-journal validation recorded 724 passing isolated main-app
 tests, including 28 safety-store, restart, treatment-ordering, ownership and
 recovery regressions. Source UI smoke checks passed for six panels and six
 helpers. These checks used injected interfaces.
+
+## USB-234 valves beside XYZ Control
+
+USB-234 Output Test keeps the rod vacuum valve (DIO6) and cooling air (DIO2) in
+their own journal and lease, `hardware_safety.valves.json` in the same folder.
+XYZ Control is the only app whose operation lease may overlap that one. Every
+other app's `operation_lease()` is refused while a valve test is held or
+unfinished, and a valve test is refused while any other app holds the station
+lease or has an unfinished operation, including an interrupted XYZ move.
+
+The tester takes the valve lease before it checks the station lease. Other apps
+take the station lease before they check the valve lease. Two simultaneous
+starts therefore cannot both pass. The tester's other outputs use the station
+journal and wait for XYZ Control to stop. RAPID Main switches vacuum and moves
+the motors itself under one queue lease, so this does not change a run.

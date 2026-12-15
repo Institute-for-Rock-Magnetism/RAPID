@@ -599,14 +599,15 @@
         title: "USB-234 Output Test",
         status: "Bench utility",
         statusClass: "wip",
-        summary: "Check the digital and analog outputs of an isolated MCC USB-234 using a meter, either standalone or from the RapidPy Diagnostics menu.",
+        summary: "Switch the rod vacuum valve and cooling air through an MCC USB-234, or check all its outputs with a meter, either standalone or from the RapidPy Diagnostics menu.",
         icon: "https://raw.githubusercontent.com/Institute-for-Rock-Magnetism/rapidpy-usb234-output-test/main/assets/usb234_output_test.png",
         screenshot: "../images/usb234-output-test.png",
         screenshotAlt: "USB-234 Output Test interface preview with dedicated controls for each output",
         facts: [
           ["Module", "RapidPy/usb234_output_test"],
           ["Backend", "MCC Universal Library on Windows"],
-          ["Outputs", "DIO0–DIO7 and AOUT0–AOUT1"]
+          ["Outputs", "DIO0–DIO7 and AOUT0–AOUT1"],
+          ["Release", "v4.1.1 · own repository and release track"]
         ],
         description: [
           "Each digital row provides Low, High, and Off. AOUT0 accepts 0.000–1.000 V, and AOUT1 provides 0.50 V and 1.00 V presets.",
@@ -614,12 +615,15 @@
         ],
         launch: "conda activate paleomag\npython RapidPy/usb234_output_test/main.py",
         notes: [
+          "<strong>Valves verified on the station.</strong> On 15 December 2026 the operator reported the rod vacuum valve (DIO6) and cooling air (DIO2) working through the USB-234. The other outputs have not been confirmed on the station.",
+          "<strong>Works beside XYZ Control.</strong> The rod vacuum valve and cooling air can stay on and switch while XYZ Control connects, homes or moves. Turning the rod vacuum off during a move can drop a sample. The other outputs wait until XYZ stops. This was tested with simulated hardware and still needs a station check. One output is active at a time.",
           "<strong>Startup and closeout · bench-tested with simulated hardware.</strong> Startup attempts recovery once on the original USB-234. Select Recover now if the check fails. Changing a level writes only that output. Selecting another output, Off and closing drive the previous output to its off level and hold it there. The board stays connected until you close the tester, so the lines aren't pulsed between commands. OFF means the driver accepted the commands. Check the physical outputs with a meter, especially after Close anyway.",
           "The built-in tester is under Diagnostics → USB-234 Output Test in Hardware mode with the station idle.",
-          "Disconnect the lab harness before confirming the bench setup. This sets both analog channels to 0 V and each digital line to its VB6 off level: High for DIO0 and DIO1, Low for DIO2, DIO3, DIO5 and DIO6. DIO4 and DIO7 return to input mode. Low on DIO1 fires the IRM, so keep DIO0 and DIO1 disconnected from the IRM/ARM box."
+          "Disconnect the IRM and ARM lines before confirming the setup. This sets both analog channels to 0 V and each digital line to its VB6 off level: High for DIO0 and DIO1, Low for DIO2, DIO3, DIO5 and DIO6. DIO4 and DIO7 return to input mode. Low on DIO1 fires the IRM, so keep DIO0 and DIO1 disconnected from the IRM/ARM box."
         ],
         links: [
           ["App source folder", "RapidPy/usb234_output_test", "https://github.com/Institute-for-Rock-Magnetism/rapidpy-usb234-output-test"],
+          ["Releases", "rapidpy-usb234-output-test", "https://github.com/Institute-for-Rock-Magnetism/rapidpy-usb234-output-test/releases"],
           ["MCC USB-234 user guide", "Hardware pinout and specifications", "https://files.digilent.com/manuals/USB-234.pdf#page=13"],
           ["RapidPy bench-test documentation", "Setup and launch instructions", "https://github.com/Institute-for-Rock-Magnetism/RAPID/blob/main/RapidPy/README.md#usb-234-output-bench-test"]
         ]
@@ -759,7 +763,7 @@
           ["Start menu", "RapidPy XYZ Control"],
           ["Hardware", "QuickSilver controllers for enabled axes"],
           ["Setup", "XYZ Ports and local calibration · RAPID motor map optional"],
-          ["Release", "v4.1.0 · own repository and release track"]
+          ["Release", "v4.1.1 · own repository and release track"]
         ],
         description: [
           "On first launch XYZ imports saved Changer XY and Up/Down settings into its own file. Review COM ports and addresses in Ports, then click a cup on the familiar 100-cup map or drag the lift to preview a target before choosing Move.",
@@ -775,7 +779,7 @@
           "The app starts disconnected and disarmed. RAPID’s No-Comm switch does not prevent XYZ from connecting to enabled motors. Double-clicking a cup commits the move when armed.",
           "Interlocks require fresh, stationary readings and valid references. XY travel needs the lift at the top with its switch active. Lowering requires homed XY aligned with one calibrated slot or hole.",
           "<strong>STOP ALL</strong> disarms motion and requests a halt on every connected motor. Verify standstill before resuming. Re-arm and re-home after stopping.",
-          "XYZ controls motion only. Vacuum control and SQUID acquisition are outside its scope."
+          "XYZ controls motion only. Use USB-234 Output Test beside it to switch the rod vacuum valve and cooling air during a move. SQUID acquisition is outside its scope."
         ],
         links: [
           ["App source folder", "RapidPy/xyz_control", "https://github.com/Institute-for-Rock-Magnetism/rapidpy-xyz-control"],

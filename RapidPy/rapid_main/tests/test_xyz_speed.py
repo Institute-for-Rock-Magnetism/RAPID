@@ -211,24 +211,56 @@ class SpeedEditorTests(GuiRig, unittest.TestCase):
             self.assertEqual(self.c.settings.velocity(group), 2 * raw)
             for name in w.controls[group].names:
                 self.assertIn(f"{2 * raw:,} raw", w.rows[name][-1].text())
-                self.assertIn(row.scale.unit, w.rows[name][-1].text())
+                self.assertEqual(w.rows[name][-1].text().splitlines()[0], f"{target * 2:.1f} {row.scale.unit}")
+            self.assertEqual(row.physical.decimals(), 1)
+            self.assertIn(f"{target * 2:.1f} ", row.physical.text())
+            self.assertIn(f"{2 * raw:,}", row.raw.text())
         self.assertEqual(self.c.settings, self.create().settings)
         self.assertFalse(self.connections)
+
+    def test_rounded_maximum_saves_exact_cap_and_preserves_unedited_limits(self):
+        scale = self.c.station.speeds["xy"]
+        cap = 6.570636472061248
+        scale = replace(scale, counts_per_unit=scale.cap / (cap * scale.raw_scale))
+        self.c.station.speeds["xy"] = scale
+        self.c.save_speed_limits({"xy": [.1, 5.]})
+        w = self.window()
+        w.limits_button.click()
+        dialog = w.speed_dialog
+        for fields in dialog.fields.values():
+            for field in fields:
+                self.assertIsInstance(field, QtWidgets.QDoubleSpinBox)
+                self.assertEqual(field.decimals(), 1)
+        self.assertEqual(dialog.layout().itemAtPosition(1, 3).widget().text(), "6.6")
+        dialog.fields["xy"][1].setValue(6.6)
+        dialog.save()
+        maximum = scale.physical(scale.cap)
+        self.assertEqual(self.c.settings.speed_limits["xy"], [.1, maximum])
+        self.assertEqual(self.c.settings.speed_limits["z"], [.05, 10.])
+        w.limits_button.click()
+        self.assertEqual(w.speed_dialog.fields["xy"][1].text(), "6.6")
+        w.speed_dialog.save()
+        row = w.controls["xy"].speed
+        self.assertIn("0.1–6.6 cm/s", row.allowed.text())
+        row.physical.setValue(6.6)
+        self.assertEqual(self.c.settings.velocity("xy"), scale.cap)
+        self.assertEqual(self.c.settings.speed_limits["xy"][1], maximum)
+        self.assertFalse(self.moves)
 
     def test_limits_dialog_rejects_then_blocks_and_recovers(self):
         w = self.window()
         w.limits_button.click()
         dialog = w.speed_dialog
         low, high = dialog.fields["z"]
-        high.setText("19")
+        high.setValue(19)
         dialog.save()
         self.assertTrue(dialog.warning.isVisible())
         self.assertIn("35,000,000", dialog.warning.label.text())
-        low.setText("2")
-        high.setText("1")
+        low.setValue(2)
+        high.setValue(1)
         dialog.save()
         self.assertIn("minimum", dialog.warning.label.text())
-        high.setText("3")
+        high.setValue(3)
         dialog.save()
         self.assertIsNone(w.speed_dialog)
         row = w.controls["z"].speed

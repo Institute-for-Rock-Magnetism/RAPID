@@ -12,7 +12,7 @@ XYZ keeps its own [station settings](../RapidPy/xyz_control/xyz_control/settings
 
 ### First launch
 
-When the XYZ file is absent, the console summarizes a one-time import. Check the saved values against the instrument before connecting, especially if the old panel had Up/Down disabled. XYZ imports its saved lift port even in that case.
+When the XYZ file is absent, choose **Console** in the header to review the one-time import. Check the saved values against the instrument before connecting, especially if the old panel had Up/Down disabled. XYZ imports its saved lift port even in that case.
 
 | Source | Values copied into XYZ |
 | --- | --- |
@@ -50,22 +50,24 @@ During **Home** or **Home all**, `TX` shows what XYZ sent and `RX` shows the rep
 
 ## Arrange the workspace
 
-The header keeps **Connect**, **Motion armed**, **STOP ALL**, the top switch, slot, **Motor status**, **Ports** and **Reset layout** available across tabs. Amber banners explain refusals and pending recovery. Changing tabs clears a pending preview or confirmation. A command already running continues.
+The tabs share a row with the top switch, slot, **Connect**, **Motion armed**, **Home all** and **STOP ALL**. The header also includes **Motor status**, **Speed limits**, **Ports**, **Console** and **Reset layout**. Amber banners explain refusals and pending recovery. Changing tabs clears a pending preview or confirmation. A command already running continues.
 
 | Tab | Cards and actions |
 | --- | --- |
 | **Overview** | Check actual counts, the preview or active target, reference state and configured manual speed for all four axes. In **All motors**, choose a field to compare the four drives over the same time span. |
-| **XY stage** | Use the engraved tray, XY controls and separate X and Y telemetry cards. Choose X or Y for a jog or absolute count. |
-| **Z lift** | Use the cutaway, lift controls and Z telemetry. Select a saved landmark and choose **Preview landmark** to review its counts before **Move**. |
+| **XY stage** | Use the controls beside the engraved tray in **Tray**. Check X and Y in their separate telemetry cards. Choose X or Y for a jog or absolute count. |
+| **Z lift** | Use the controls beside the cutaway in **Z lift** and check Z telemetry. Select a saved landmark and choose **Preview landmark** to review its counts before **Move**. |
 | **Rotator** | Verify the physical reference, then use **Turn angle** to preview a rotation. Review the target in **Turn controls** and watch **Turn telemetry**. |
 
-Every tab has a **Console** view of the same log, including lift torque at connection and the homing trace. **Clear** clears it everywhere. **Copy** copies the selection or the entire log. If the controls say **Not configured — set in Ports**, disconnect and check the bindings in **Ports**.
+The log is hidden by default. Choose **Console** to show or hide it on all tabs. Every tab shares the same log, including lift torque at connection and the homing trace. **Clear** clears it everywhere. **Copy** copies the selection or the entire log. If the controls say **Not configured — set in Ports**, disconnect and check the bindings in **Ports**.
 
-Drag a card header to a highlighted destination or right-click it to choose a move or swap. Use the chevron to collapse or expand a card. Drag a thin divider to resize, or double-click to reset that split. **Reset layout** resets only the current tab. Closing saves the selected tab, all tab layouts and the window geometry. An old single-workspace layout opens with the new defaults.
+Drag a card header to a highlighted destination or right-click it to choose a move or swap. Use the chevron to collapse or expand a card. Drag a thin divider to resize, or double-click to reset that split. **Reset layout** resets only the current tab. Closing saves the selected tab, console visibility, all tab layouts and the window geometry. Layouts saved before the combined Tray and Z lift cards open with the new defaults.
 
 ## Set manual speeds and limits
 
 In **XY stage**, **Z lift** or **Rotator**, edit either **Speed** field. The other field previews the conversion as you type. Press **Enter** or leave the field to save. Check the allowed range under the fields and the saved command in **Overview**. X and Y share one speed. Turn also shows revolutions per second. These are estimates of commanded speed. Acceleration, load and travel distance affect the speed attained.
+
+Calibrated speeds and limits display one decimal place. Raw speeds remain integers. Saving an unchanged field preserves its exact value, including the default Z minimum of 0.05 cm/s shown as 0.1. A hard maximum near 6.57 cm/s displays as 6.6. Selecting that maximum still respects the exact cap.
 
 Open **Speed limits** in the header to edit the minimum and maximum for each group. Enter a positive minimum below the maximum and stay within the displayed hard maximum. The range must contain a whole raw command of at least 1. XYZ rounds the lower endpoint up and the upper endpoint down to whole raw units. Invalid limits leave the previous settings in effect. If a saved speed falls outside the limits, the controller blocks moves for that group until you choose an allowed speed or correct the limits.
 
@@ -127,7 +129,7 @@ XYZ uses the [VB6 angle convention](../VB6/frmDCMotors.frm#L964). **Actual angle
 
 With `TurningMotorFullRotation = -8000`, the display shows 90.0° at +2000 counts and −90.0° at −2000 counts. At −90.0° the needle points to 270°. A reading of 10000 counts gives 450.0° (1 turn + 90.0°, or +1.25 turns) with the needle at 90°.
 
-1. Click or drag the dial to preview an angle from 0° up to but excluding 360° in 1° steps. Hold **Shift** for 0.1° steps. For signed angles or a full turn, enter **Target angle** within the turn limits and choose **Preview**. With limits of −8000 to +8000 counts and the calibration above, the range is −360° to +360°.
+1. Click the dial or drag its gold needle to preview an angle from 0° up to but excluding 360° in 1° steps. The target field and count update while you drag. Hold **Shift** for 0.1° steps. For signed angles or a full turn, enter **Target angle** within the turn limits and choose **Preview**. With limits of −8000 to +8000 counts and the calibration above, the range is −360° to +360°.
 2. Check the gold ring, arrow and **Travel** value. CW means clockwise and CCW means counterclockwise on the dial. Each full circle represents another revolution. Check the signed **TURN** count beside **Move**. The route can exceed one revolution even when the headings are close.
 3. With **Motion armed** on, press **Move** in **Turn controls** to start. **Esc**, **Cancel** or a tab change clears the preview. Use **STOP ALL** for a move already underway. The count-based **Go to** and jog buttons still act directly.
 

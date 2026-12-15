@@ -793,11 +793,13 @@ class TwinCutawayWidget(QtWidgets.QWidget):
         presenter: TwinPresenter,
         *,
         compact: bool = False,
+        show_vacuum: bool = True,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._presenter = presenter
         self._compact = compact
+        self._show_vacuum = show_vacuum
         self._cache = StaticLayerCache()
         self._last_transform: CutawayTransform | None = None
         self._last_transform_key: tuple | None = None
@@ -972,7 +974,8 @@ class TwinCutawayWidget(QtWidgets.QWidget):
             return
 
         # 2. Full cutaway: outer vacuum line (static tubing + pump/valve housing).
-        self._paint_vacuum_assembly_static(painter, tr, pal)
+        if self._show_vacuum:
+            self._paint_vacuum_assembly_static(painter, tr, pal)
 
         # 3. Outer mu-metal / cryostat shield cutaway with 3-pass soft shadow + brushed metal + grain.
         inst = tr.instrument_rect
@@ -1524,7 +1527,7 @@ class TwinCutawayWidget(QtWidgets.QWidget):
         pal: TwinPalette,
     ) -> None:
         # 1. Dynamic vacuum suction dashes (full cutaway only, confirmed valve+pump only).
-        if not self._compact:
+        if self._show_vacuum and not self._compact:
             self._paint_vacuum_dynamic(painter, view, tr, pal)
 
         # 2. Energized coil glows (driven strictly by envelope / IRM fade, never by requested target alone).

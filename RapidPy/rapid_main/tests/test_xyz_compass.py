@@ -108,6 +108,37 @@ class CompassTests(GuiRig, unittest.TestCase):
         self.assertEqual(self.moves, [(2, expected)])
         self.assertFalse(w.ghost)
 
+    def test_grab_needle_live_preview_and_escape_during_drag(self):
+        self.ready()
+        w = self.rotator()
+        dial = w.compass.dial
+        center = QtCore.QRectF(dial.rect()).center()
+        w.compass.input.setValue(-90)
+        w.compass.button.click()
+        needle = (center - QtCore.QPointF(40, 0)).toPoint()
+        QTest.mousePress(dial, Qt.LeftButton, pos=needle)
+        self.assertEqual(w.ghost, {"turn": -2000})
+        for dx, dy, angle in ((0, -100, 0), (100, 0, 90), (0, 100, 180)):
+            point = (center + QtCore.QPointF(dx, dy)).toPoint()
+            QTest.mouseMove(dial, point)
+            self.assertTrue(dial.dragging)
+            self.assertEqual(w.compass.input.value(), angle)
+            self.assertEqual(w.ghost, {"turn": turn_target(angle, -8000)})
+            self.assertEqual(dial.sweep, angle)
+            self.assertFalse(self.moves)
+        QTest.keyClick(dial, Qt.Key_Escape)
+        QTest.mouseRelease(dial, Qt.LeftButton, pos=point)
+        self.assertFalse(dial.dragging)
+        self.assertFalse(w.ghost)
+        self.assertIsNone(dial.sweep)
+        QTest.mousePress(dial, Qt.LeftButton, pos=needle)
+        QTest.mouseMove(dial, point)
+        QTest.mouseRelease(dial, Qt.LeftButton, pos=point)
+        self.assertFalse(self.moves)
+        w.controls["turn"].move_button.click()
+        self.wait(lambda: not w._busy())
+        self.assertEqual(self.moves, [(2, 4000)])
+
     def test_signed_spin_range_and_actual_multi_turn_travel(self):
         self.ready()
         w = self.rotator()

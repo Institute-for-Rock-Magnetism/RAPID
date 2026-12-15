@@ -203,10 +203,13 @@ class SamplerTests(Rig, unittest.TestCase):
 class WorkspaceTests(GuiRig, unittest.TestCase):
     def test_tabs_shared_console_layout_reset_and_restore(self):
         w = self.window()
-        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())],
+        self.assertEqual([w.tab_bar.tabText(i) for i in range(w.tabs.count())],
                          ["Overview", "XY stage", "Z lift", "Rotator"])
-        keys = ({"axes", "console", "all"}, {"tray", "controls", "console", "x", "y"},
-                {"lift", "controls", "console", "z"}, {"compass", "controls", "console", "turn"})
+        keys = ({"axes", "console", "all"}, {"tray", "console", "x", "y"},
+                {"lift", "console", "z"}, {"compass", "controls", "console", "turn"})
+        self.assertFalse(w.console_button.isChecked())
+        self.assertTrue(all(space.cards["console"].isHidden() for space in w.workspaces.values()))
+        w.console_button.click()
         w.home_trace.emit("Z COM33 lift torque 20%")
         w.home_trace.emit("X COM31 TX @16 135")
         self.app.processEvents()
@@ -216,6 +219,7 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
             self.assertIs(w.workspace, space)
             self.assertEqual(set(space.cards), keys[i])
             log = w.consoles[key].edit
+            self.assertTrue(log.isVisible())
             self.assertIs(log.document(), w.console.edit.document())
             self.assertIn("lift torque", log.toPlainText())
             self.assertIn("X COM31 TX", log.toPlainText())
@@ -224,13 +228,9 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
             space.toggle("console")
         xy = w.workspaces["xy"]
         xy.begin_drag("y")
-        self.assertIn(("left", 2, True), xy.overlay.targets)
+        self.assertIn(("left", 1, True), xy.overlay.targets)
         xy.overlay.hide()
-        xy.move_card("x", "right", 0, True)
-        xy.begin_drag("console")
-        self.assertIn(("right", 2, False), xy.overlay.targets)
-        xy.overlay.hide()
-        xy.set_split("left_lower", .42)
+        xy.set_split("left", .65)
         original = xy.snapshot()
         w.reset_button.click()
         self.assertEqual(w.workspace.slots, w.workspace.default_slots)
@@ -243,25 +243,35 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
         states = {k: space.snapshot() for k, space in w.workspaces.items()}
         w.close()
         second = self.window()
+        self.assertTrue(second.console_button.isChecked())
+        self.assertTrue(second.consoles["turn"].isVisible())
         self.assertEqual(second.tabs.currentIndex(), 3)
         self.assertEqual({k: space.snapshot() for k, space in second.workspaces.items()}, states)
 
-    def test_previous_rotator_layout_keeps_other_tabs(self):
+    def test_console_hidden_again_and_old_tabbed_layout_resets(self):
         w = self.window()
-        w.workspaces["xy"].set_split("columns", .52)
+        w.console_button.click()
+        space = w.workspaces["overview"]
+        space.move_card("console", "right", 0, True)
+        w.console_button.click()
+        self.app.processEvents()
+        self.assertEqual(space.cards["axes"].width(), space.width())
+        self.assertFalse(space.dividers["columns"].isVisible())
+        self.assertFalse(any("Console" in label for _, label in space.move_targets("axes")))
         w.tabs.setCurrentIndex(3)
         w.close()
+        second = self.window()
+        self.assertFalse(second.console_button.isChecked())
+        self.assertTrue(all(space.cards["console"].isHidden() for space in second.workspaces.values()))
+        second.close()
         path = self.root / "layout.json"
         record = json.loads(path.read_text())["layout"]
-        old = record["workspaces"]["turn"]
-        old.update(slots=dict(left=["controls", "console"], right=["turn"]),
-                   splits=dict(columns=.38, left=.36, right=.64))
-        del old["collapsed"]["compass"]
+        record.update(version=3, console_visible=True)
         layout_store.save_layout(path, record)
         restored = self.window()
-        self.assertEqual(restored.tabs.currentIndex(), 3)
+        self.assertEqual(restored.tabs.currentIndex(), 0)
+        self.assertFalse(restored.console_button.isChecked())
         self.assertEqual(restored.workspace.slots, restored.workspace.default_slots)
-        self.assertEqual(restored.workspaces["xy"].splits["columns"], .52)
 
     def test_old_and_invalid_layout_and_disabled_tab(self):
         s = self.c.settings
@@ -276,11 +286,13 @@ class WorkspaceTests(GuiRig, unittest.TestCase):
         w.tabs.setCurrentIndex(3)
         self.assertIn("Not configured — set in Ports", w.control_pages["turn"].currentWidget().text())
         self.assertFalse(w.turn_zero.isVisible())
+        self.assertFalse(w.consoles["turn"].isVisible())
+        w.console_button.click()
         self.assertTrue(w.consoles["turn"].isVisible())
         self.assertTrue(w.stop_button.isVisible())
         w.close()
         layout = json.loads(path.read_text())["layout"]
-        layout["workspaces"]["xy"]["splits"]["left_lower"] = -1
+        layout["workspaces"]["xy"]["splits"]["left"] = -1
         layout_store.save_layout(path, layout)
         self.assertIsNone(layout_store.load_tabbed_layout(path, w.workspaces))
 

@@ -42,6 +42,10 @@ class CompassTests(GuiRig, unittest.TestCase):
         w = self.window()
         w.resize(1260, 830)
         w.tabs.setCurrentWidget(w.workspaces["turn"])
+        # The Escape shortcut is window-scoped: make sure no earlier test's window is active.
+        w.show()
+        w.activateWindow()
+        QTest.qWaitForWindowActive(w)
         self.app.processEvents()
         return w
 

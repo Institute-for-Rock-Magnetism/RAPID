@@ -12,7 +12,7 @@ from rapid_main.autocal import (
     Quality, RunState, StationSnapshot, SweepRequest,
 )
 from rapid_main.autocal.af import canonical_json
-from rapid_main.autocal.evidence import Journal, parse_json, sync_write
+from rapid_main.autocal.evidence import Journal, parse_json, read_object, sync_write, write_object
 from rapid_main.autocal.meter import DetectedUsbMeter, MeterQualification, open_peak_meter
 from rapid_main.config import AppConfig
 from rapid_main.autocal.simulation import SimulatedPeakMeter, SimulatedSafety, SimulatedStation, VirtualClock
@@ -40,6 +40,21 @@ class FakeLiveStation(SimulatedStation):
 
     def temperature_c(self):
         return self.temperature
+
+
+class EvidencePathTests(unittest.TestCase):
+    def test_reports_replace_atomically_past_the_windows_path_limit(self):
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            # The report fits the limit; its longer temporary name does not.
+            path = folder / ("r" * max(20, 235 - len(str(folder)))) / "report.json"
+            path.parent.mkdir()
+            self.assertLess(len(str(path)), 260)
+            self.assertGreater(len(str(path)) + 38, 260)
+            for value in (1, 2):
+                write_object(path, {"value": value})
+                self.assertEqual(read_object(path), {"value": value})
+            self.assertEqual([item.name for item in path.parent.iterdir()], ["report.json"])
 
 
 class ServiceFixture(unittest.TestCase):

@@ -23,6 +23,7 @@ from rapid_main.app import (
     _clamp_main_window_size,
 )
 from rapid_main.config import AppConfig
+from rapidpy_common.glass import fit_workspace_window
 from rapidpy_common.ui import (
     MIN_WINDOW_WIDTH,
     MIN_WINDOW_HEIGHT,
@@ -530,6 +531,24 @@ class TestWindowLayoutHelpers(unittest.TestCase):
             self.assertLessEqual(window.width(), available.width())
         finally:
             window.deleteLater()
+
+    def test_window_fits_keep_the_border_on_the_screen(self) -> None:
+        available = QtCore.QRect(100, 50, 400, 400)
+        for fit in ("guard", "workspace"):
+            with self.subTest(fit=fit):
+                window = QtWidgets.QWidget()
+                self.addCleanup(window.deleteLater)
+                window.setMinimumSize(900, 900)
+                window.show()
+                if window.frameGeometry() == window.geometry():
+                    self.skipTest("This platform draws no window border.")
+                if fit == "guard":
+                    with patch("rapidpy_common.ui._screen_area_for_widget", return_value=available):
+                        _fit_window_to_screen(window)
+                else:
+                    fit_workspace_window(window, (900, 900), screen=_FakeScreen(available, available), fraction=1.0)
+                QtWidgets.QApplication.processEvents()
+                self.assertTrue(available.contains(window.frameGeometry()), window.frameGeometry())
 
     def test_workspace_size_is_bounded_by_the_work_area(self) -> None:
         tiny = QtCore.QRect(0, 0, 280, 160)

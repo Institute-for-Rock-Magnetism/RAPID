@@ -104,3 +104,8 @@ class PortableWindowsManifestTests(unittest.TestCase):
         self.assertIs(evidence["passed"], False)
         self.assertIn("OperatorGuide.md", evidence["error"])
         self.assertEqual(list(reports[0].parent.glob("*.stdout.log")), [])
+        # Profiles stay out of the evidence folder, whose depth the caller chooses.
+        profile = Path(evidence["profile_directory"])
+        self.assertNotIn(self.root, profile.parents)
+        self.assertLessEqual(len(profile.name), 12)
+        self.assertFalse(profile.exists())

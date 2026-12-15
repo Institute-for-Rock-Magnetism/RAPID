@@ -1,4 +1,5 @@
 """Offline layout check on the current virtual Windows work area."""
+from itertools import combinations
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -109,7 +110,12 @@ def run_display_check() -> int:
                        if not control.isVisible() or not dialog.rect().contains(
                            QtCore.QRect(control.mapTo(dialog, QtCore.QPoint()), control.size()))]
             table = dialog._table
-            specimen_visible = table.viewport().rect().intersects(table.visualItemRect(table.item(0, 0)))
+            stacked = {**controls, "treatment": dialog._treatment, "table": table}
+            places = {name: QtCore.QRect(control.mapTo(dialog, QtCore.QPoint()), control.size())
+                      for name, control in stacked.items()}
+            overlapping = [f"{a}/{b}" for a, b in combinations(places, 2) if places[a].intersects(places[b])]
+            row = table.visualItemRect(table.item(0, 0))
+            specimen_visible = row.top() >= 0 and row.bottom() <= table.viewport().rect().bottom()
             direction = dialog._direction
             label_area, label_width = _combo_label_widths(direction)
             label_fits = label_area >= label_width
@@ -118,10 +124,11 @@ def run_display_check() -> int:
             report = {"schema": "rapidpy.display_check.v1", "device_pixel_ratio": screen.devicePixelRatio(),
                       "work_area": [available.width(), available.height()],
                       "dialog_size": [dialog.width(), dialog.height()], "clipped_controls": clipped,
+                      "overlapping_controls": overlapping, "specimen_row_visible": specimen_visible,
                       "direction_width": direction.width(), "direction_text_area": label_area,
                       "direction_label_width": label_width,
                       "dialog_in_work_area": available.contains(dialog.frameGeometry()),
-                      "registry_controls_visible": not clipped and specimen_visible and dialog._select_btn.isEnabled(),
+                      "registry_controls_visible": not clipped and not overlapping and specimen_visible and dialog._select_btn.isEnabled(),
                       "maximized_preserved": window.isMaximized()}
             report["data_review"] = _check_data_review_display(app)
             report["ok"] = report["data_review"]["ok"] and all(report[key] for key in (

@@ -25,7 +25,9 @@ checks startup and the No-Comm UI with a temporary user profile, temporary
 safety journal, and Windows-only PATH. It prints the location of the JSON
 report, which records the manifest hash and the startup and UI results.
 Use `-EvidenceDirectory` to save the report under a specific directory
-outside the package.
+outside the package. The temporary profiles go in a short `rv-*` folder under
+`%TEMP%`, named in the report as `profile_directory`, so a deep evidence
+directory cannot exceed the Windows path limit.
 
 The individual diagnostic entry points are also available.
 

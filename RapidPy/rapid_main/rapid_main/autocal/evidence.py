@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 from rapid_main.calibration_registry import CalibrationRegistryError
 from rapidpy_common.hardware_safety import HardwareSafetyStore
+from rapidpy_common.paths import absolute_io_path
 
 from .af import canonical_json, digest, finite
 from .model import AttemptStatus, MountConfirmation, RepeatAttempt, RunPlan, RunReport
@@ -40,7 +41,7 @@ def parse_json(data):
 
 def read_object(path):
     try:
-        payload = parse_json(path.read_bytes())
+        payload = parse_json(absolute_io_path(path).read_bytes())
         if not isinstance(payload, dict):
             raise ValueError("Expected a JSON object.")
         return payload
@@ -49,11 +50,12 @@ def read_object(path):
 
 
 def file_digest(path):
-    return sha256(path.read_bytes()).hexdigest()
+    return sha256(absolute_io_path(path).read_bytes()).hexdigest()
 
 
 def sync_write(path, data, *, mode):
-    with path.open(mode) as handle:
+    # The long temporary names can pass Windows' 260-character limit.
+    with absolute_io_path(path).open(mode) as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
@@ -67,9 +69,9 @@ def write_object(path, payload, *, exclusive=False):
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         sync_write(temporary, data, mode="xb")
-        os.replace(temporary, path)
+        os.replace(absolute_io_path(temporary), absolute_io_path(path))
     finally:
-        temporary.unlink(missing_ok=True)
+        absolute_io_path(temporary).unlink(missing_ok=True)
 
 
 class CoilCooling:

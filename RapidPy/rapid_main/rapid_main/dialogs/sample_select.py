@@ -20,6 +20,10 @@ _DIRECTIONS = (
     ("Up then Down", True, True), ("Down with saved Up", False, True),
 )
 
+_COMPACT_HEIGHT = 450
+_COMPACT_INDEX_WIDTH = 160
+_NO_MAXIMUM = 16777215  # QWIDGETSIZE_MAX
+
 
 class SampleSelectDialog(QtWidgets.QDialog):
     """Filterable sample browser — replaces VB6 frmSampleSelect."""
@@ -49,6 +53,17 @@ class SampleSelectDialog(QtWidgets.QDialog):
                 handle.screen().availableGeometryChanged.connect(self._fit_to_screen)
             handle.screenChanged.connect(self._fit_to_screen)
             self._screen_signal_connected = True
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._set_compact(event.size().height() < _COMPACT_HEIGHT)
+
+    def _set_compact(self, compact: bool) -> None:
+        """On short displays drop the repeated title and keep the registry on one line."""
+        if compact == self._title.isHidden():
+            return
+        self._title.setHidden(compact)
+        self._indexes.setMaximumWidth(_COMPACT_INDEX_WIDTH if compact else _NO_MAXIMUM)
 
     def _fit_to_screen(self, screen: QtCore.QObject | None = None) -> None:
         fit_workspace_window(self, (self.width(), self.height()),
@@ -106,6 +121,7 @@ class SampleSelectDialog(QtWidgets.QDialog):
         hdr.setObjectName("dialogTitle")
         hdr.setAccessibleName("Sample index title")
         vl.addWidget(hdr)
+        self._title = hdr
 
         registry = QtWidgets.QWidget()
         registry_row = FlowLayout(registry, margin=0, h_spacing=6, v_spacing=4)
@@ -157,7 +173,7 @@ class SampleSelectDialog(QtWidgets.QDialog):
 
         # Table
         self._table = QtWidgets.QTableWidget(0, len(_COLS))
-        self._table.setMinimumHeight(68)
+        self._table.setMinimumHeight(76)  # header, one full row and the scroll bar
         self._table.setHorizontalHeaderLabels(list(_COLS))
         self._table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
@@ -174,7 +190,8 @@ class SampleSelectDialog(QtWidgets.QDialog):
         defaults.setContentsMargins(0, 0, 0, 0)
         defaults.setVerticalSpacing(4)
         defaults.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        defaults.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+        # Wrapping rows under-reports the form's height and lets its fields overlap.
+        defaults.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.DontWrapRows)
         self._treatment = QtWidgets.QLineEdit()
         self._treatment.setPlaceholderText("Use the current Sequence when blank")
         self._treatment.setAccessibleName("Treatment sequence for this index")

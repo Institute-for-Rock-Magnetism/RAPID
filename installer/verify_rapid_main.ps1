@@ -28,8 +28,12 @@ $bundlePrefix = $Bundle + [IO.Path]::DirectorySeparatorChar
 if ($evidenceParent -eq $Bundle -or $evidenceParent.StartsWith($bundlePrefix, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Verification evidence must be written outside the bundle.'
 }
-$checkRoot = Join-Path $evidenceParent ('release-check-' + [guid]::NewGuid().ToString('N'))
+$checkId = [guid]::NewGuid().ToString('N')
+$checkRoot = Join-Path $evidenceParent ('release-check-' + $checkId)
 New-Item -ItemType Directory -Path $checkRoot -Force | Out-Null
+# Isolated profiles go in a short folder. Nested under the evidence they can pass
+# Windows' 260-character limit and fail checks that have nothing to do with the bundle.
+$profileRoot = Join-Path ([IO.Path]::GetTempPath()) ('rv-' + $checkId.Substring(0, 8))
 $console = Join-Path $Bundle 'RapidPyMainConsole.exe'
 $windows = [Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
 $system = Join-Path $windows 'System32'
@@ -82,7 +86,7 @@ function Measure-BundledProcess {
 function Invoke-BundledCheck {
     param([string]$Name, [string]$Argument, [string]$Scale = '', [switch]$SamplePerformance)
 
-    $profile = Join-Path $checkRoot $Name
+    $profile = Join-Path $profileRoot $Name
     $roaming = Join-Path $profile 'AppData\Roaming'
     $local = Join-Path $profile 'AppData\Local'
     $scratch = Join-Path $local 'Temp'
@@ -176,6 +180,7 @@ $report = [ordered]@{
     scope = 'offline startup and UI with an isolated profile and Windows-only PATH'
     os_version = [Environment]::OSVersion.VersionString
     executable = $console
+    profile_directory = $profileRoot
     passed = $false
 }
 try {
@@ -185,7 +190,7 @@ try {
     $startup = $report.startup
     if ($startup.schema -cne 'rapidpy.startup_environment.v1' -or $startup.ok -ne $true -or
         $startup.packaged -ne $true -or $startup.config_exists -ne $false -or
-        $startup.config_path -ne (Join-Path $checkRoot 'startup\config.json') -or
+        $startup.config_path -ne (Join-Path $profileRoot 'startup\config.json') -or
         $startup.python_executable -ne $console -or
         -not $startup.icon_path.StartsWith($bundlePrefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Startup evidence did not identify the bundled executable, assets and isolated configuration.'

@@ -1,11 +1,8 @@
-"""Qt-free display geometry and passive instrument state."""
+"""Moved to :mod:`rapidpy_common.twin`. This package is kept for existing imports.
 
-from .feed import TwinFeed, capture_reading, operation_scope
-from .geometry import geometry_from_config
-from .physics import derive_alarms, field_view, interpolate_axis, pickup_curve, render_state
-from .store import TwinReader, TwinStore
-
-__all__ = [
-    "TwinFeed", "TwinReader", "TwinStore", "capture_reading", "derive_alarms", "field_view", "geometry_from_config",
-    "interpolate_axis", "operation_scope", "pickup_curve", "render_state",
-]
+It stays a real package so that its submodules resolve to the aliases here and
+never load a second copy of the twin classes.
+"""
+from . import feed, geometry, model, physics, producers, store
+from rapidpy_common.twin import *
+from rapidpy_common.twin import __all__

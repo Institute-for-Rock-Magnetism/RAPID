@@ -15,7 +15,7 @@ from rapid_main.dialogs.squid_comm import SquidCommDialog
 from rapid_main.dialogs.squid_stream import SquidStreamDialog
 from rapidpy_common.squid_stream import PositionSample, SquidReadTiming, SquidStreamSample, SquidTrace
 
-from tests.test_squid_stream import FakeStreamClient
+from rapidpy_common.tests.fakes import FakeStreamClient
 
 _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 

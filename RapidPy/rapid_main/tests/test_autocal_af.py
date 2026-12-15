@@ -52,7 +52,7 @@ class AutocalPlanningTests(unittest.TestCase):
     def test_module_origin_and_legacy_settings(self):
         path = Path(config_module.__file__).resolve()
         print(f"Autocal imports config from {path}")
-        self.assertEqual(path.parents[3], Path(__file__).resolve().parents[3])
+        self.assertEqual(path.parents[2], Path(__file__).resolve().parents[3])
         cfg = AppConfig._from_dict({"af_demag": {"axial_max_mT": 10}})
         self.assertEqual(cfg.af_demag.hardware_field_cap("axial"), 10)
         self.assertIsNone(cfg.af_demag.axial_calibration_record_id)

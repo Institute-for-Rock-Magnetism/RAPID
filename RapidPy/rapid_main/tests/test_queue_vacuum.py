@@ -9,7 +9,7 @@ from rapid_main.diagnostic_services import VacuumBackendAdapter
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore
 from rapidpy_common.queue_safety import QueueSafetyStore, QueueWorkflowSession, QueueSafeStateRecord
 from updown_control.app import VacuumController
-from tests.test_vacuum_transport import _FakeVacuumSerial
+from rapidpy_common.tests.fakes import FakeVacuumSerial as _FakeVacuumSerial
 
 
 class SerialInterface(_FakeVacuumSerial):

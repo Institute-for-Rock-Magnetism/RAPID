@@ -7,13 +7,13 @@ Labels retain both parameters: RRM100/5 (100 mT at 5 rps).
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
-import re
 import time
 import uuid
 
 from .af_treatment import (AfTreatmentRecord, AfTreatmentPhase, AfTreatmentError,
                            CalibratedAfRamp, plan_calibrated_af_ramp)
 from .arm_bias import reset_after_bias
+from rapidpy_common.treatment_labels import parse_rrm_request
 
 
 @dataclass(frozen=True)
@@ -27,15 +27,6 @@ class RrmTreatmentPlan:
     full_rotation: int
     native_1rps: int
     bias_mT: float | None = None
-
-
-def parse_rrm_request(label):
-    match = re.fullmatch(r"(RRMZ|RRM)\s*(\d+(?:\.\d+)?)\s*/\s*(-?\d+(?:\.\d+)?)(?:\s*RPS)?(?:\s*@\s*(\d+(?:\.\d+)?))?", label.strip().upper())
-    if not match:
-        raise ValueError("RRM requires field and signed spin speed: RRM100/5 or RRMZ100/-5 (mT/rps).")
-    field, speed = float(match[2]), float(match[3])
-    bias = float(match[4]) if match[4] is not None else None
-    return match[1], field, speed, bias
 
 
 def plan_rrm_treatment(label, config, *, sample_height=None):

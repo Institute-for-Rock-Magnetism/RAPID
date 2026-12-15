@@ -12,7 +12,7 @@ from rapidpy_common.vacuum_diagnostic_safety import VacuumHoldSession
 from rapidpy_common.hardware import MoveResult
 from rapid_main.hardware_contracts import QueueHardwareBackend
 from rapid_main.config import AppConfig
-from test_vacuum_transport import _FakeVacuumSerial
+from rapidpy_common.tests.fakes import FakeVacuumSerial as _FakeVacuumSerial
 
 
 class FakeVacuum:

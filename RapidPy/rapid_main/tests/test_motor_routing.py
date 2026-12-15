@@ -7,23 +7,7 @@ from rapid_main.legacy_ini import import_vb6_ini
 from rapid_main.hardware_contracts import _build_motor_controller_config
 from rapidpy_common.hardware import HardwareError, MotorAxisConfig, MotorControllerConfig
 from rapidpy_common.motor_routing import RoutedMotorSerialClient
-
-
-class FakeSerial:
-    def __init__(self, **kwargs):
-        self.port = kwargs["port"]
-        self.kwargs = kwargs
-        self.is_open = True
-        self.writes = []
-
-    def write(self, value):
-        self.writes.append(value)
-
-    def flush(self): pass
-    def reset_input_buffer(self): pass
-    def reset_output_buffer(self): pass
-    def close(self): self.is_open = False
-    def read_until(self, _terminator): return b"@16 ACK 0000\r"
+from rapidpy_common.tests.fakes import FakeSerial
 
 
 class MotorRoutingTests(unittest.TestCase):

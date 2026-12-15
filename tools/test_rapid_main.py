@@ -1,8 +1,16 @@
-"""Run a RAPID regression suite with isolated settings and hardware blocked by default."""
+"""Run the RAPID regression suites with isolated settings and hardware blocked by default.
+
+Each module keeps its tests in RapidPy/<module>/tests; integration tests stay in
+RapidPy/rapid_main/tests. Without --suite every suite with a matching file runs,
+each in its own process. Module suites run without rapid_main on the path, so a
+module that starts to depend on RAPID Main again fails here.
+"""
 from pathlib import Path
 import argparse
 from fnmatch import fnmatchcase
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -64,6 +72,9 @@ class RegressionLoader(unittest.TestLoader):
         super().__init__()
         self.excluded_patterns = excluded_patterns
 
+    def _match_path(self, path, full_path, pattern):
+        return super()._match_path(path, full_path, pattern) and not is_pytest_file(Path(full_path))
+
     def loadTestsFromModule(self, module, *args, **kwargs):
         source = getattr(module, "__file__", None)
         if source and any(fnmatchcase(Path(source).name, pattern) for pattern in self.excluded_patterns):
@@ -71,10 +82,52 @@ class RegressionLoader(unittest.TestLoader):
         return super().loadTestsFromModule(module, *args, **kwargs)
 
 
+def available_suites() -> list[str]:
+    """RAPID Main first, then every module that ships tests."""
+    names = sorted(path.parent.name for path in (ROOT / "RapidPy").glob("*/tests"))
+    return sorted(names, key=lambda name: name != "rapid_main")
+
+
+def suite_files(suite: str, args) -> tuple[list[Path], list[Path]]:
+    """Return the matching (unittest, pytest) files of one suite."""
+    runnable, pytest_only = [], []
+    for path in sorted((ROOT / "RapidPy" / suite / "tests").glob("*.py")):
+        if fnmatchcase(path.name, args.pattern) and not any(fnmatchcase(path.name, p) for p in args.exclude_pattern):
+            (pytest_only if is_pytest_file(path) else runnable).append(path)
+    return runnable, pytest_only
+
+
+def is_pytest_file(path: Path) -> bool:
+    """Some older module tests are pytest functions, which unittest cannot run."""
+    return re.search(r"^(?:import pytest|from pytest|def test_)", path.read_text(encoding="utf-8"), re.MULTILINE) is not None
+
+
+def run_all(args) -> int:
+    """Run each matching suite in its own process and report every result."""
+    results, pytest_only = {}, []
+    for suite in available_suites():
+        runnable, other = suite_files(suite, args)
+        pytest_only += other
+        if not runnable:
+            continue
+        print(f"\n=== {suite} ({len(runnable)} files)", file=sys.stderr, flush=True)
+        results[suite] = subprocess.run([sys.executable, "-u", str(Path(__file__).resolve()),
+                                         *sys.argv[1:], "--suite", suite]).returncode
+    if not results:
+        print(f"No tests matched {args.pattern!r} in any suite.", file=sys.stderr)
+        return 2
+    print("\n=== Summary", file=sys.stderr)
+    for suite, code in results.items():
+        print(f"  {'ok  ' if code == 0 else 'FAIL'} {suite}" + (f" (exit {code})" if code else ""), file=sys.stderr)
+    for path in pytest_only:
+        print(f"  not run (needs pytest): {path.relative_to(ROOT)}", file=sys.stderr)
+    return 1 if any(results.values()) else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('--suite', choices=('rapid_main', 'data_viewer'), default='rapid_main',
-                        help='Test suite to run (default: rapid_main)')
+    parser.add_argument('--suite', choices=('all', *available_suites()), default='all',
+                        help='Test suite to run (default: all, one process per suite)')
     parser.add_argument('--pattern', default='test*.py', help='Unittest discovery filename pattern')
     parser.add_argument('--exclude-pattern', action='append', default=[],
                         help='Exclude test files matching this filename pattern (repeatable)')
@@ -82,6 +135,8 @@ def main() -> int:
     parser.add_argument('--stall-trace', action='store_true', help='Dump thread stacks after a minute without suite completion')
     parser.add_argument('--allow-hardware', action='store_true', help='Permit real hardware access during tests')
     args = parser.parse_args()
+    if args.suite == 'all':
+        return run_all(args)
     watchdog = StackWatchdog() if args.stall_trace else None
     if watchdog is not None:
         watchdog.start()
@@ -95,6 +150,9 @@ def main() -> int:
 
 
 def run_suite(args) -> int:
+    if args.suite != "rapid_main":
+        main_path = str(ROOT / "RapidPy" / "rapid_main")
+        sys.path[:] = [entry for entry in sys.path if entry != main_path]
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     if args.allow_hardware:
         print("\n*** WARNING: HARDWARE GUARD DISABLED. TESTS CAN OPERATE REAL DEVICES. ***\n",

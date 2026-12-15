@@ -24,11 +24,16 @@ jobs:
       - name: Install declared build dependencies
         shell: pwsh
         run: python -m pip install "setuptools>=69" wheel "./RapidPy[build]"
-      - name: Run the Data Review regression suite
+      - name: Run each module's regression suite without RAPID Main
         shell: pwsh
         run: |
-          python -u tools/test_rapid_main.py --suite data_viewer --verbose --stall-trace > data-review-tests.log 2>&1
-          if ($LASTEXITCODE -ne 0) { Get-Content data-review-tests.log -Tail 120; exit 1 }
+          foreach ($tests in Get-ChildItem RapidPy/*/tests -Directory) {
+            $suite = $tests.Parent.Name
+            if ($suite -eq 'rapid_main') { continue }  # the integration tests run below
+            $log = "rapidpy-module-$suite.log"
+            python -u tools/test_rapid_main.py --suite $suite --verbose --stall-trace > $log 2>&1
+            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; exit 1 }
+          }
       - name: Run the main-app regression suite in separate processes
         shell: pwsh
         run: |
@@ -41,7 +46,7 @@ jobs:
             ) }
           )
           foreach ($group in $groups) {
-            $testArguments = @('--pattern', $group.Pattern, '--verbose', '--stall-trace')
+            $testArguments = @('--suite', 'rapid_main', '--pattern', $group.Pattern, '--verbose', '--stall-trace')
             foreach ($pattern in $group.Exclude) {
               $testArguments += @('--exclude-pattern', $pattern)
             }
@@ -54,7 +59,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen:configfile=tools/sequence-test-display.json
         run: |
-          python -u tools/test_rapid_main.py --pattern test_sequence_ui_smoke.py --verbose --stall-trace > sequence-layout-tests.log 2>&1
+          python -u tools/test_rapid_main.py --suite rapid_main --pattern test_sequence_ui_smoke.py --verbose --stall-trace > sequence-layout-tests.log 2>&1
           if ($LASTEXITCODE -ne 0) { Get-Content sequence-layout-tests.log -Tail 120; exit 1 }
       - name: Retain regression evidence
         if: always()

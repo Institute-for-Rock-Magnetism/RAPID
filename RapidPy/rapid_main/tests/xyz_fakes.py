@@ -128,7 +128,7 @@ class Motor:
         if axis.motor_id == 3:
             self.rig.top = target == 0
         if getattr(self.rig, "short", None) == axis.motor_id:
-            target -= 200
+            target -= getattr(self.rig, "short_by", 200)
         self.rig.raw[axis.motor_id] = target
         self.observe(axis, 0, target)
         return MoveResult(target, target, True)

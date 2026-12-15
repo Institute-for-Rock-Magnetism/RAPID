@@ -242,13 +242,13 @@ class PortsAndTrayTests(GuiRig, unittest.TestCase):
         reach = abs(self.c.station.motion.one_step) * .1
         x, y = table.xy_target(46)
         near = {"x": x - 1, "y": y + round(.9 * reach)}  # outside the 2% motion check
-        self.assertIsNone(self.c.station.observed_slot(near))
+        self.assertEqual(self.c.station.observed_slot(near), 46)
         self.assertEqual(tray.point(near), tray.centers[46])
         far = {"x": x, "y": y + round(2 * reach)}
-        self.assertIsNone(tray.display_slot(far))
+        self.assertIsNone(self.c.station.observed_slot(far))
         self.assertNotEqual(tray.point(far), tray.centers[46])
 
-    def test_load_preview_respects_soft_limits(self):
+    def test_load_runs_the_corner_switch_search(self):
         self.ready()
         w = self.window()
         w.tabs.setCurrentWidget(w.workspaces["xy"])
@@ -259,5 +259,6 @@ class PortsAndTrayTests(GuiRig, unittest.TestCase):
         self.assertEqual(w.tray._special_target, w.tray.LOAD_TARGET)
         w.controls["xy"].move_button.click()
         self.wait(lambda: not w._busy())
-        self.assertIn("soft limits", w.warning.label.text())
-        self.assertFalse(self.moves)
+        corner = self.c.station.motion.xy_corner_distance
+        self.assertEqual(self.moves, [(1, corner), (4, corner)])
+        self.assertNotIn("soft limits", w.warning.label.text())

@@ -177,6 +177,51 @@ class ControllerTests(Rig, unittest.TestCase):
         speeds = [speed for motor, speed in self.speeds if motor == 1]
         self.assertEqual(speeds[1], round(.5 * speeds[0]))
 
+    def test_cup_move_accepts_the_short_settle_seen_on_the_bench(self):
+        # Bench, cup 47: X from -4 to target 50 settled at 8, also after the
+        # half-speed retry. VB6 never fails XY slop; RapidPy accepts 10% of OneStep.
+        self.ready()
+        self.short, self.short_by = 1, 42
+        target = self.c.station.target(47)
+        self.c.move(target)
+        self.assertEqual(self.moves, [(1, target["x"]), (4, target["y"])] * 2)
+        self.assertEqual(self.c.positions["x"], target["x"] - 42)
+        self.assertEqual(self.c.station.observed_slot(self.c.positions), 47)
+        self.c.move({"z": self.c.station.settings.target_raw})  # lowering is allowed over cup 47
+
+    def test_lift_lowers_only_over_a_cup(self):
+        self.ready()
+        reach = self.c.station.align_reach()
+        cup = self.c.station.target(46)
+        for offset, allowed in ((round(.9 * reach), True), (round(1.5 * reach), False)):
+            with self.subTest(offset=offset):
+                self.c.move({"z": 0})
+                self.c.move({"x": cup["x"] + offset, "y": cup["y"] - offset})
+                if allowed:
+                    self.c.move({"z": -100})
+                else:
+                    with self.assertRaisesRegex(HardwareError, "aligned over one calibrated hole"):
+                        self.c.move({"z": -100})
+
+    def test_load_is_a_vb6_switch_search_to_the_negative_corner(self):
+        self.ready()
+        self.c.move(self.c.station.target(12))
+        self.moves.clear()
+        client, _ = self.c._bound("x")
+        move_motor = client.move_motor
+        options = []
+
+        def move(axis, target, speed, **kw):
+            options.append((axis.motor_id, target, speed, kw.get("stop_enable"), kw.get("relative_mode")))
+            return move_motor(axis, target, speed, **kw)
+
+        with patch.object(client, "move_motor", move):
+            self.c.move_to_load()
+        corner, speed = self.c.station.motion.xy_corner_distance, self.c.station.motion.changer_speed
+        self.assertEqual(self.moves, [(1, corner), (4, corner)])
+        self.assertEqual(options, [(1, corner, speed, -1, True)])
+        self.assertEqual(self.c.state, "Idle")
+
     def test_cup_move_refreshes_admission_after_a_long_x_retry(self):
         self.ready()
         self.short = 1

@@ -86,6 +86,9 @@ jobs:
           python -m pip install "setuptools>=69" wheel "./RapidPy[build]"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pip uninstall --yes berkeley-rapidpy
+      - name: Use a temporary folder without an 8.3 short name
+        shell: bash
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Run the module's tests with hardware blocked
         shell: pwsh
         env:

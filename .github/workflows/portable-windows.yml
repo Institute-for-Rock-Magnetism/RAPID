@@ -10,7 +10,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Check out the candidate
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -29,19 +29,25 @@ jobs:
           python -m pip install "setuptools>=69" wheel "./RapidPy[build]"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pip uninstall --yes berkeley-rapidpy
+      - name: Use a temporary folder without an 8.3 short name
+        shell: bash
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Run each module's regression suite without RAPID Main
         shell: pwsh
         run: |
+          $failed = @()
           foreach ($tests in Get-ChildItem RapidPy/*/tests -Directory) {
             $suite = $tests.Parent.Name
             if ($suite -eq 'rapid_main') { continue }  # the integration tests run below
             $log = "rapidpy-module-$suite.log"
             python -u tools/test_rapid_main.py --suite $suite --verbose --stall-trace > $log 2>&1
-            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; exit 1 }
+            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; $failed += $suite }
           }
+          if ($failed) { Write-Output "::error::Failed: $($failed -join ', ')"; exit 1 }
       - name: Run the main-app regression suite in separate processes
         shell: pwsh
         run: |
+          $failed = @()
           $groups = @(
             @{ Name = 'a-l'; Pattern = 'test_[a-l]*.py' },
             @{ Name = 'm-p'; Pattern = 'test_[m-p]*.py' },
@@ -57,8 +63,9 @@ jobs:
             }
             $log = "rapidpy-main-$($group.Name).log"
             python -u tools/test_rapid_main.py @testArguments > $log 2>&1
-            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; exit 1 }
+            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; $failed += $group.Name }
           }
+          if ($failed) { Write-Output "::error::Failed: $($failed -join ', ')"; exit 1 }
       - name: Run the Sequence layout checks on a desktop work area
         shell: pwsh
         env:
@@ -73,6 +80,7 @@ jobs:
           name: rapidpy-windows-regression
           path: |
             rapidpy-main-*.log
+            rapidpy-module-*.log
             data-review-tests.log
             sequence-layout-tests.log
           if-no-files-found: ignore

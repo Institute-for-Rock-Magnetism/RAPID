@@ -24,7 +24,11 @@ jobs:
           architecture: x64
       - name: Install declared build dependencies
         shell: pwsh
-        run: python -m pip install "setuptools>=69" wheel "./RapidPy[build]"
+        # Keep the dependencies only. An installed copy would hide the checked-out modules.
+        run: |
+          python -m pip install "setuptools>=69" wheel "./RapidPy[build]"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip uninstall --yes berkeley-rapidpy
       - name: Run each module's regression suite without RAPID Main
         shell: pwsh
         run: |

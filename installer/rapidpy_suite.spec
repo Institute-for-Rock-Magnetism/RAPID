@@ -14,7 +14,8 @@ sys.path.insert(0, str(packages))
 inventory = packages / "launchers.json"
 apps = json.loads(inventory.read_text(encoding="utf-8-sig"))
 project = tomllib.loads((root / "RapidPy/pyproject.toml").read_text(encoding="utf-8"))
-version = project["project"]["version"]
+# A module release carries the module's own version.
+version = os.environ.get("RAPIDPY_APP_VERSION") or project["project"]["version"]
 numbers = (*map(int, version.split(".")), 0)
 
 

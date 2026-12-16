@@ -1,0 +1,146 @@
+# Shared by every module repository. Each one calls this from its own release.yml.
+name: Build and release one module
+
+'on':
+  workflow_call:
+    inputs:
+      module:
+        description: Folder under RapidPy in RAPID
+        required: true
+        type: string
+      publish:
+        description: Publish if this version has no release yet
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      needed: ${{ steps.plan.outputs.needed }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      asset: ${{ steps.plan.outputs.asset }}
+      title: ${{ steps.plan.outputs.title }}
+    steps:
+      - name: Check out RAPID and its modules
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: Institute-for-Rock-Magnetism/RAPID
+          ref: main
+          persist-credentials: false
+          submodules: recursive
+      - name: Use this commit, with the newest main of the other modules
+        id: source
+        shell: bash
+        env:
+          MODULE: ${{ inputs.module }}
+        run: |
+          git submodule update --init --remote
+          git -C "RapidPy/$MODULE" fetch --quiet origin "$GITHUB_SHA"
+          git -C "RapidPy/$MODULE" checkout --quiet --detach "$GITHUB_SHA"
+          git submodule status
+      - name: Read the version and changelog
+        id: plan
+        shell: bash
+        env:
+          MODULE: ${{ inputs.module }}
+          PYTHONUTF8: '1'
+        run: python tools/release_plan.py --module "$MODULE" --out release
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.needed == 'true' || !inputs.publish
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Check out RAPID and its modules
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: Institute-for-Rock-Magnetism/RAPID
+          ref: main
+          persist-credentials: false
+          submodules: recursive
+      - name: Use this commit, with the newest main of the other modules
+        shell: bash
+        env:
+          MODULE: ${{ inputs.module }}
+        run: |
+          git submodule update --init --remote
+          git -C "RapidPy/$MODULE" fetch --quiet origin "$GITHUB_SHA"
+          git -C "RapidPy/$MODULE" checkout --quiet --detach "$GITHUB_SHA"
+          git submodule status
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install build dependencies
+        shell: pwsh
+        run: python -m pip install "setuptools>=69" wheel "./RapidPy[build]"
+      - name: Run the module's tests with hardware blocked
+        shell: pwsh
+        env:
+          MODULE: ${{ inputs.module }}
+        run: |
+          if (-not (Test-Path "RapidPy/$env:MODULE/tests")) {
+            Write-Output "::notice::$env:MODULE has no tests of its own. RAPID's integration tests cover it."
+            exit 0
+          }
+          python -u tools/test_rapid_main.py --suite $env:MODULE --verbose --stall-trace
+          exit $LASTEXITCODE
+      - name: Build and self-check the app
+        if: needs.plan.outputs.asset != ''
+        shell: pwsh
+        env:
+          MODULE: ${{ inputs.module }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: .\installer\build_rapid_main.ps1 -Python (Get-Command python.exe).Source -Module $env:MODULE -ModuleVersion $env:VERSION
+      - name: Package the release
+        shell: bash
+        env:
+          MODULE: ${{ inputs.module }}
+          ASSET: ${{ needs.plan.outputs.asset }}
+          PYTHONUTF8: '1'
+        run: |
+          if [ -n "$ASSET" ]; then
+            python tools/release_plan.py --module "$MODULE" --out release --bundle dist/RapidPy
+          else
+            python tools/release_plan.py --module "$MODULE" --out release
+          fi
+      - name: Keep the release files
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [plan, build]
+    if: inputs.publish && needs.plan.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Get the release files
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: release
+          path: release
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          TITLE: ${{ needs.plan.outputs.title }}
+        run: |
+          shopt -s nullglob
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TITLE" --notes-file release/notes.md --latest \
+            release/*.zip release/SHA256SUMS*.txt release/latest*.json

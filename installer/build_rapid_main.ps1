@@ -3,6 +3,9 @@ param(
     [string[]]$App,
     [switch]$IncludeDriver,
     [switch]$NoDesktop,
+    # Build one module's app on its own, for that module's release. Never installs.
+    [string]$Module = '',
+    [ValidatePattern('^(\d+\.\d+\.\d+)?$')][string]$ModuleVersion = '',
     [ValidatePattern('^([0-9a-f]{40}|[0-9a-f]{64})?$')][string]$SourceRevision = ""
 )
 # Native tools (pip, PyInstaller) log to stderr; Windows PowerShell 5.1 turns that into
@@ -29,6 +32,7 @@ $wheel = $wheels[0]
 & $Python -m pip --disable-pip-version-check install --no-index --no-deps --no-compile --upgrade --target $packageDir $wheel.FullName
 if ($LASTEXITCODE -ne 0) { throw 'Release package staging failed.' }
 $savedPackageDir = $env:RAPIDPY_RELEASE_PACKAGES
+$savedAppVersion = $env:RAPIDPY_APP_VERSION
 try {
     $env:RAPIDPY_RELEASE_PACKAGES = $packageDir
     $apps = Import-PowerShellDataFile (Join-Path $repoRoot 'tools\windows_apps.psd1') -ErrorAction Stop
@@ -36,15 +40,25 @@ try {
     # Keep shared Python packages in the wheel. Only active apps get launchers.
     foreach ($name in @($apps.Keys)) {
         if ($apps[$name].Retired) { $apps.Remove($name) }
+        elseif ($Module -and $name -ne $Module) { $apps.Remove($name) }
     }
+    if (-not $apps.Count) { throw "$Module has no app to build." }
+    $env:RAPIDPY_APP_VERSION = $ModuleVersion
     $apps | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageDir 'launchers.json') -Encoding UTF8 -ErrorAction Stop
     & $Python -m PyInstaller --noconfirm --distpath (Join-Path $repoRoot 'dist') --workpath (Join-Path $stage 'build') (Join-Path $PSScriptRoot 'rapidpy_suite.spec')
     if ($LASTEXITCODE -ne 0) { throw 'Portable app build failed.' }
 } finally {
     $env:RAPIDPY_RELEASE_PACKAGES = $savedPackageDir
+    $env:RAPIDPY_APP_VERSION = $savedAppVersion
 }
 $ErrorActionPreference = 'Stop'
 $bundleDir = Join-Path $repoRoot 'dist\RapidPy'
+if ($Module) {
+    & $Python (Join-Path $PSScriptRoot 'check_suite.py') $bundleDir
+    if ($LASTEXITCODE -ne 0) { throw 'App self-check failed.' }
+    Write-Output "Module app: $bundleDir"
+    return
+}
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\rapid-main-portable-release.md') -Destination (Join-Path $bundleDir 'OperatorGuide.md') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\rapid_hardware_acceptance_procedure_2026-08-29.md') -Destination (Join-Path $bundleDir 'StationAcceptance.md') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'verify_rapid_main.ps1') -Destination (Join-Path $bundleDir 'Verify-RapidPy.ps1')

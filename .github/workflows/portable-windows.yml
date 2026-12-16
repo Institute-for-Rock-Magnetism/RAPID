@@ -2,6 +2,7 @@ name: Qualify the portable Windows bundle
 
 'on':
   workflow_dispatch:
+  workflow_call:  # release.yml builds and verifies the suite here
 
 permissions:
   contents: read

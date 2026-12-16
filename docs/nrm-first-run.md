@@ -47,7 +47,19 @@ simulated hardware only.
 
 **Stop After This Cup** ends with the lift up. **Stop Now** stops it where it is, so press
 **Raise Lift to Top** next. The first cup is measured again at the end; a difference there is drift in
-the lift's zero, not the tray. Results are in `tray_surveys` in the data folder. The calibration isn't changed.
+the lift's zero, not the tray. The calibration isn't changed.
+
+Each survey saves its own folder under `tray_surveys` in the data folder, written cup by cup so a
+stopped survey keeps what it measured:
+
+| File | Contents |
+|---|---|
+| `cups.csv` | One row per cup: planned and actual X and Y, floor height, how closely the touches agree, and the lift count back at the top switch |
+| `touches.csv` | Every touch: time, height, torque at contact and torque while moving freely |
+| `lift_trace.csv` | Every lift reading during each descent: time, position, target, position error, speed and torque |
+| `survey.json` | Operator, settings and the summary |
+
+`RapidPyMain.exe --open tray_survey` goes straight to this window after sign-in.
 
 ## Outputs, before the NRM run
 

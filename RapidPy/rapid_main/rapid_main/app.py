@@ -4733,6 +4733,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self._launch_login()
         finally:
             self._login_pending = False
+        destination, self._open_after_login = getattr(self, "_open_after_login", None), None
+        if destination:
+            self._guide_after_login = False
+            self._open_transition_destination(destination)
+            return
         if getattr(self, "_guide_after_login", False):
             self._guide_after_login = False
             self._launch_startup_guide_if_enabled()
@@ -5570,7 +5575,7 @@ def _apply_desktop_theme(app: QtWidgets.QApplication) -> None:
     apply_macos_glass_theme(app)  # last: the macOS glass layer wins
 
 
-def main() -> int:
+def main(*, open_after_login: str | None = None) -> int:
     from rapidpy_common.af_history import start_history_writer
     from rapidpy_common.gui_gc import install as install_gui_thread_gc
 
@@ -5600,6 +5605,7 @@ def main() -> int:
         window, update_config(), busy_reason=lambda: busy_reason(window), allow_install=True,
     )
     window._login_pending = True  # the Quick Start guide waits for sign-in
+    window._open_after_login = open_after_login
     set_app_icon(window, icon_name, assets_dir)
     screen = app.primaryScreen()
     if screen is not None:

@@ -22,6 +22,7 @@ import time
 import math
 import re
 import threading
+from datetime import datetime, timezone
 import copy
 from functools import wraps
 from dataclasses import dataclass, asdict
@@ -2585,10 +2586,12 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         self.goto_hole(hole=cup)
         self._slot_geometry.specimen_slot(cup)
         config, lift, names = self._client.config, self._axes['Up/Down'], (*self._changer_labels(), 'Up/Down')
-        touches = []
+        touches, seen = [], {}
 
         def home(observations, phase):
-            self._require_move_success('raise the lift', self._client.home_to_top(lift))
+            raised = self._client.home_to_top(lift)
+            self._require_move_success('raise the lift', raised)
+            seen['top'] = raised.final_position
             stopped = self._observe_stopped(names, observations, phase)
             self._require_lift_clearance(stopped)
             if self._slot_from_readbacks(stopped) != cup:
@@ -2600,6 +2603,7 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
             self._require_lift_clearance(initial)
             if self._slot_from_readbacks(initial) != cup:
                 raise HardwareError(f'The table is not at cup {cup}.')
+            seen['xy'] = tuple(initial[name] for name in self._changer_labels())
             pickup = round(config.pickup_torque_throttle * config.updown_torque_factor)
             full = math.floor(config.updown_torque_factor)
             start, limit = config.sample_bottom + settings.start_above, config.sample_bottom - settings.search_below
@@ -2632,7 +2636,7 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
             return [asdict(entry) for entry in touches]
 
         self._run_changer_motion('survey_cup', dict(cup=cup, settings=asdict(settings)), touch)
-        return CupReading(cup, tuple(touches))
+        return CupReading(cup, tuple(touches), seen['xy'], seen['top'])
 
     def _survey_speed(self, cm_s):
         """Counts per second and the drive's raw velocity, never above VB6's slow lift speed."""
@@ -2669,14 +2673,16 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
             if abs(position - previous) < 3:
                 break
         self._client.enable_driver(lift)  # Target the measured position, so the tube stops pressing.
-        return Touch(contact, position, samples[-1].torque, detector.free_torque)
+        return Touch(contact, position, samples[-1].torque, detector.free_torque,
+                     datetime.now(timezone.utc).isoformat(timespec='milliseconds'))
 
     def _survey_sample(self, lift, samples):
         from .tray_survey import LiftSample
         self._client._check_motion_cancel(lift)
         reading = self._client.read_telemetry(lift)
         samples.append(LiftSample(reading.timestamp, reading.actual_position, reading.target_position,
-                                  reading.velocity_1 or reading.velocity_2, reading.actual_torque))
+                                  reading.velocity_1 or reading.velocity_2, reading.actual_torque,
+                                  reading.position_error))
         if len(samples) >= 5 and all(sample.torque is None for sample in samples[-5:]):
             raise HardwareError('The lift drive stopped reporting its torque.')
         return samples[-1]

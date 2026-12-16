@@ -172,7 +172,15 @@ class SurveyOnBenchTests(unittest.TestCase):
         self.assertIsNone(self.store.pending())
         rows = list(csv.DictReader((self.files.folder / 'cups.csv').open(encoding='utf-8')))
         self.assertEqual([row['cup'] for row in rows], ['1', '45', '100', '1'])
-        self.assertTrue(list(csv.DictReader((self.files.folder / 'lift_trace.csv').open(encoding='utf-8'))))
+        self.assertTrue(all(row['x_readback'] and row['y_readback'] and row['lift_top_counts'] for row in rows))
+        touches = list(csv.DictReader((self.files.folder / 'touches.csv').open(encoding='utf-8')))
+        self.assertEqual([(row['cup'], row['touch']) for row in touches],
+                         [(cup, touch) for cup in ('1', '45', '100', '1') for touch in '12'])
+        self.assertTrue(all(row['measured_at'] and row['torque_register'] for row in touches))
+        trace = list(csv.DictReader((self.files.folder / 'lift_trace.csv').open(encoding='utf-8')))
+        self.assertEqual({(row['cup'], row['pass'], row['touch']) for row in trace},
+                         {(cup, again, touch) for cup, again in (('1', '1'), ('45', '1'), ('100', '1'), ('1', '2'))
+                          for touch in ('approach', '1', '2')})
         saved = json.loads((self.files.folder / 'survey.json').read_text(encoding='utf-8'))
         self.assertEqual((saved['status'], saved['summary']['count']), ('complete', 3))
 
@@ -372,6 +380,16 @@ class SurveyWindowTests(unittest.TestCase):
         dialog = self.window(blocked='Calibration in progress.')
         self.assertFalse(dialog.start_button.isEnabled())
         self.assertIn('Calibration in progress', dialog.status.text())
+
+    def test_open_option_goes_to_the_survey_once_after_sign_in(self):
+        from types import SimpleNamespace
+        from rapid_main.app import MainWindow
+        opened = []
+        window = SimpleNamespace(_open_after_login='tray_survey', _launch_login=lambda: opened.append('sign in'),
+                                 _open_transition_destination=opened.append)
+        MainWindow._start_session(window)
+        MainWindow._start_session(window)
+        self.assertEqual(opened, ['sign in', 'tray_survey', 'sign in'])
 
 
 if __name__ == '__main__':

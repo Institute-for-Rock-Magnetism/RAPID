@@ -41,6 +41,7 @@ class LiftSample:
     target: int
     velocity: int
     torque: int | None
+    error: int = 0            # the drive's position error
 
 
 class ContactDetector:
@@ -102,12 +103,15 @@ class Touch:
     position: int             # settled counts, still pressed against the floor
     torque: int | None
     free_torque: float | None
+    time: str = ''
 
 
 @dataclass(frozen=True)
 class CupReading:
     cup: int
     touches: tuple[Touch, ...]
+    xy: tuple[int, int] | None = None    # X, Y readback over the cup
+    top_counts: int | None = None        # lift count at the top switch afterwards, before it is zeroed
 
     @property
     def found(self):
@@ -235,10 +239,13 @@ class SurveyFiles:
         name = 'tray-survey-' + started.astimezone().strftime('%Y%m%d-%H%M%S')
         self.folder = Path(folder) / 'tray_surveys' / name
         self.folder.mkdir(parents=True)
-        self._append('cups.csv', ['cup', 'x_counts', 'y_counts', 'floor_counts', 'floor_mm_below_top',
-                                  'repeat_counts', 'contact', 'touch_counts'])
-        self._append('lift_trace.csv', ['cup', 'touch', 'time_s', 'position_counts', 'target_counts',
-                                        'velocity_register', 'torque_register'])
+        self._append('cups.csv', ['cup', 'x_counts', 'y_counts', 'x_readback', 'y_readback', 'floor_counts',
+                                  'floor_mm_below_top', 'repeat_counts', 'contact', 'lift_top_counts'])
+        self._append('touches.csv', ['measured_at', 'cup', 'touch', 'floor_counts', 'contact',
+                                     'torque_register', 'free_torque_register'])
+        self._append('lift_trace.csv', ['cup', 'pass', 'touch', 'time_s', 'position_counts', 'target_counts',
+                                        'position_error', 'velocity_register', 'torque_register'])
+        self._measured = []
         self._write('running', None, '')
 
     def _append(self, name, *rows):
@@ -257,16 +264,21 @@ class SurveyFiles:
 
     def add(self, reading, xy, counts_per_cm):
         counts = reading.counts
-        self._append('cups.csv', [reading.cup, *xy, '' if counts is None else f'{counts:.1f}',
+        self._append('touches.csv', *([touch.time, reading.cup, number, touch.position, touch.contact,
+                                       '' if touch.torque is None else touch.torque,
+                                       '' if touch.free_torque is None else f'{touch.free_torque:.0f}']
+                                      for number, touch in enumerate(reading.touches, 1)))
+        self._append('cups.csv', [reading.cup, *xy, *(reading.xy or ('', '')), '' if counts is None else f'{counts:.1f}',
                                   '' if counts is None else f'{-counts / counts_per_cm * 10:.3f}',
                                   '' if counts is None else reading.repeat,
                                   '/'.join(touch.contact for touch in reading.touches),
-                                  ' '.join(str(touch.position) for touch in reading.touches)])
+                                  '' if reading.top_counts is None else reading.top_counts])
 
     def trace(self, cup, traces):
-        rows = [[cup, number, f'{row.time_s - samples[0].time_s:.3f}', row.position, row.target,
-                 row.velocity, '' if row.torque is None else row.torque]
-                for number, samples in enumerate(traces, 1) for row in samples]
+        self._measured.append(cup)
+        rows = [[cup, self._measured.count(cup), number or 'approach', f'{row.time_s - samples[0].time_s:.3f}',
+                 row.position, row.target, row.error, row.velocity, '' if row.torque is None else row.torque]
+                for number, samples in enumerate(traces) for row in samples]
         if rows:
             self._append('lift_trace.csv', *rows)
 
@@ -289,9 +301,10 @@ class SimulatedTray:
     def survey_cup(self, cup, settings, traces):
         x, y = self.positions[cup]
         floor = self.level + .0012 * x - .0007 * y + self.random.gauss(0, 4)
-        touches = tuple(Touch('torque', round(floor + self.random.gauss(0, 1.5)), -4200, -900.)
+        now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+        touches = tuple(Touch('torque', round(floor + self.random.gauss(0, 1.5)), -4200, -900., now)
                         for _ in range(settings.touches))
-        return CupReading(cup, touches)
+        return CupReading(cup, touches, (x, y), 0)
 
 
 class TraySurvey:

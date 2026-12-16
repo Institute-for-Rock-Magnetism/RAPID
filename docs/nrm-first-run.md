@@ -33,7 +33,8 @@ simulated hardware only.
 3. Press **Start Survey** and confirm. RAPID homes the lift, X and Y. If the lift drive doesn't
    report torque, it stops before anything moves.
 4. Over each cup the tube comes down at 5 cm/s, then at 1 cm/s for the last centimetre. It uses the
-   pickup's 28% torque, touches twice, and goes back to the top.
+   pickup's 28% torque, touches twice, and goes back to the top. It rises at VB6's lift speed,
+   about three times the speed set in XYZ Control.
 5. Check the five results. **Found by** should say *torque* and **Repeat** should be a few counts.
    96 counts are 1 mm.
 6. Press **All Cups**, then **Start Survey**.

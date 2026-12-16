@@ -41,6 +41,7 @@ class Bench:
         self.reports_torque = True
         self.ports = {}
         self.deepest_press = 0
+        self.lift_start = 0.
         self.after_write = lambda port, command: None
 
     def serial(self, **kwargs):
@@ -76,6 +77,8 @@ class Lift(PositionSerial):
         self.exact, self.target, self.speed, self.limit, self.since = 0., 0., 0., 12800, None
 
     def _advance(self):
+        if self.since is None:
+            self.exact = self.target = self.bench.lift_start
         now = self.bench.clock.now
         elapsed, self.since = now - (self.since if self.since is not None else now), now
         before = self.exact
@@ -182,6 +185,17 @@ class SurveyOnBenchTests(unittest.TestCase):
         creep = [words for words in downs if words[1] == '-5400']
         self.assertEqual({int(words[3]) for words in creep}, {1_922_000})
 
+    def test_a_lowered_lift_is_raised_before_the_table_moves(self):
+        self.bench.lift_start = -3000.
+        table_moves = []
+        def watch(port, command):
+            if port in ('COM3', 'COM4') and command.startswith(('134 ', '135 ')):
+                table_moves.append(self.bench.ports['COM5'].exact)
+        self.bench.after_write = watch
+        self.survey([1]).run()
+        self.assertTrue(table_moves)
+        self.assertGreater(min(table_moves), -20)
+
     def test_missing_floor_stops_at_the_limit_and_is_reported(self):
         self.bench.floor = lambda x, y: -9000
         survey = self.survey([1])
@@ -238,14 +252,8 @@ class SurveyOnBenchTests(unittest.TestCase):
         self.backend.set_cancel_check(None)
         self.bench.after_write = lambda port, command: None
         held = lift.exact
-        remake = self.bench.serial
-        def reopened(**kwargs):
-            made = remake(**kwargs)
-            if kwargs['port'] == 'COM5':
-                made.exact = made.target = held
-            return made
-        with patch('rapidpy_common.hardware.serial.Serial', side_effect=reopened):
-            dialog_module._Station(self.backend).raise_lift()
+        self.bench.lift_start = held
+        dialog_module._Station(self.backend).raise_lift()
         self.assertGreater(self.bench.ports['COM5'].position, -20)
         self.assertFalse(self.backend.is_connected())
 

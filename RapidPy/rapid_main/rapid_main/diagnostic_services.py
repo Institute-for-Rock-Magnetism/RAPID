@@ -2567,6 +2567,9 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         sample = self._client.read_telemetry(self._axes['Up/Down'])
         if sample.actual_torque is None:
             raise HardwareError('The lift drive did not report its torque, so the tube can’t feel the tray. Nothing moved.')
+        if empty_rod_confirmed is not True:
+            raise HardwareError('Confirm the empty tube and tray before the survey.')
+        self.home_to_top()
         self.home_xy_to_center(empty_rod_confirmed=empty_rod_confirmed)
 
     def finish_tray_survey(self):

@@ -150,8 +150,25 @@ class QueueTableMotionTests(unittest.TestCase):
         for key in self.axes:
             self.assertGreaterEqual(sum(b'3 0' in value for value in self.serial(key).writes), 2)
 
-    def test_stationary_slop_and_nonzero_velocity_cannot_verify_a_move(self):
-        self.serial('changer_y').slop = 50
+    def test_landing_within_reach_retries_at_half_speed_then_passes(self):
+        for key, slop in (('changer_x', -32), ('changer_y', 40)):
+            self.serial(key).slop = slop
+        self.move()
+        self.assertTrue(self.motion.last_record.safe_state_confirmed)
+        speed = self.motor.config.changer_speed
+        for key in ('changer_x', 'changer_y'):
+            self.assertEqual([int(move.split()[4]) for move in self.moves(key)], [speed, round(.5 * speed)])
+        phases = [item['phase'] for item in self.motion.last_record.observations]
+        self.assertEqual(phases, ['before_move', 'before_retry', 'after_retry'])
+
+    def test_accurate_landing_is_not_repeated(self):
+        self.serial('changer_y').slop = 20
+        self.move()
+        self.assertEqual(len(self.moves('changer_x')), 1)
+        self.assertEqual(len(self.moves('changer_y')), 1)
+
+    def test_landing_beyond_reach_cannot_verify_a_move(self):
+        self.serial('changer_y').slop = 110
         with self.assertRaises(HardwareSafetyError):
             self.move()
         self.assertFalse(self.motion.last_record.safe_state_confirmed)

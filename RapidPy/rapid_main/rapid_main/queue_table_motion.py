@@ -135,6 +135,7 @@ class _QueueTableMotion:
             for key in targets:
                 self.motor.wait_for_motor_stop(self.axes[key])
                 self._check_cancel()
+            observations.extend(self._retry_missed(targets))
         except Exception as exc:
             error = str(exc) or type(exc).__name__
         finally:
@@ -160,6 +161,9 @@ class _QueueTableMotion:
         if not record.safe_state_confirmed:
             raise HardwareSafetyError('Queue changer transfer remains unverified: ' + '; '.join(filter(None, (error, cleanup_error))))
         return record
+
+    def _retry_missed(self, targets):
+        return ()
 
     def _verify_start(self, operation, initial):
         pass
@@ -190,6 +194,24 @@ class QueueXYTableMotion(_QueueTableMotion):
         if not isinstance(reference, QueueXYReferenceState) or reference != original or original.phase != 'referenced':
             raise HardwareSafetyError('The original verified live XY reference is required for transfer.')
         return original.to_dict()
+
+    def _retry_missed(self, targets):
+        """VB6 ChangerMotortoHole: if X or Y ends more than 2% of OneStep off,
+        repeat each at half speed, waiting for it. XYZ Control does the same."""
+        def read():
+            samples, error = self._stopped()
+            if error:
+                raise HardwareSafetyError(error)
+            self._clearance(samples)
+            return samples, any(abs(samples[key][-1]['position_raw'] - target) > abs(self.geometry.one_step) * .02
+                                for key, target in targets.items())
+        samples, missed = read()
+        if not missed:
+            return ()
+        for key, target in targets.items():
+            self._check_cancel()
+            self.motor.move_motor(self.axes[key], target, round(.5 * self.motor.config.changer_speed))
+        return ({'phase': 'before_retry', 'axes': samples}, {'phase': 'after_retry', 'axes': read()[0]})
 
     def _plan_slot_move(self, slot):
         x, y = self.geometry.xy_target(slot)

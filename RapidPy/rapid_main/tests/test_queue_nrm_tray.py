@@ -21,8 +21,10 @@ from rapid_main.queue_compiler import QueueOptions, QueueSample, compile_queue
 from rapid_main.queue_restart import QueueRestartRecovery
 from rapidpy_common.adwin_af import AdwinBoardConfig
 from rapidpy_common.hardware_safety import HardwareSafetyError
+from rapidpy_common.mcc_daq import MccDaq, WRONGDIGCONFIG
 from rapidpy_common.relay_wiring import RelayWiring, save_relay_wiring
 from tests.offline_window import offline_main_window
+from tests.test_queue_lift_transfer import LiftSerial
 from tests.test_queue_startup import QueueStartupFixture
 
 
@@ -32,7 +34,7 @@ def approve_outputs(cfg):
     cfg.output_only_date = '2025-01-02'
 
 
-class NativeTrayNRMTest(QueueStartupFixture, unittest.TestCase):
+class NativeTrayFixture(QueueStartupFixture):
     """Real native queue stages with injected serial, ADwin and MCC interfaces."""
     def setUp(self):
         super().setUp()
@@ -54,6 +56,8 @@ class NativeTrayNRMTest(QueueStartupFixture, unittest.TestCase):
         self.plan = dict(commands=[asdict(cmd) for cmd in compile_queue(self.rows, QueueOptions(), strict=True)],
                          samples=[asdict(row) for row in self.rows])
 
+
+class NativeTrayNRMTest(NativeTrayFixture, unittest.TestCase):
     def test_operator_dialog_defaults_no_and_refuses_headless_or_declined_start(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         window = offline_main_window()
@@ -190,6 +194,96 @@ class NativeTrayNRMTest(QueueStartupFixture, unittest.TestCase):
         window._queue_native_session = None
         with self.assertRaisesRegex(HardwareSafetyError, 'Operator confirmation'):
             self.prepare(plan=self.plan, run_id='fresh')
+
+
+class Usb234Dll:
+    """A USB-234 that, like some MCC boards, won't read back a bit set to output."""
+    def __init__(self):
+        self.outputs, self.reads = 0, []
+
+    def cbGetBoardName(self, board, name):
+        name.value = b'USB-234'
+        return 0
+
+    def cbDConfigBit(self, board, port, bit, direction):
+        return 0
+
+    def cbDBitOut(self, board, port, bit, value):
+        self.outputs = self.outputs & ~(1 << bit) | value << bit
+        return 0
+
+    def cbDBitIn(self, board, port, bit, value):
+        return WRONGDIGCONFIG
+
+    def cbGetConfig(self, info, board, device, item, value):
+        self.reads.append((info, device, item))
+        value._obj.value = self.outputs
+        return 0
+
+
+class BenchRehearsalTest(NativeTrayFixture, unittest.TestCase):
+    """One NRM sample with the misses, jitter and readback seen on the station."""
+    cup_floor = False
+
+    def setUp(self):
+        test = self
+        write, read = LiftSerial.write, LiftSerial.read_until
+
+        def bench_write(serial, payload):
+            write(serial, payload)
+            words = serial.command.split()
+            if words[0] == '134':
+                target = int(words[1])
+                if serial.port in ('COM3', 'COM4'):
+                    serial.position = target + (-32 if serial.port == 'COM3' else 33)
+                elif serial.port == 'COM5' and target == -5000 and test.cup_floor:
+                    serial.position = -4935
+
+        def bench_read(serial, terminator):
+            if not serial.command.startswith('12 1'):
+                return read(serial, terminator)
+            serial.jitter = 1 - getattr(serial, 'jitter', 0)
+            serial.position += serial.jitter
+            try:
+                return read(serial, terminator)
+            finally:
+                serial.position -= serial.jitter
+
+        self.enterContext(patch.object(LiftSerial, 'write', bench_write))
+        self.enterContext(patch.object(LiftSerial, 'read_until', bench_read))
+        super().setUp()
+        self.dll234 = Usb234Dll()
+        self.vacuum._mcc_outputs._daq_factory = lambda board: MccDaq(board, dll=self.dll234)
+        with patch('rapid_main.queue_pulse_prompt.confirm_pulse_off', return_value=True):
+            self.prepare(plan=self.plan)
+
+    def run_command(self, action):
+        worker = self.command(action)
+        self.assertTrue(worker.ok, worker.error)
+
+    def test_startup_pickup_height_return_and_shutdown(self):
+        with self.arm_xy_edges():
+            self.run_command(self.backend.start_queue_lifetime)
+        row = self.rows[0]
+        self.run_command(lambda: self.backend.load_queue_specimen(row.hole, row.sample_name, file_id=row.file_id))
+        self.assertTrue(self.vacuum.is_valve_connected())
+        self.assertEqual(self.dll234.outputs & 0x60, 0x60)
+        self.assertAlmostEqual(self.context().sample_height, 2800, delta=5)
+        self.run_command(self.backend.return_queue_specimen)
+        self.assertEqual(self.dll234.outputs & 0x60, 0x20)
+        self.run_command(self.backend.finish_queue_lifetime)
+        self.assertEqual(self.dll234.outputs & 0x60, 0)
+        self.assertIsNone(self.store.pending())
+
+    def test_empty_cup_stops_before_the_valve_opens(self):
+        with self.arm_xy_edges():
+            self.run_command(self.backend.start_queue_lifetime)
+        self.cup_floor = True
+        row = self.rows[0]
+        worker = self.command(lambda: self.backend.load_queue_specimen(row.hole, row.sample_name, file_id=row.file_id))
+        self.assertFalse(worker.ok)
+        self.assertIn('No specimen was found in cup 1', worker.error)
+        self.assertFalse(self.dll234.outputs & 0x40)
 
 
 class TrayNRMTest(unittest.TestCase):

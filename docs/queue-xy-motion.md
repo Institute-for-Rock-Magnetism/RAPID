@@ -10,8 +10,10 @@ by mixing values from different files.
 `QueueStationGeometry.from_config` requires accepted motor calibration, an explicit
 matching station mode, and XY home/map entries for XY operation. It snapshots the
 coordinate map as immutable tuples. `xy_target` rejects unregistered locations.
-`slot_from_xy_counts` checks both signed controller readbacks within the legacy
-0.02-slot tolerance derived from accepted `OneStep`; it requires exactly one match.
+`slot_from_xy_counts` checks both signed controller readbacks within 10% of accepted
+`OneStep` (about 101 counts or 1.3 mm, as XYZ Control uses); it requires exactly one match.
+Short moves settle 30-40 counts off on the station. Like VB6, a move that lands more than
+2% off is repeated once at half speed; both readings are recorded.
 There is no fallback to SlotMin and no chain-coordinate proof for an XY slot.
 `verify_empty_xy_readback` additionally requires the calibrated empty location.
 

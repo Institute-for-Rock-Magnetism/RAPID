@@ -13,6 +13,16 @@ from rapidpy_common.hardware_safety import HardwareSafetyError
 from .queue_station import _integer
 from .queue_table_motion import QueueTableMoveRecord
 
+# The lift lands within 150 counts (1.6 mm), so a shorter "specimen" is an empty cup.
+MIN_SPECIMEN_COUNTS = 150
+# A holding servo drifts a few counts between pickup and grip. 50 counts is 0.5 mm.
+LIFT_HOLD_COUNTS = 50
+
+
+def _require_specimen(height, slot):
+    if height < MIN_SPECIMEN_COUNTS:
+        raise HardwareSafetyError(f'No specimen was found in cup {slot}. The lift went down to the cup floor.')
+
 
 @dataclass(frozen=True)
 class QueueSpecimenState:
@@ -196,7 +206,7 @@ class QueueLiftTransfer:
                     raise HardwareSafetyError('Released specimen rod clearance is unverified.')
             else:
                 target = state.pickup_position_raw if state.phase == 'picked' else self._dropoff_target(state)
-                tolerance = 0 if state.phase == 'picked' else 150
+                tolerance = LIFT_HOLD_COUNTS if state.phase == 'picked' else 150
                 if (abs(actual - target) > tolerance
                         or self.table.motor.check_internal_status(self.table.axes['updown'], 4) != 0):
                     raise HardwareSafetyError('The original specimen pickup/support pose changed before grip transition.')
@@ -241,6 +251,7 @@ class QueueLiftTransfer:
             self._at_slot(samples, state.original_slot)
             actual = samples['updown'][-1]['position_raw']
             height = actual - self.table.motor.config.sample_bottom
+            _require_specimen(height, state.original_slot)
             if not 0 < height <= abs(self.table.motor.config.sample_bottom):
                 raise HardwareSafetyError('Pickup readback is outside the accepted specimen travel envelope.')
             if self.table.motor.check_internal_status(self.table.axes['updown'], 4) != 0:
@@ -256,7 +267,7 @@ class QueueLiftTransfer:
             raise HardwareSafetyError('Lift home requires the original acknowledged specimen grip.')
         def before(samples):
             self._at_slot(samples, state.original_slot)
-            if samples['updown'][-1]['position_raw'] != state.pickup_position_raw:
+            if abs(samples['updown'][-1]['position_raw'] - state.pickup_position_raw) > LIFT_HOLD_COUNTS:
                 raise HardwareSafetyError('The lift moved after the recorded specimen pickup.')
         def command():
             self._delay(.3)
@@ -265,6 +276,7 @@ class QueueLiftTransfer:
             self._at_slot(samples, state.original_slot)
             self.table._clearance(samples)
             height = state.pickup_position_raw - self.table.motor.config.sample_bottom - _integer(result.final_position, 'top reference')
+            _require_specimen(height, state.original_slot)
             if not 0 < height <= abs(self.table.motor.config.sample_bottom):
                 raise HardwareSafetyError('Referenced specimen height is outside the accepted travel envelope.')
             return replace(state, phase='lifted', sample_height=height)

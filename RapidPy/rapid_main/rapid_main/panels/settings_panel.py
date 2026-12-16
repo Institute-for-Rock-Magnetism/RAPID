@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
@@ -11,6 +12,7 @@ from rapid_main.config import (
     read_config_backup,
     write_config_backup,
 )
+from rapid_main.bench_ports import apply_bench_ports, bench_port_changes, clear_missing_folders
 from rapid_main.legacy_ini import import_vb6_ini
 from rapid_main.holder_model import HOLDER_MODELS
 from rapidpy_common.af_relay_widget import RelayWiringSummary
@@ -378,6 +380,20 @@ class SettingsPanel(QtWidgets.QWidget):
         self._vac_poll.setValue(2.0)
         self._vac_poll.setSuffix(" s")
         fl.addRow("Poll interval:", self._vac_poll)
+
+        fl.addRow(_sec_hdr("Runs Without a Pressure Gauge"))
+        self._vac_approved = QtWidgets.QCheckBox("Allow queue runs with no pressure reading")
+        self._vac_approved.setToolTip(
+            "RAPID checks the pump and valve outputs but can't tell whether the rod holds a sample. "
+            "Watch each pickup.")
+        fl.addRow("", self._vac_approved)
+        self._vac_approver = QtWidgets.QLineEdit()
+        self._vac_approver.setPlaceholderText("Name of the person allowing this")
+        fl.addRow("Approved by:", self._vac_approver)
+        self._vac_approved_on = QtWidgets.QLabel()
+        fl.addRow("Approved on:", self._vac_approved_on)
+        self._vac_approved.toggled.connect(self._vac_approver.setEnabled)
+        self._vac_approver.setEnabled(False)
 
         return w
 
@@ -776,6 +792,9 @@ class SettingsPanel(QtWidgets.QWidget):
         self._vac_warn.setValue(v.warn_threshold)
         self._vac_auto_pump.setChecked(v.auto_pump)
         self._vac_poll.setValue(v.poll_interval)
+        self._vac_approved.setChecked(v.output_only_approved is True)
+        self._vac_approver.setText(v.output_only_approver)
+        self._vac_approved_on.setText(v.output_only_date or "Not approved")
 
         susc = cfg.susceptibility
         self._susc_enabled.setChecked(susc.enabled)
@@ -901,6 +920,14 @@ class SettingsPanel(QtWidgets.QWidget):
         v.warn_threshold  = self._vac_warn.value()
         v.auto_pump       = self._vac_auto_pump.isChecked()
         v.poll_interval   = self._vac_poll.value()
+        approver = self._vac_approver.text().strip()
+        approved = self._vac_approved.isChecked() and bool(approver)
+        if not approved:
+            v.output_only_date = ""
+        elif v.output_only_approved is not True or approver != v.output_only_approver or not v.output_only_date:
+            v.output_only_date = date.today().isoformat()
+        v.output_only_approved = approved
+        v.output_only_approver = approver
 
         susc = cfg.susceptibility
         susc.enabled = self._susc_enabled.isChecked()
@@ -1040,6 +1067,26 @@ class SettingsPanel(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "Import VB6 INI", f"Import failed:\n{exc}")
             return
 
+        # An INI from a running station has No-Comm off. Importing must not open its hardware.
+        kept_nocomm = mw.config.general.nocomm and not candidate.general.nocomm
+        if kept_nocomm:
+            candidate.general.nocomm = True
+
+        folder_notes = clear_missing_folders(candidate)
+        changes = bench_port_changes(candidate)
+        if changes:
+            lines = "\n".join(f"{label}: {old or 'none'} in the file, {new} in use here" for _, label, old, new in changes)
+            answer = QtWidgets.QMessageBox.question(
+                self, "Use This PC's Ports",
+                "The INI's COM ports differ from the ones XYZ Control and VRM Logger use on this PC.\n\n"
+                f"{lines}\n\nUse this PC's ports?",
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                QtWidgets.QMessageBox.StandardButton.Yes)
+            if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+                apply_bench_ports(candidate, changes)
+            else:
+                changes = []
+
         if not self._apply_settings(candidate, "Import VB6 INI"):
             return
         self.load_from_config(candidate)
@@ -1048,6 +1095,14 @@ class SettingsPanel(QtWidgets.QWidget):
         summary_lines.append(f"Mapped fields: {len(report.mapped_fields)}")
         if report.unmapped_fields:
             summary_lines.append(f"Unmapped fields: {len(report.unmapped_fields)}")
+        if changes:
+            summary_lines.append("Ports used on this PC: " + ", ".join(f"{label} {new}" for _, label, _, new in changes))
+        if kept_nocomm:
+            summary_lines.append("No-Comm stays on. Turn it off when you are ready to use the hardware.")
+        summary_lines.extend(folder_notes)
+        missing = candidate.general.data_dir
+        if missing and not Path(missing).is_dir():
+            summary_lines.append(f"The data folder {missing} isn't on this PC. Choose one in General.")
         if report.warnings:
             summary_lines.append("")
             summary_lines.append("Warnings:")

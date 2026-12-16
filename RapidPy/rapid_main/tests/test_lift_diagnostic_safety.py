@@ -285,6 +285,13 @@ class LiftCompactUiTests(LiftFixture, unittest.TestCase):
 
     def test_zero_velocity_with_drifting_positions_is_unsafe(self):
         motor = Mock()
-        motor.read_registers.side_effect = [(10, 0), (11, 0)]
+        motor.read_registers.side_effect = ((10 * step, 0) for step in range(100))
         _, error = verify_stopped_in_place(motor, lift.MotorAxisConfig('lift', 3, 16), sleep=lambda _: None)
         self.assertIn('motion', error)
+
+    def test_jitter_and_a_short_settle_count_as_stopped(self):
+        motor = Mock()
+        motor.read_registers.side_effect = [(500, 900), (40, 20), (2, 0), (1, 0)]
+        samples, error = verify_stopped_in_place(motor, lift.MotorAxisConfig('lift', 3, 16), sleep=lambda _: None)
+        self.assertEqual(error, '')
+        self.assertEqual([sample['position_raw'] for sample in samples], [2, 1])

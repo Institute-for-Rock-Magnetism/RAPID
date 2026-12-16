@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from PySide6 import QtWidgets
 
+from rapid_main import bench_ports
 from rapid_main.config import (
     CONFIG_BACKUP_SCHEMA,
     AppConfig,
@@ -23,6 +24,13 @@ class ConfigBackupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self) -> None:
+        # Importing an INI reads the ports other apps saved on this PC, then asks about them.
+        absent = Path(tempfile.gettempdir()) / "rapidpy-no-bench-ports.json"
+        patcher = patch.multiple(bench_ports, XYZ_PATH=absent, VRM_PATH=absent)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_versioned_backup_round_trips_all_config_sections(self) -> None:
         config = AppConfig()

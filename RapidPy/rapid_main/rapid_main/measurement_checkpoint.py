@@ -11,6 +11,7 @@ from rapid_main.io.bundle_publication import _digest, _sync_directory
 from rapid_main.io.measurement_bundle import _publication_for, _write_json_atomic
 from rapid_main.measurement_progress import MeasurementProgress
 from rapid_main.specimen_paths import contained_path
+from rapidpy_common.motor_diagnostic_safety import POSITION_JITTER
 from rapidpy_common.paths import absolute_io_path
 
 
@@ -89,7 +90,7 @@ def validate_stop_proof(proof):
         if (not isinstance(samples, list) or len(samples) != 2 or any(
                 not isinstance(sample, dict) or type(sample.get('position_raw')) is not int
                 or type(sample.get('velocity_register')) is not int or sample['velocity_register'] != 0
-                for sample in samples) or samples[0]['position_raw'] != samples[1]['position_raw']):
+                for sample in samples) or abs(samples[0]['position_raw'] - samples[1]['position_raw']) >= POSITION_JITTER):
             raise ValueError(f'Saved-run stop readback is incomplete or moving at {name}.')
 
 

@@ -21,6 +21,9 @@ the [checklists](hardware_acceptance_checklists_2026-07-15.md) and the
    and **Driver**, match physical labels, adapter IDs, serials and drivers to this inventory.
    Record ownership. Stop on a mismatch or shared owner. Do not scan by sending commands.
 
+   The ports changed on 15 December: X COM4, Y COM5, lift COM6, turning COM7, SQUID COM3.
+   See the [first-run sheet](nrm-first-run.md).
+
    | Device | Expected routing |
    |---|---|
    | 2G SQUID | COM1, 1200 N,8,1 |

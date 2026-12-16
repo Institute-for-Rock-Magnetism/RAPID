@@ -2354,8 +2354,19 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
                 self._client.wait_for_motor_stop(self._axes[name])
             final = self._observe_stopped(names, observations, 'after_move')
             self._require_lift_clearance(final)
-            if (self._slot_from_readbacks(final, observed=False) != slot
-                    or any(abs(final[name] - target) > abs(geometry.one_step) * .02 for name, target in targets.items())):
+
+            def missed(tolerance):
+                return any(abs(final[name] - target) > tolerance for name, target in targets.items())
+
+            reach = abs(geometry.one_step) * .02
+            if geometry.use_xy_table:
+                if missed(reach):  # VB6 ChangerMotortoHole repeats a miss at half speed.
+                    for name, target in targets.items():
+                        self._client.move_motor(self._axes[name], target, round(.5 * self._client.config.changer_speed))
+                    final = self._observe_stopped(names, observations, 'after_retry')
+                    self._require_lift_clearance(final)
+                reach = geometry.xy_reach()
+            if self._slot_from_readbacks(final, observed=False) != slot or missed(reach):
                 raise HardwareError('Stopped changer readbacks do not match the selected calibrated slot.')
             return float(slot)
 

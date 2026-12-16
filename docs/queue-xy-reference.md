@@ -24,8 +24,8 @@ prevents remaining commands and leaves the original stage pending.
 
 Only after both stopped edge boundaries are verified are X and Y targets zeroed.
 Final positive edges, lift clearance and stationary coordinates must verify the
-accepted imported XYHome pair within the same 0.02-slot count tolerance used for
-table geometry. Accepted calibration is not rewritten. The final reference
+accepted imported XYHome pair within 2% of `OneStep` (20 counts), as XYZ Control
+requires. Accepted calibration is not rewritten. The final reference
 context is published in an immutable linked queue event before verification.
 Publication failure prevents handing out a usable reference.
 

@@ -67,12 +67,15 @@ git submodule update --init --recursive
   repository. Every installed app has a Check for updates button that reads its
   own version (`<package>.__version__`) and its own feed,
   `https://github.com/Institute-for-Rock-Magnetism/<repo>/releases/latest/download/latest.json`.
-  Attach `latest.json` to every app release and don't mark it as a pre-release,
-  or the button reports that nothing has been published. See
-  [rapid-updates.md](rapid-updates.md#module-releases).
+- **GitHub publishes releases.** Pushing a raised `__version__` with a matching
+  `CHANGELOG.md` entry to `main` tests, builds and publishes that repository.
+  Each module's `.github/workflows/release.yml` calls RAPID's
+  `module-release.yml`; the suite uses RAPID's `release.yml`. See
+  [rapid-updates.md](rapid-updates.md#releases).
 - RAPID's releases are suite releases: the integrated app plus the pinned
   module versions, listed in the release notes.
-- Label every release by verified status: bench-verified, pilot, or released.
+- Label every release by verified status in its changelog heading: bench-verified,
+  pilot, or released.
 - Installs on the station stay check-only. Only `tools/install_windows_apps.ps1`
   switches the installed version.
 
@@ -134,5 +137,5 @@ Use this runner on the station PC. It blocks hardware access and redirects the
 settings, and a plain `python -m unittest` does neither. Some older VRM Logger
 tests are written for pytest; the runner lists them as not run.
 
-Modules have no build files of their own. The suite wheel and the installed apps
-are still built from RAPID.
+Modules have no build files of their own. The suite, the installed apps and each
+module's release are built with RAPID's files.

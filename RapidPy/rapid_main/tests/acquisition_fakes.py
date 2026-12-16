@@ -362,6 +362,12 @@ class FakeMotorSerialClient:
             return self._MoveResult(target=0, final_position=-1, success=False)
         return self._MoveResult(target=0, final_position=0, success=True)
 
+    def stop_holding(self, axis) -> str:
+        self.calls.append(("stop_holding", axis.name))
+        if axis.name in self.halt_fail_axes:
+            raise RuntimeError(f"stop failure {axis.name}")
+        return "stopped"
+
     def halt(self, axis) -> str:
         self.calls.append(("halt", axis.name))
         if axis.name in self.halt_fail_axes:

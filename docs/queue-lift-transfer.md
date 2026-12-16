@@ -18,9 +18,11 @@ replaying pickup or homing after restart.
 Pickup requires the original slot, lift-top clearance, acknowledged pump ON/valve
 OFF and independently verified fields off. Native gentle pickup retains the legacy
 torque/motion/readback behavior. The phase checks stationary axes, original XY slot,
-an unset top switch and a positive specimen height within accepted lift travel.
+an unset top switch and a specimen height within accepted lift travel. A height under
+150 counts (1.6 mm) means the lift reached the cup floor: the stage fails with
+"No specimen was found in cup N" before the valve opens.
 
-Loaded home requires that recorded pickup position and acknowledged grip. It waits
+Loaded home requires that recorded pickup position (within 50 counts) and acknowledged grip. It waits
 0.3 seconds cooperatively, homes the lift with the native top-switch sequence, and
 checks stopped motors and top clearance. Sample height is pickup position minus
 SampleBottom minus the live home offset, matching the VB6 calculation. It remains

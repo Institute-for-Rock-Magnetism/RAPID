@@ -2225,9 +2225,9 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 if axis_name not in self._axes:
                     continue
                 try:
-                    self._client.halt(self._axes[axis_name])
+                    self._client.stop_holding(self._axes[axis_name])
                 except Exception as exc:
-                    errors.append(f"halt {axis_name} failed: {exc}")
+                    errors.append(f"stop {axis_name} failed: {exc}")
         finally:
             self._connected = _to_bool_connected(self._client.is_connected)
         if errors:

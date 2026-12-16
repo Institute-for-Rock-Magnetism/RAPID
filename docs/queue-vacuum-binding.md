@@ -9,7 +9,7 @@ opening a transport or issuing outputs.
 
 The stage profile includes the configured pressure threshold. A positive threshold
 requires available pressure telemetry unless both pump and valve have verified
-MCC readbacks and the profile has [dated output-only approval](monday-nrm-bench-plan-2026-12-14.md).
+MCC readbacks and the profile has dated output-only approval, set under **Settings → Vacuum → Runs Without a Pressure Gauge**.
 The approval defaults off. Serial acknowledgements alone cannot satisfy that exception.
 Threshold zero is the explicit command-only mode. Changing that choice while the
 queue owns hardware cannot change its latched binding. Connecting does not reset or
@@ -57,7 +57,12 @@ acknowledgements as well. After a crash, the action can clear the original vacuu
 stage without the restart shutdown attestations. The original queue remains
 pending for station recovery, and other unfinished queue stages are preserved.
 
-Physical output readback on the PCI-DAS6030 needs bench verification. With an
+The station now uses a USB-234. If InstaCal has no board with the configured number, RAPID
+registers the one connected USB-234 under it. If the board won't read back a bit set to
+output, RAPID reads the driver's record of that output instead, which shows the commanded
+level and not the voltage at the terminal.
+
+Physical output readback needs bench verification. With an
 empty rod and the station idle, use **Diagnostics → Read Configured DAQ Channel**
 with the imported station INI. Select `DO-0-CH5` (pump), `DO-0-CH6` (valve), and
 `DO-0-CH2` (cooler) to compare the AUX bit readings with the known driven states.

@@ -68,8 +68,9 @@ class MotorRoutingTests(unittest.TestCase):
             client.stop(axes[0])
             client.stop(axis=axes[1])
             self.assertEqual(x.writes[-1], turn.writes[-1])
-            self.assertEqual(len(x.writes), 2)
-            self.assertEqual(len(turn.writes), 2)
+            enabled = [b"@16 146\r\n", b"@16 227\r\n"]
+            self.assertEqual(x.writes[1:-1], enabled)
+            self.assertEqual(turn.writes[1:-1], enabled)
             client.set_torques(axes[0], 28, 28, 28, 28)
             self.assertEqual(x.writes[-1], b"@16 149 8960 8960 8960 8960\r\n")
             self.assertTrue(any("port=COM6" in detail for direction, payload, detail in events if direction == "TX"))
@@ -142,7 +143,20 @@ class MotorRoutingTests(unittest.TestCase):
             transport = client._connections["COM6"]._serial
             axis.address = 17
             with self.assertRaisesRegex(HardwareError, "Unregistered"): client.stop(axis)
-            self.assertEqual(len(transport.writes), 1)
+            self.assertEqual(transport.writes[1:], [b"@16 146\r\n", b"@16 227\r\n"])
+            client.disconnect()
+
+    def test_connect_sets_the_lift_torque_before_enabling_and_cancel_keeps_holding(self):
+        axis = MotorAxisConfig("UpDown", 3, 16, "COM6")
+        client = RoutedMotorSerialClient(MotorControllerConfig(), [axis])
+        with patch("rapidpy_common.hardware.serial.Serial", side_effect=FakeSerial), patch("rapidpy_common.hardware.time.sleep"):
+            client.connect()
+            writes = client._connections["COM6"]._serial.writes
+            self.assertEqual(writes[1:], [b"@16 149 12800 12800 12800 12800\r\n", b"@16 146\r\n", b"@16 227\r\n"])
+            client._motion_cancel_check = lambda: True
+            with self.assertRaisesRegex(HardwareError, "cancelled"):
+                client.wait_for_motor_stop(axis)
+            self.assertEqual(writes[-1], b"@16 3 -1\r\n")
             client.disconnect()
 
     def test_spin_reference_normalizes_thousands_of_turns_without_limited_wrapping(self):

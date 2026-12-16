@@ -528,8 +528,8 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
         # be carried through coils that may still be energised.
         self.assertNotIn("safe-state sample dropoff", str(ctx.exception))
         self.assertNotIn("sample_dropoff", [name for name, _ in backend._client.calls])
-        self.assertIn("halt turning failed", str(ctx.exception))
-        halt_axes = [payload for name, payload in backend._client.calls if name == "halt"]
+        self.assertIn("stop turning failed", str(ctx.exception))
+        halt_axes = [payload for name, payload in backend._client.calls if name == "stop_holding"]
         self.assertEqual(halt_axes, ["ChangerX", "ChangerY", "Turning", "UpDown"])
         self.assertTrue(backend._sample_loaded)
 

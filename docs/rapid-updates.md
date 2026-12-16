@@ -33,18 +33,29 @@ Pass `layout=` for a window without a status bar.
 `RapidPy/rapid_main/tests/test_update_buttons.py` starts every app and fails if
 its button is missing, hidden or reads the wrong feed.
 
-## Module releases
+## Releases
 
-1. Raise `__version__` in the module, push it, then build the suite in RAPID.
-2. Write the feed. The URL is the suite download that contains the module.
+GitHub builds and publishes releases. In the same push to `main`:
 
-   ```powershell
-   python installer/write_check_feed.py --version 4.1.1 --notes-file notes.md --url https://github.com/Institute-for-Rock-Magnetism/RAPID/releases/download/v4.1.1/RapidPy-4.1.1-windows-x64.zip --out latest.json
-   ```
+1. Raise `__version__` in the module's package. For the suite, raise it in
+   `RapidPy/rapidpy_common/__init__.py` and `RapidPy/pyproject.toml`.
+2. Add `## <version> · <verified status>` and what changed to the repository's
+   `CHANGELOG.md`. Without it the release stops with an error.
 
-3. Publish `v<version>` in the module's repository with `latest.json` attached.
-   State the verified status in the title or notes. A pre-release is invisible to
-   the button.
+For a module, the workflow tests that module, builds its app and publishes
+`v<version>` with the app's zip, checksum and `latest.json`. Libraries get
+release notes only. For the suite, it runs every test, builds all the apps and
+checks the bundle on a second machine first. Tests never reach hardware, so a
+passing build says nothing about the station: state that in the status.
+
+- A module build uses RAPID's build files and the newest `main` of the other
+  modules. Push `rapidpy_common` changes before the module that needs them.
+- A push that doesn't raise the version publishes nothing.
+- **Actions → Release → Run workflow** builds without publishing. The files are
+  kept on the run for 14 days.
+- Preview the notes with
+  `python tools/release_plan.py --module xyz_control --out .tmp/release`.
+- A release never installs anything on the station.
 
 ## Signing key
 
@@ -59,7 +70,9 @@ key outside the repository. Paste the contents of `rapid-updater.key.pub` into
 `PUBLIC_KEY` in `RapidPy/rapidpy_common/updates.py` before building the first
 signed release. Builds with an empty key show that updates are unconfigured.
 
-## Build and package
+## Build and package by hand
+
+Only signed releases still need this.
 
 Set the same release version in `RapidPy/rapidpy_common/__init__.py` and
 `RapidPy/pyproject.toml`. Use the Windows build environment and run the

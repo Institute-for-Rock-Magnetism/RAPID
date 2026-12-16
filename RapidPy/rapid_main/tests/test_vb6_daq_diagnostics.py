@@ -1,10 +1,11 @@
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 from rapid_main.daq_diagnostics import DaqDiagnostics, read_daq_channels
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore
+from rapidpy_common import mcc_daq
 from rapidpy_common.mcc_daq import MccDaq, MccError
 
 
@@ -50,6 +51,37 @@ class InjectedScanDll:
 
 
 class DaqDiagnosticTest(unittest.TestCase):
+    def test_usb234_uses_its_only_range_and_reads_back_driven_bits(self):
+        dll = Mock()
+        dll.cbGetBoardName.side_effect = lambda board, name: setattr(name, "value", b"USB-234") or 0
+        for name in ("cbFromEngUnits", "cbAOut", "cbDConfigBit", "cbDBitOut"):
+            getattr(dll, name).return_value = 0
+        dll.cbDBitIn.return_value = mcc_daq.WRONGDIGCONFIG
+        dll.cbGetConfig.side_effect = lambda *args: setattr(args[-1]._obj, "value", 0b100000) or 0
+        daq = MccDaq(0, dll=dll)
+        daq.analog_output(0, 0.0, 100)
+        self.assertEqual(dll.cbFromEngUnits.call_args.args[1], mcc_daq.BIP10VOLTS)
+        self.assertEqual(dll.cbAOut.call_args.args[2], mcc_daq.BIP10VOLTS)
+        with self.assertRaises(MccError):  # Never driven here, so there is nothing to report.
+            daq.digital_input(1, 5)
+        daq.digital_output(1, 5, True)
+        daq.digital_output(1, 6, False)
+        self.assertEqual((daq.digital_input(1, 5), daq.digital_input(1, 6)), (1, 0))
+
+    def test_the_only_usb234_is_registered_once_under_the_configured_number(self):
+        ul = Mock(ULError=RuntimeError)
+        device = Mock(product_name="USB-234", unique_id="28BCBAA")
+        other = Mock(product_name="USB-1608G")
+        ul.get_board_number.return_value = -1
+        with patch.dict(mcc_daq._registrations, clear=True):
+            ul.get_daq_device_inventory.return_value = [other, device, device]
+            self.assertFalse(mcc_daq.register_usb234(0, ul=ul))
+            ul.get_daq_device_inventory.return_value = [other, device]
+            self.assertTrue(mcc_daq.register_usb234(0, ul=ul))
+            self.assertFalse(mcc_daq.register_usb234(0, ul=ul))
+        ul.create_daq_device.assert_called_once_with(0, device)
+        ul.release_daq_device.assert_not_called()
+
     def test_background_scan_order_and_driver_selected_rate(self):
         dll = InjectedScanDll()
         daq = MccDaq(0, dll=dll)

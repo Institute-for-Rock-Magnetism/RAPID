@@ -90,6 +90,7 @@ jobs:
         shell: bash
         run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Run the module's tests with hardware blocked
+        timeout-minutes: 20
         shell: pwsh
         env:
           MODULE: ${{ inputs.module }}

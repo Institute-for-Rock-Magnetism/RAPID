@@ -20,6 +20,15 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[3]
 RAPIDPY = ROOT / "RapidPy"
 INSTALLER = ROOT / "tools/install_windows_apps.ps1"
+
+def setUpModule():
+    """Started from PowerShell 7, Windows PowerShell inherits its module path and can't load its own modules."""
+    environment = patch.dict(os.environ)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    os.environ.pop("PSModulePath", None)
+
+
 POWERSHELL = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
 
 

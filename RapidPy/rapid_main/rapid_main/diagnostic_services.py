@@ -1936,6 +1936,8 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         self.wiring_summary = ""
         self._station_baud = None
         self.use_xy_table = None
+        self._lift_counts_per_cm = abs(config.motor_station.lift_counts_per_cm or 0) if config is not None else 0
+        self._sample_top = int(config.motion.sample_top or 0) if config is not None else 0
         self._slot_geometry = None
         self._slot_error = ''
         self._reference_connection_id = None
@@ -2543,6 +2545,138 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
                 raise HardwareError('The configured specimen height places drop-off outside the lift envelope.')
         return self._run_sample_lift('sample_dropoff', {'use_xy_table': use_xy},
             lambda: self._client.sample_dropoff(self._axes['Up/Down'], use_xy_table=use_xy))
+
+    def check_tray_survey(self):
+        """Cup positions and pickup height for a survey, or why this station can't run one."""
+        geometry = self._require_slot_geometry()
+        config = self._client.config
+        if not geometry.use_xy_table:
+            raise HardwareError('The tray survey needs the XY table.')
+        if not self._lift_counts_per_cm:
+            raise HardwareError('Import the station INI. The survey needs the lift scale, UpDownMotor1cm.')
+        if not config.sample_bottom < self._sample_top < 0:
+            raise HardwareError('Import the station INI. The survey needs SampleTop above SampleBottom.')
+        return {slot: (x, y) for slot, x, y in geometry.xy_positions if not geometry.is_empty(slot)}
+
+    def connect_for_survey(self):
+        self.connect(self._port, self._station_baud)
+
+    def start_tray_survey(self, *, empty_rod_confirmed):
+        self.check_tray_survey()
+        self.connect_for_survey()
+        sample = self._client.read_telemetry(self._axes['Up/Down'])
+        if sample.actual_torque is None:
+            raise HardwareError('The lift drive did not report its torque, so the tube can’t feel the tray. Nothing moved.')
+        self.home_xy_to_center(empty_rod_confirmed=empty_rod_confirmed)
+
+    def finish_tray_survey(self):
+        """Close the motor ports, unless an unverified stop still needs them."""
+        if self._safety_store.pending() is not None:
+            raise HardwareError('Open DC Motors and use Recover: Verify Stopped before moving anything.')
+        if self.is_connected():
+            self.disconnect()
+
+    def survey_cup(self, cup, settings, traces):
+        """Move over one cup, touch its floor with the empty tube, and raise the lift."""
+        from .tray_survey import RETREAT, CupReading
+        self.goto_hole(hole=cup)
+        self._slot_geometry.specimen_slot(cup)
+        config, lift, names = self._client.config, self._axes['Up/Down'], (*self._changer_labels(), 'Up/Down')
+        touches = []
+
+        def home(observations, phase):
+            self._require_move_success('raise the lift', self._client.home_to_top(lift))
+            stopped = self._observe_stopped(names, observations, phase)
+            self._require_lift_clearance(stopped)
+            if self._slot_from_readbacks(stopped) != cup:
+                raise HardwareError(f'The table moved away from cup {cup} during the touch.')
+
+        def touch(observations):
+            self._require_slot_reference()
+            initial = self._observe_stopped(names, observations, 'before_touch')
+            self._require_lift_clearance(initial)
+            if self._slot_from_readbacks(initial) != cup:
+                raise HardwareError(f'The table is not at cup {cup}.')
+            pickup = round(config.pickup_torque_throttle * config.updown_torque_factor)
+            full = math.floor(config.updown_torque_factor)
+            start, limit = config.sample_bottom + settings.start_above, config.sample_bottom - settings.search_below
+
+            def lift_off(position):
+                self._client.set_torques(lift, full, full, full, full)
+                raised = self._client.move_motor(lift, position, self._survey_speed(settings.creep_cm_s)[1])
+                if abs(raised.final_position - position) > 150:
+                    raise HardwareError(f'The lift did not rise off cup {cup}.')
+                self._client.set_torques(lift, pickup, pickup, pickup, pickup)
+
+            try:
+                self._client.set_torques(lift, pickup, pickup, pickup, pickup)
+                early = self._lower_to_contact(lift, start, settings.approach_cm_s, pickup, traces)
+                if early.contact != 'limit':
+                    # The tray is higher than planned, or something is in the cup.
+                    if early.position > self._sample_top:
+                        raise HardwareError(f'The tube met something above cup {cup}, at {early.position:,} counts.')
+                    lift_off(early.position + RETREAT)
+                for _ in range(settings.touches):
+                    touches.append(self._lower_to_contact(lift, limit, settings.creep_cm_s, pickup, traces))
+                    if touches[-1].contact == 'limit':
+                        break
+                    lift_off(touches[-1].position + RETREAT)
+            finally:
+                # Hold where it is before restoring full torque, so it never presses harder.
+                self._client.enable_driver(lift)
+                self._client.set_torques(lift, full, full, full, full)
+            home(observations, 'after_touch')
+            return [asdict(entry) for entry in touches]
+
+        self._run_changer_motion('survey_cup', dict(cup=cup, settings=asdict(settings)), touch)
+        return CupReading(cup, tuple(touches))
+
+    def _survey_speed(self, cm_s):
+        """Counts per second and the drive's raw velocity, never above VB6's slow lift speed."""
+        config = self._client.config
+        rotation, one_rps = abs(config.turning_motor_full_rotation), abs(config.turning_motor_1rps)
+        scale = one_rps / rotation if rotation and one_rps else 2000.
+        raw = min(round(cm_s * self._lift_counts_per_cm * scale), int(config.lift_speed_slow))
+        return raw / scale, raw
+
+    def _lower_to_contact(self, lift, target, cm_s, torque_percent, traces):
+        from .tray_survey import ContactDetector, Touch
+        speed, raw = self._survey_speed(cm_s)
+        detector = ContactDetector(target, speed, torque_percent * .01 * self._client.config.updown_max_torque)
+        samples = []
+        traces.append(samples)
+        begun = time.monotonic()
+        start = self._client.read_position(lift)
+        if target >= start:
+            raise HardwareError('The tube can only search downward.')
+        self._client.move_motor(lift, target, raw, wait_for_stop=False)
+        try:
+            while not (contact := detector.add(self._survey_sample(lift, samples))):
+                if time.monotonic() - begun > 10 + 3 * (start - target) / speed:
+                    raise HardwareError('The lift took too long to come down.')
+            if contact == 'no motion':
+                raise HardwareError('The lift did not move down.')
+        finally:
+            self._client.stop_holding(lift)
+        position = self._client.read_position(lift)
+        for _ in range(20):
+            previous = position
+            time.sleep(.05)
+            position = self._client.read_position(lift)
+            if abs(position - previous) < 3:
+                break
+        self._client.enable_driver(lift)  # Target the measured position, so the tube stops pressing.
+        return Touch(contact, position, samples[-1].torque, detector.free_torque)
+
+    def _survey_sample(self, lift, samples):
+        from .tray_survey import LiftSample
+        self._client._check_motion_cancel(lift)
+        reading = self._client.read_telemetry(lift)
+        samples.append(LiftSample(reading.timestamp, reading.actual_position, reading.target_position,
+                                  reading.velocity_1 or reading.velocity_2, reading.actual_torque))
+        if len(samples) >= 5 and all(sample.torque is None for sample in samples[-5:]):
+            raise HardwareError('The lift drive stopped reporting its torque.')
+        return samples[-1]
 
     def run_rod_scan(self, plan, readings, evidence, *, bridge, port, operator, cancelled):
         """Borrow the accepted motor station for one operator-mounted rod scan."""

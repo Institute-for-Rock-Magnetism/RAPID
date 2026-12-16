@@ -9,6 +9,7 @@ from .sample_select import SampleSelectDialog
 from .plots import PlotsDialog
 from .webcam_dialog import WebcamDialog
 from .dc_motors import DCMotorDialog
+from .tray_survey import TraySurveyDialog
 from .startup_guide import StartupGuideDialog
 from .transition_help import TransitionHelpDialog
 from .susceptibility import SusceptibilityDialog
@@ -25,6 +26,7 @@ __all__ = [
     "PlotsDialog",
     "WebcamDialog",
     "DCMotorDialog",
+    "TraySurveyDialog",
     "StartupGuideDialog",
     "TransitionHelpDialog",
     "SusceptibilityDialog",

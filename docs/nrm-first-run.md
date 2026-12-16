@@ -21,7 +21,34 @@ Output Test. Use one expendable sample and stay at the emergency stop.
 4. **Vacuum → Runs Without a Pressure Gauge**: tick it and enter the approver's name.
 5. Turn off **Start in No-Comm mode**, save, and restart RAPID Main.
 
-## Outputs, before any motion
+## First: the tray survey
+
+**Diagnostics → Tray Survey…** touches the floor of every cup except 46 with the empty glass
+tube. It practises homing, cup moves and the lift with nothing to drop, and shows how flat the
+tray is. It uses the motors only, so the ADwin, SQUID and vacuum can stay off. It has run on
+simulated hardware only.
+
+1. Empty the tray and the glass tube. Keep the vacuum off.
+2. Stay at the emergency stop. Leave **Cups** at the five it suggests: four corners and the middle.
+3. Press **Start Survey** and confirm. RAPID homes the lift, X and Y. If the lift drive doesn't
+   report torque, it stops before anything moves.
+4. Over each cup the tube comes down at 5 cm/s, then at 1 cm/s for the last centimetre. It uses the
+   pickup's 28% torque, touches twice, and goes back to the top.
+5. Check the five results. **Found by** should say *torque* and **Repeat** should be a few counts.
+   96 counts are 1 mm.
+6. Press **All Cups**, then **Start Survey**.
+
+| You see | Do this |
+|---|---|
+| *not found* | The tray is more than 5 mm below the pickup height. Increase **Search below pickup height**. |
+| *stopped, no torque rise* | The tube stopped but the torque barely changed. Look at `lift_trace.csv` before trusting the height. |
+| *The tube met something above the cup* | The survey stops there. Check the cup, then press **Raise Lift to Top**. |
+
+**Stop After This Cup** ends with the lift up. **Stop Now** stops it where it is, so press
+**Raise Lift to Top** next. The first cup is measured again at the end; a difference there is drift in
+the lift's zero, not the tray. Results are in `tray_surveys` in the data folder. The calibration isn't changed.
+
+## Outputs, before the NRM run
 
 1. **Diagnostics → USB-234 Output Test**: with the rod empty, switch the rod valve on and off
    and listen for it. Close the window.

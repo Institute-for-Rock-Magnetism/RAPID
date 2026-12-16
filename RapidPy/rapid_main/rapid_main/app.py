@@ -88,6 +88,7 @@ from .dialogs import (
     SusceptibilityDialog,
     StartupGuideDialog,
     TransitionHelpDialog,
+    TraySurveyDialog,
     DCMotorDialog,
     StepMonitorDialog,
     VacuumDialog,
@@ -2992,6 +2993,7 @@ class MainWindow(QtWidgets.QMainWindow):
         dm = mb.addMenu("&Diagnostics")
         self._diagnostics_menu = dm
         dm.addAction("DC &Motors",    self._launch_dc_motors)
+        dm.addAction("&Tray Survey…", self._launch_tray_survey)
         dm.addAction("&SQUID Comm",   self._launch_squid)
         dm.addAction("&Vacuum",       self._launch_vacuum)
         self._usb234_test_action = dm.addAction("USB-234 Output Test…", self._launch_usb234_test)
@@ -3371,6 +3373,18 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_status(f"DC Motor dialog opened for {self.config.changer.port}.")
         else:
             self.set_status("DC Motor dialog opened.")
+
+    def _launch_tray_survey(self) -> None:
+        if self._has_active_automation():
+            self.set_status("Wait for the active run to finish before surveying the tray.")
+            return
+        self._run_owned_dialog(
+            "changer",
+            "tray_survey_panel",
+            lambda owner: TraySurveyDialog(owner, backend=self._dc_motor_backend, config=self.config,
+                                           blocked=self._calibration_admission_reason()),
+            modal=False,
+        )
 
     @staticmethod
     def _af_demo_labels() -> list[str]:
@@ -5023,6 +5037,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         launchers = {
             "dc_motors": self._launch_dc_motors,
+            "tray_survey": self._launch_tray_survey,
             "vacuum": self._launch_vacuum,
             "squid": self._launch_squid,
             "irm": self._launch_irm,

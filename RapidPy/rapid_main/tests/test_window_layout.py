@@ -83,6 +83,7 @@ class _DisplayWindow(QtWidgets.QWidget):
         super().__init__()
         self.active_screen = screen
         self.handle = _WindowHandle(self)
+        self.handle.screen = self.screen
         self.fitted = []
 
     def isVisible(self):
@@ -549,6 +550,33 @@ class TestWindowLayoutHelpers(unittest.TestCase):
                     fit_workspace_window(window, (900, 900), screen=_FakeScreen(available, available), fraction=1.0)
                 QtWidgets.QApplication.processEvents()
                 self.assertTrue(available.contains(window.frameGeometry()), window.frameGeometry())
+
+    def test_windows_that_place_themselves_keep_the_title_bar_in_reach(self) -> None:
+        from rapid_main.dialogs.debug_console import DebugConsoleDialog
+        from rapid_main.dialogs.plots import PlotsDialog
+        from rapid_main.dialogs.step_monitor import StepMonitorDialog
+        from rapid_main.dialogs.webcam_dialog import WebcamDialog
+
+        config = AppConfig()
+        config.general.nocomm = True
+        for make in (MainWindow, DebugConsoleDialog, PlotsDialog, StepMonitorDialog, WebcamDialog):
+            with self.subTest(make.__name__), patch.object(AppConfig, "load", return_value=config):
+                window = make()
+                try:
+                    window.show()
+                    QtWidgets.QApplication.processEvents()
+                    if window.frameGeometry() == window.geometry():
+                        self.skipTest("This platform draws no window border.")
+                    fit = getattr(window, "_fit_window_to_current_screen", None) or window._fit_to_screen
+                    area = window.screen().availableGeometry()
+                    for _ in range(3):  # RAPID Main fits several times while it starts
+                        window.move(area.topLeft() - QtCore.QPoint(50, 50))
+                        fit()
+                        self.assertGreaterEqual(window.frameGeometry().top(), area.top())
+                        self.assertGreaterEqual(window.frameGeometry().left(), area.left())
+                finally:
+                    window.hide()
+                    window.deleteLater()
 
     def test_workspace_size_is_bounded_by_the_work_area(self) -> None:
         tiny = QtCore.QRect(0, 0, 280, 160)

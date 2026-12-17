@@ -11,6 +11,7 @@ except ImportError:
     np = None  # type: ignore[assignment]
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from rapidpy_common.layout_store import keep_frame_inside
 from rapidpy_common.ui import clamp_window_geometry
 from rapid_main.quicklook import _atomic_write_text, build_quicklook_summary, write_quicklook_json
 from rapid_main.glass_theme import set_semantic_status
@@ -359,26 +360,7 @@ class PlotsDialog(QtWidgets.QDialog):
         if min_size.isValid() and not min_size.isNull():
             self.setMinimumSize(min(min_size.width(), max_w), min(min_size.height(), max_h))
         self.resize(min(self.width(), max_w), min(self.height(), max_h))
-        frame = self.frameGeometry()
-        frame.setSize(
-            QtCore.QSize(
-                min(frame.width(), max_w),
-                min(frame.height(), max_h),
-            )
-        )
-        if frame.width() > available.width() or frame.height() > available.height():
-            frame.moveCenter(available.center())
-        else:
-            new_x = max(
-                available.left(),
-                min(frame.left(), available.right() - frame.width() + 1),
-            )
-            new_y = max(
-                available.top(),
-                min(frame.top(), available.bottom() - frame.height() + 1),
-            )
-            frame.moveTopLeft(QtCore.QPoint(new_x, new_y))
-        self.setGeometry(frame)
+        keep_frame_inside(self, available)
 
     # ── Public API ─────────────────────────────────────────────────────────
     def set_data(

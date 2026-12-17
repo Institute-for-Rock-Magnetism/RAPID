@@ -69,6 +69,7 @@ from .twin.model import (
     VacuumReading, ValueKind, WorkflowReading,
 )
 from rapidpy_common.hardware import HardwareError
+from rapidpy_common.layout_store import keep_frame_inside
 from .panels.instrument_monitor import InstrumentMonitorPanel
 from .panels.sample_loading import LoadedFile, LoadingHost
 from rapidpy_common.notify import (
@@ -1071,21 +1072,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 )
             self.setMaximumSize(fitted_w, fitted_h)
             self.resize(min(self.width(), fitted_w), min(self.height(), fitted_h))
-        frame = self.frameGeometry()
-        frame.setSize(QtCore.QSize(
-            min(frame.width(), fitted_w),
-            min(frame.height(), fitted_h),
-        ))
-        x = max(
-            available.left(),
-            min(frame.left(), available.right() - frame.width() + 1),
-        )
-        y = max(
-            available.top(),
-            min(frame.top(), available.bottom() - frame.height() + 1),
-        )
-        frame.moveTopLeft(QtCore.QPoint(x, y))
-        self.setGeometry(frame)
+        keep_frame_inside(self, available)
         if hasattr(self, "_main_splitter") and hasattr(self, "_sidebar") and self.width() > 0:
             sidebar_target = clamp_sidebar_target(
                 self._sidebar_default_width,

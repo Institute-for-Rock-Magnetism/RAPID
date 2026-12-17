@@ -63,6 +63,10 @@ stopped survey keeps what it measured:
 | `lift_trace.csv` | Every lift reading during each descent: time, position, target, position error, speed and torque |
 | `survey.json` | Operator, settings and the summary |
 
+RAPID sends the folder to the private `Institute-for-Rock-Magnetism/RAPID_data` repository on the
+schedule in **File → Data Sync…**, once the survey has finished. Practice surveys in No-Comm mode go
+in a `SIMULATED` folder that isn't sent.
+
 `RapidPyMain.exe --open tray_survey` goes straight to this window after sign-in.
 
 ## Outputs, before the NRM run

@@ -78,6 +78,8 @@ from rapidpy_common.notify import (
     NotificationSettings,
     Notifier,
 )
+from .data_sync import DataSync
+from .dialogs.data_sync import DataSyncDialog
 from .dialogs.notifications import NotificationsDialog
 from .dialogs.startup_homing import StartupHomingDialog, ask_to_home
 from .dialogs import (
@@ -544,6 +546,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._idle_squid_connection = None
         self._shutdown_retry_pending = False
         self._shutdown_requested_dialogs = set()
+        self._data_sync = DataSync(
+            lambda: Path(self.config.general.data_dir or Path.home() / "RAPID_data").expanduser(),
+            self._instrument_busy, self)
+        self._data_sync.finished.connect(self._data_sync_finished)
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setSingleShot(True)
         self._shutdown_timer.timeout.connect(self._retry_shutdown)
@@ -2985,6 +2991,7 @@ class MainWindow(QtWidgets.QMainWindow):
         tray.addAction("Select Reruns by Saved Error Angle…", self._select_queue_reruns)
         fm.addAction("&Log Out", self._launch_login)
         fm.addAction("Email &Notifications…", self._launch_notifications)
+        fm.addAction("&Data Sync…", self._launch_data_sync)
         companion_menu = fm.addMenu("Mobile &Companion")
         companion_menu.addAction("Start sharing / Pair device…", self._start_companion_sharing)
         self._companion_control_action = companion_menu.addAction("Allow remote workflow control and baseline logging")
@@ -5511,6 +5518,21 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             # VB6 frmMagnetometerControl: "Sample done. Please remove sample." (CodeOrange)
             self.notify("Sample done", f"Sample {sample} done. Please remove sample.", CODE_ORANGE)
+
+    def _instrument_busy(self) -> bool:
+        """A run, or a hardware window that is working. An idle window doesn't count."""
+        return bool(self._has_active_automation() or self._startup_safety_running or any(
+            getattr(dialog, "_thread", None) is not None for dialog in self._owned_dialogs.values()))
+
+    def _data_sync_finished(self, ok: bool, message: str) -> None:
+        self.log_event(message)
+        if not ok:
+            self.set_status(f"Data sync: {message}")
+
+    def _launch_data_sync(self) -> None:
+        dialog = DataSyncDialog(self, self._data_sync, busy=self._instrument_busy)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _launch_notifications(self) -> None:
         dialog = NotificationsDialog(

@@ -426,6 +426,25 @@ fails, the reason stays on the screen, and RAPID emails it when notifications ar
 VB6 also set the ARM bias to zero and discharged the IRM at this point. RAPID doesn't
 touch the IRM or ARM when it starts. Homing at startup has run on simulated hardware only.
 
+## Send the data folder to GitHub
+
+**File → Data Sync…** keeps the data folder in step with its GitHub repository. Tick
+**Sync automatically** and set the minutes between syncs. **Sync Now** syncs at once.
+
+- Each sync commits new and changed files, pulls from GitHub, then pushes.
+- RAPID syncs only while it is open, and waits while the instrument is busy.
+- Without a connection your files stay committed on this PC and go out at the next sync.
+- If the same file changed here and on GitHub, RAPID sends nothing and says so. Merge the
+  two versions in GitHub Desktop. RAPID never forces a push or rewrites history.
+- A file over 95 MB is left out and named, because GitHub refuses it.
+
+The data folder must be a git repository of its own, with Git installed and signed in to
+GitHub. The schedule is stored in that repository on this PC. Everything in the folder is
+sent, so list anything that should stay on the PC in its `.gitignore`.
+
+At the IRM station the folder is `C:\Users\Berkeley_QDM\RAPID_data` and the private
+repository is `Institute-for-Rock-Magnetism/RAPID_data`. Tray surveys go in `tray_surveys`.
+
 ## Load samples and start the changer
 
 Sample Queue follows VB6's order: load SAM files, fill the changer, start.

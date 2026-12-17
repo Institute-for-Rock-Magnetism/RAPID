@@ -289,6 +289,8 @@ class TraySurveyDialog(QtWidgets.QDialog):
             self._positions, self._config.motion.sample_bottom or -5000)
         motion = self._config.motion
         folder = Path(self._config.general.data_dir or Path.home() / 'RAPID_data').expanduser()
+        if not self._hardware:
+            folder /= 'SIMULATED'  # practice stays out of the survey archive
         try:
             self._files = SurveyFiles(folder, dict(operator=operator, simulated=not self._hardware, cups=cups,
                 settings=asdict(settings), counts_per_cm=self._counts_per_cm,

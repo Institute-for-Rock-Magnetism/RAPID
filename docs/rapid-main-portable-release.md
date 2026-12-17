@@ -116,9 +116,15 @@ start, recovery, and curve acceptance are performed at the desktop.
 6. Review results in Plots/Data Review. Simulation output stays in `SIMULATED`.
    Use **Open File** in **Data Review** to open a CIT specimen directly or to
    browse the specimens listed in a `.sam` index.
-   In **Zijderveld (2D)**, choose **N–S projection** for east to the
+   A `.sam` index opens as soon as one of its specimens has been measured.
+   In **2D projections**, red circles are the horizontal component and blue
+   squares the vertical one. Choose **N–S projection** for east to the
    right or **E–W projection** for north to the right. Positive inclination
    is plotted below zero in both views.
+   In **3D view**, drag to turn the plot and scroll to zoom. Its floor and
+   walls show the same red and blue plots. **From above**, **Looking N** and
+   **Looking W** turn to one of them, and the slider walks through the steps.
+   Click a step in any plot or in the table to ring it in all of them.
    Use **View → Step labels** to show endpoints, label every measured
    treatment step, or hide labels on the directional plots.
    On narrow displays the controls wrap and the plots stack vertically. Scroll
@@ -155,7 +161,7 @@ start, recovery, and curve acceptance are performed at the desktop.
    RMG files include treatment levels in gauss or °C, susceptibility, moment
    components, available uncertainty, and core direction. Sample height is
    included when a queue measured it and the station has an imported `UpDownMotor1cm`.
-   In **Data Review**, choose **Susceptibility** under **Plot** to review RMG
+   In **Data Review**, choose **Susceptibility** above the main plot to review RMG
    readings in measurement order, by recorded AF level, or by temperature.
    This view is available when the selected specimen has susceptibility readings.
    If publication is interrupted, reopening the original specimen for a run

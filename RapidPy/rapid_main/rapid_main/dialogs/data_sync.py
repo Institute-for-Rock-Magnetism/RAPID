@@ -29,14 +29,15 @@ class DataSyncDialog(QtWidgets.QDialog):
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(9)
         repository = is_repository(data_sync.folder)
-        problem = "" if repository else "The data folder isn't a git repository yet."
+        problem = "" if repository else ("Choose the data folder in Settings first." if data_sync.folder is None
+                                         else "The data folder isn't a git repository yet.")
         settings, address = SyncSettings(), ""
         if repository:
             try:
                 settings, address = data_sync.settings(), remote_address(data_sync.folder)
             except DataSyncError as exc:
                 problem, repository = str(exc), False
-        for label, text in (("Data folder", str(data_sync.folder)), ("GitHub", address or "Not set")):
+        for label, text in (("Data folder", str(data_sync.folder or "Not set")), ("GitHub", address or "Not set")):
             value = QtWidgets.QLabel(text)
             value.setWordWrap(True)
             value.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)

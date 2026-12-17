@@ -97,6 +97,17 @@ class DataSyncTests(unittest.TestCase):
             sync(inside)
         self.assertEqual(read_settings(inside), SyncSettings())
 
+    def test_nothing_is_synced_until_a_data_folder_is_chosen(self):
+        timed = DataSync(lambda: "", lambda: False)
+        self.addCleanup(timed.deleteLater)
+        with patch.object(timed, "start") as start:
+            timed.tick()
+        start.assert_not_called()
+        dialog = DataSyncDialog(None, timed, busy=lambda: False)
+        self.addCleanup(dialog.deleteLater)
+        self.assertIn("Settings", dialog.status.text())
+        self.assertFalse(dialog.enabled.isEnabled() or dialog.now.isEnabled())
+
     def test_the_schedule_is_kept_waits_for_the_instrument_and_repeats(self):
         write_settings(self.station, SyncSettings(True, 10))
         self.assertEqual(read_settings(self.station), SyncSettings(True, 10))

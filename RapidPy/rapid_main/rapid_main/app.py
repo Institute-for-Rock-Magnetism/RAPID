@@ -547,8 +547,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._shutdown_retry_pending = False
         self._shutdown_requested_dialogs = set()
         self._data_sync = DataSync(
-            lambda: Path(self.config.general.data_dir or Path.home() / "RAPID_data").expanduser(),
-            self._instrument_busy, self)
+            lambda: self.config.general.data_dir, self._instrument_busy, self)
         self._data_sync.finished.connect(self._data_sync_finished)
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setSingleShot(True)

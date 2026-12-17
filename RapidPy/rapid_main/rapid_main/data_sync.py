@@ -70,7 +70,7 @@ def _git(folder, *args, timeout=None, accept=(0,)) -> subprocess.CompletedProces
 
 
 def is_repository(folder) -> bool:
-    return bool(str(folder)) and (Path(folder) / ".git").exists()
+    return folder is not None and (Path(folder) / ".git").exists()
 
 
 def read_settings(folder) -> SyncSettings:
@@ -173,8 +173,10 @@ class DataSync(QtCore.QObject):
         self._timer.start()
 
     @property
-    def folder(self) -> Path:
-        return Path(self._folder())
+    def folder(self) -> Path | None:
+        """The folder chosen in Settings. The default folder is never synced by itself."""
+        chosen = str(self._folder() or "").strip()
+        return Path(chosen).expanduser() if chosen else None
 
     @property
     def running(self) -> bool:

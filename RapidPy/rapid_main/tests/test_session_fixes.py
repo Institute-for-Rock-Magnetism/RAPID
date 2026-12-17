@@ -65,6 +65,25 @@ class DefaultTilingTests(unittest.TestCase):
         self.assertEqual(area.horizontalScrollBarPolicy(), QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         area.deleteLater()
 
+    def test_tile_gives_wrapped_rows_the_height_they_need(self):
+        from rapidpy_common.flow_layout import FlowLayout
+        from rapidpy_common.tiling import TileScrollArea
+
+        panel = QtWidgets.QWidget()
+        flow = FlowLayout(panel)
+        for _ in range(30):
+            box = QtWidgets.QLabel("x")
+            box.setFixedSize(90, 40)
+            flow.addWidget(box)
+        area = TileScrollArea()
+        area.setWidget(panel)
+        area.resize(300, 200)
+        area.show()
+        _pump()
+        self.assertGreaterEqual(panel.height(), flow.heightForWidth(panel.width()))
+        self.assertGreater(area.verticalScrollBar().maximum(), 0)
+        area.deleteLater()
+
 
 class ErrorLogTests(unittest.TestCase):
     def test_unhandled_exception_is_written_and_reported(self):

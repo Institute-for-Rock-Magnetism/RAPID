@@ -150,9 +150,10 @@ class SamFilePage(QtWidgets.QWidget):
         column.setSpacing(9)
         column.addWidget(section_title("Load SAM file"))
 
+        # One label column for the whole form: the file above the line, how to measure it below.
         grid = QtWidgets.QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(9)
         grid.setColumnStretch(1, 1)
         self.folder_edit = QtWidgets.QLineEdit()
         self.folder_edit.setAccessibleName("Data folder")
@@ -174,7 +175,6 @@ class SamFilePage(QtWidgets.QWidget):
         grid.addWidget(caption("Sample code"), 1, 0)
         grid.addWidget(self.code_box, 1, 1)
         grid.addWidget(find, 1, 2)
-        column.addLayout(grid)
 
         self.info = QtWidgets.QLabel()
         self.info.setAccessibleName("File info")
@@ -183,9 +183,12 @@ class SamFilePage(QtWidgets.QWidget):
         self.info.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         self.info.setStyleSheet("background: rgba(122,2,25,0.045); border: 1px solid rgba(122,2,25,0.12);"
                                 " border-radius: 9px; padding: 7px 10px; font-size: 12px; color: #2b2326;")
-        column.addWidget(self.info)
+        grid.addWidget(self.info, 2, 1, 1, 2)
+        line = QtWidgets.QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet("background: rgba(122,2,25,0.14); border: none;")
+        grid.addWidget(line, 3, 0, 1, 3)
 
-        column.addWidget(caption("Type of demagnetization step"))
         pills = QtWidgets.QWidget()
         flow = FlowLayout(pills, margin=0, h_spacing=5, v_spacing=5)
         self.types = QtWidgets.QButtonGroup(self)
@@ -201,10 +204,13 @@ class SamFilePage(QtWidgets.QWidget):
             self.type_buttons[name] = button
             flow.addWidget(button)
         self.types.buttonClicked.connect(self._type_clicked)
-        column.addWidget(pills)
-        column.addWidget(self._build_levels())
+        step = caption("Demag step")
+        step.setToolTip("Type of demagnetization step")
+        step.setMinimumHeight(30)  # in line with the first row of types
+        grid.addWidget(step, 4, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        grid.addWidget(pills, 4, 1, 1, 2)
+        grid.addWidget(self._build_levels(), 5, 1, 1, 2)
 
-        column.addWidget(caption("Directions to measure"))
         directions = QtWidgets.QWidget()
         flow = FlowLayout(directions, margin=0, h_spacing=18, v_spacing=4)
         self.up, self.down = QtWidgets.QCheckBox("Up"), QtWidgets.QCheckBox("Down")
@@ -216,28 +222,28 @@ class SamFilePage(QtWidgets.QWidget):
         self.up.toggled.connect(self._up_changed)
         self.already_up.toggled.connect(self._already_up_changed)
         self.down.toggled.connect(self._update_summary)
-        column.addWidget(directions)
+        grid.addWidget(caption("Directions"), 6, 0, QtCore.Qt.AlignmentFlag.AlignTop)
+        grid.addWidget(directions, 6, 1, 1, 2)
 
-        blocks = QtWidgets.QHBoxLayout()
         self.blocks = QtWidgets.QSpinBox()
         self.blocks.setAccessibleName("Measurement blocks per cycle")
         self.blocks.setRange(1, 32767)
         self.blocks.setMinimumWidth(80)
         self.blocks.valueChanged.connect(self._update_summary)
-        blocks.addWidget(caption("Measurement blocks per cycle"))
-        blocks.addWidget(self.blocks)
-        blocks.addStretch(1)
-        column.addLayout(blocks)
+        self.blocks.setToolTip("Measurement blocks per cycle")
+        self.blocks.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Fixed)
+        grid.addWidget(caption("Blocks per cycle"), 7, 0)
+        grid.addWidget(self.blocks, 7, 1)
         self.susceptibility = QtWidgets.QCheckBox("Measure susceptibility")
         self.susceptibility.setToolTip("Adds a susceptibility step after the chosen step, for one direction.")
         self.susceptibility.toggled.connect(self._update_summary)
-        column.addWidget(self.susceptibility)
+        grid.addWidget(self.susceptibility, 8, 1, 1, 2)
+        column.addLayout(grid)
 
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         column.addWidget(self.status)
-        column.addStretch(1)
         actions = QtWidgets.QHBoxLayout()
         self.add_button = QtWidgets.QPushButton("Add to registry")
         self.add_button.setObjectName("accent")
@@ -250,6 +256,7 @@ class SamFilePage(QtWidgets.QWidget):
         actions.addWidget(self.add_button, 2)
         actions.addWidget(self.view_button, 1)
         column.addLayout(actions)
+        column.addStretch(1)
         return card
 
     def _build_levels(self) -> QtWidgets.QStackedWidget:

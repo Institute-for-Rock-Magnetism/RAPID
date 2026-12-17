@@ -31,12 +31,29 @@ class _FileNameDelegate(QtWidgets.QStyledItemDelegate):
         return Path(str(value)).name if value else ""
 
 
+def _button_group() -> QtWidgets.QWidget:
+    """A row of buttons that wraps as one unit."""
+    group = QtWidgets.QWidget()
+    row = QtWidgets.QHBoxLayout(group)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    return group
+
+
 class _Pages(QtWidgets.QStackedWidget):
     """Ask only for the space the visible page needs."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.currentChanged.connect(lambda _index: self.updateGeometry())
+        self.currentChanged.connect(self._page_changed)
+
+    def _page_changed(self, index: int) -> None:
+        # Qt sizes a stack for its tallest page. A page that isn't shown must not add height.
+        policy = QtWidgets.QSizePolicy.Policy
+        for row in range(self.count()):
+            wanted = policy.Preferred if row == index else policy.Ignored
+            self.widget(row).setSizePolicy(wanted, wanted)
+        self.updateGeometry()
 
     def minimumSizeHint(self) -> QtCore.QSize:
         page = self.currentWidget()
@@ -124,8 +141,11 @@ class SampleQueuePanel(QtWidgets.QWidget):
     def _build_toolbar(self) -> QtWidgets.QFrame:
         bar = QtWidgets.QFrame()
         bar.setObjectName("header")
-        hl = FlowLayout(bar, margin=8, h_spacing=8, v_spacing=6)
+        hl = FlowLayout(bar, margin=8, h_spacing=18, v_spacing=8)
         hl.setContentsMargins(16, 8, 16, 8)
+        steps, controls = _button_group(), _button_group()
+        hl.addWidget(steps)
+        hl.addWidget(controls)
 
         self._steps = QtWidgets.QButtonGroup(self)
         self._step_buttons: list[QtWidgets.QPushButton] = []
@@ -144,15 +164,14 @@ class SampleQueuePanel(QtWidgets.QWidget):
             button.clicked.connect(lambda _on=False, page=index: self.show_page(page))
             self._steps.addButton(button)
             self._step_buttons.append(button)
-            hl.addWidget(button)
+            steps.layout().addWidget(button)
 
         self._run_btn = QtWidgets.QPushButton("3  Start changer")
         self._run_btn.setObjectName("accent")
         self._run_btn.setMinimumHeight(34)
         self._run_btn.setToolTip("Measure every sample in the changer list.")
         self._run_btn.clicked.connect(self._on_run_queue)
-        hl.addWidget(self._run_btn)
-        hl.addWidget(_vline())
+        steps.layout().addWidget(self._run_btn)
 
         self._pause_btn = QtWidgets.QPushButton("Pause")
         self._halt_btn = QtWidgets.QPushButton("Halt")
@@ -162,7 +181,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._rerun_btn.clicked.connect(self._on_rerun_failed)
         for button in (self._pause_btn, self._halt_btn, self._rerun_btn):
             button.setMinimumHeight(34)
-            hl.addWidget(button)
+            controls.layout().addWidget(button)
         return bar
 
     def _build_recovery_note(self) -> QtWidgets.QFrame:
@@ -171,8 +190,9 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._recovery_note.setStyleSheet(
             "QFrame { background: #FFF3D1; border: 1px solid #C98A00; border-radius: 9px; }"
             "QLabel { border: none; background: transparent; color: #5B3A00; font-weight: 600; }")
-        row = FlowLayout(self._recovery_note, margin=8, h_spacing=8, v_spacing=6)
-        row.setContentsMargins(12, 6, 12, 6)
+        row = FlowLayout(self._recovery_note, margin=8, h_spacing=14, v_spacing=4)
+        row.setContentsMargins(14, 8, 14, 8)
+        choices = _button_group()
         self._recovery_text = QtWidgets.QLabel()
         self._recovery_text.setMinimumHeight(32)
         row.addWidget(self._recovery_text)
@@ -180,7 +200,8 @@ class SampleQueuePanel(QtWidgets.QWidget):
             button = QtWidgets.QPushButton(text)
             button.setAccessibleName(f"{text} the interrupted samples")
             button.clicked.connect(lambda _on=False, choice=action: self.apply_interrupted_recovery(choice))
-            row.addWidget(button)
+            choices.layout().addWidget(button)
+        row.addWidget(choices)
         self._recovery_note.hide()
         return self._recovery_note
 
@@ -1148,13 +1169,6 @@ def read_queue_file(path: Path | str) -> list[dict[str, str]]:
                 row['avg_steps'] = str(averages)
         rows.append(row)
     return rows
-
-
-def _vline() -> QtWidgets.QFrame:
-    f = QtWidgets.QFrame()
-    f.setFrameShape(QtWidgets.QFrame.VLine)
-    f.setStyleSheet("color: rgba(122,2,25,0.18); margin: 8px 2px;")
-    return f
 
 
 def _parse_avg_steps(value: object) -> int:

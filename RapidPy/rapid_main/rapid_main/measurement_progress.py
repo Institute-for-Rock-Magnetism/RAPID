@@ -15,6 +15,7 @@ from rapid_main.analysis import reading_cycle_statistics
 from rapid_main.block_statistics import block_collection_statistics
 from rapid_main.io.legacy_up import LegacyUpBlock, LegacyUpRun, encode_up_file
 from rapid_main.specimen_paths import contained_path
+from rapidpy_common.paths import absolute_io_path
 
 DIRECTORY = '.rapidpy-acquisitions'
 SCHEMA = 'rapidpy.measurement.progress.v1'
@@ -45,7 +46,7 @@ class MeasurementProgress:
             raise ValueError('Invalid acquisition identity.')
         path = contained_path(directory, f'{DIRECTORY}/{identity_sha256}/run.json', output=True)
         try:
-            identity = json.loads(path.read_bytes())['payload']['identity']
+            identity = json.loads(absolute_io_path(path).read_bytes())['payload']['identity']
             progress = cls(directory, **identity)
         except (OSError, TypeError, KeyError, ValueError) as exc:
             raise ValueError('The original acquisition identity could not be loaded.') from exc
@@ -67,12 +68,16 @@ class MeasurementProgress:
         contained_path(self.root, self.identity_sha256, output=True)
         return contained_path(self.directory, name, output=True)
 
+    def _io_path(self, name):
+        """Open paired acquisitions even where their path passes Windows' 260-character limit."""
+        return absolute_io_path(self._path(name))
+
     def _write(self, name, payload):
         self._write_bytes(name, canonical(dict(payload=payload, sha256=_digest(payload))).encode('utf-8'))
         return _digest(payload)
 
     def _write_bytes(self, name, data):
-        path = self._path(name)
+        path = self._io_path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         # Never overwrite a previous attempt, including a torn record. The
         # first exclusive creation also arbitrates concurrent owners.
@@ -84,7 +89,7 @@ class MeasurementProgress:
 
     def _read(self, name):
         try:
-            record = json.loads(self._path(name).read_text(encoding='utf-8'))
+            record = json.loads(self._io_path(name).read_text(encoding='utf-8'))
             if set(record) != {'payload', 'sha256'} or record['sha256'] != _digest(record['payload']):
                 raise ValueError('Acquisition progress digest changed.')
             return record['payload'], record['sha256']
@@ -189,7 +194,7 @@ class MeasurementProgress:
             raise ValueError('Acquisition aggregates disagree with retained readings.')
         if derived['legacy_up'] is not None:
             try:
-                exported = self._path(f'{index:05d}.UP').read_bytes()
+                exported = self._io_path(f'{index:05d}.UP').read_bytes()
             except OSError as exc:
                 raise ValueError('Legacy .UP acquisition export is missing or incomplete.') from exc
             if exported != derived['legacy_up'].encode('utf-8'):

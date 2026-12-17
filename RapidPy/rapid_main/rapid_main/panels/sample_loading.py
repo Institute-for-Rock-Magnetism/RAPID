@@ -441,11 +441,13 @@ class SamFilePage(QtWidgets.QWidget):
     def refresh_mode(self) -> None:
         """Offer only the steps this mode can measure."""
         simulated = self._host.simulated()
-        for name in ("TT", "MW", "Other"):
+        self.type_buttons["TT"].setToolTip(
+            "Heat the samples and let them cool before loading them. RAPID only measures them.")
+        for name in ("MW", "Other"):
             self.type_buttons[name].setEnabled(simulated)
             self.type_buttons[name].setToolTip(
                 "" if simulated else "RAPID can't measure this step with the real instrument yet. It works in No-Comm.")
-        if not simulated and self.current_type() in {"TT", "MW", "Other"}:
+        if not simulated and self.current_type() in {"MW", "Other"}:
             self._select_type("NRM")
 
     def current_type(self) -> str:
@@ -526,6 +528,8 @@ class SamFilePage(QtWidgets.QWidget):
             if not label or "→" in label or "->" in label:
                 raise ValueError("Type a label for the step.")
             labels = (label,)
+        elif kind == "TT" and not self.level.value():
+            raise ValueError("Enter the temperature the samples were heated to.")
         else:
             labels = (f"{kind}{self.level.value():g}",)
         if self.susceptibility.isChecked() and "SUSC" not in labels:

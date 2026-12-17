@@ -410,8 +410,19 @@ Sample Queue follows VB6's order: load SAM files, fill the changer, start.
    often to measure the holder.
 3. **3 Start changer.**
 
-On the real instrument only **NRM**, **AF** and **Rockmag** can be chosen. **TT**,
-**MW** and **Other** work in No-Communication mode. **Measure susceptibility** adds a
+On the real instrument **NRM**, **AF**, **TT** and **Rockmag** can be chosen. **MW**
+and **Other** work in No-Communication mode. A station with pulse IRM disabled runs
+only **NRM** and **TT**.
+
+For **TT**, heat the samples in your oven and let them cool before loading them. RAPID
+only measures them. Enter the temperature, then load and start as usual. RAPID lists each
+file and its temperature and asks whether the samples were heated and have cooled. **No**
+stops before anything moves. Measure one temperature per run. Each TT run is added after
+the sample's earlier steps in the same file, and RAPID stops first if that file was edited
+or its orientation changed. An NRM, AF or Rockmag run still starts a new file and moves the
+earlier one to `.rapidpy-history` in the sample's folder.
+
+**Measure susceptibility** adds a
 separate susceptibility step and starts off. VB6 ticked it by default.
 
 To add a single specimen, use **Pick from a file** and enter its changer position. Paired

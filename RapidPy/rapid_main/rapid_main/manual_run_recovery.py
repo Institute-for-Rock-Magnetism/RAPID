@@ -31,8 +31,8 @@ class InterruptedRun:
         identity = self.progress.identity
         steps = []
         for index, label in enumerate(identity['labels']):
-            started = self.progress._path(f'{index:05d}-started.json')
-            captured = self.progress._path(f'{index:05d}-captured.json')
+            started = self.progress._io_path(f'{index:05d}-started.json')
+            captured = self.progress._io_path(f'{index:05d}-captured.json')
             if not started.exists() and not captured.exists():
                 continue
             try:

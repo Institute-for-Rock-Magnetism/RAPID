@@ -115,6 +115,8 @@ class SamFilePageTests(unittest.TestCase):
     def test_levels_labels_and_susceptibility(self):
         page = self.page
         page.type_buttons["TT"].click()
+        with self.assertRaisesRegex(ValueError, "temperature"):
+            page.form_settings()
         page.level.setValue(250)
         self.assertEqual(page.form_settings().treatment, "TT250")
         page.add_button.click()
@@ -132,12 +134,12 @@ class SamFilePageTests(unittest.TestCase):
         self.assertEqual(page.form_settings().treatment, "ZF1 → SUSC")
 
     def test_real_instrument_offers_only_steps_it_can_measure(self):
-        self.page.type_buttons["TT"].click()
+        self.page.type_buttons["MW"].click()
         self.simulated = False
         self.page.refresh_mode()
         self.assertEqual(self.page.current_type(), "NRM")
         self.assertEqual([name for name, button in self.page.type_buttons.items() if button.isEnabled()],
-                         ["NRM", "AF", "Rockmag"])
+                         ["NRM", "AF", "TT", "Rockmag"])
 
     def test_bad_files_and_folders_are_explained(self):
         broken = self.data / "BAD" / "BAD.sam"

@@ -85,7 +85,9 @@ from rapid_main.susceptibility import write_susceptibility_summary_json
 from rapid_main.susceptibility_acquisition import write_susceptibility_acquisition
 from rapid_main.af_treatment import write_af_treatment_record
 from rapid_main.rockmag import write_rockmag_run_artifact
-from rapid_main.thermal import ExternalThermalTreatment, bind_external_thermal_treatment, write_thermal_run_artifact
+from rapidpy_common.paths import absolute_io_path
+from rapid_main.thermal import (ExternalThermalTreatment, bind_external_thermal_treatment, preheated_label,
+                                temperature_c, write_thermal_run_artifact)
 from rapid_main.workflow import WorkflowPhase, WorkflowStateMachine
 from rapid_main import software_version
 from rapid_main.worker_ownership import QUEUE_COOLER_OFF_MESSAGE, stop_queue_cooling, worker_claim
@@ -185,6 +187,7 @@ class MeasurementWorker(QtCore.QThread):
         pulse_irm_confirmation: Mapping[str, Any] | None = None,
         queue_side: QueueSide | None = None,
         external_thermal: ExternalThermalTreatment | None = None,
+        external_heating: Mapping[str, Any] | None = None,
         checkpoint_profile: str = '',
         continue_from: str | None = None,
         track_manual: bool = False,
@@ -248,6 +251,14 @@ class MeasurementWorker(QtCore.QThread):
             )
         elif self._thermal_context is not None and "external_treatment" in self._thermal_context:
             raise ValueError("External treatment requires an operator attestation for the current measurement.")
+        # A queued TT sample was heated before it was loaded. Its step is measured
+        # without a treatment and added after the specimen's earlier steps.
+        self._external_heating = deepcopy(dict(external_heating)) if external_heating is not None else None
+        if self._external_heating is not None and (
+                external_thermal is not None or self._thermal_context is not None or self._continue_from is not None
+                or self._external_heating.get("label") != preheated_label(self._labels)
+                or self._external_heating.get("simulated") is not self._simulated):
+            raise ValueError("The heating confirmation does not match this measurement.")
         validate_measurement_output(self._output_dir, self._meta.name, simulated=self._simulated,
             allow_simulated_production_output=self._allow_simulated_production_output)
         self._last_block_audit: BlockAudit | None = None
@@ -326,7 +337,7 @@ class MeasurementWorker(QtCore.QThread):
     def _open_bundle(self, cleanup):
         bundle = MeasurementBundleWriter(self._output_dir, self._meta, simulated=self._simulated,
             allow_simulated_production_output=self._allow_simulated_production_output,
-            provenance=self._base_provenance())
+            provenance=self._base_provenance(), continue_series=self._external_heating is not None)
         cleanup.callback(bundle.abort)
         return bundle
 
@@ -479,12 +490,15 @@ class MeasurementWorker(QtCore.QThread):
             )
             cleanup.callback(bundle.abort)
 
+        heated = self._external_heating is not None
+        measured_only = heated and not self._simulated  # practice runs still model the heating
+        treated_labels = tuple(self._labels[1 if measured_only else self._restored_count:])
         plan_validator = getattr(self._backend, "validate_treatment_plan", None)
-        if external is None and apply_treatment and callable(plan_validator):
+        if external is None and apply_treatment and treated_labels and callable(plan_validator):
             try:
                 self._emit_phase(WorkflowPhase.PREFLIGHT)
                 plan_preflight = self._call_with_timeout(
-                    lambda: plan_validator(tuple(self._labels[self._restored_count:])),
+                    lambda: plan_validator(treated_labels),
                     timeout=self._get_backend_timeout("preflight_timeout"),
                     phase="treatment plan preflight",
                 )
@@ -562,7 +576,8 @@ class MeasurementWorker(QtCore.QThread):
             if self._checkpoint_profile and isinstance(self._backend, NoCommBackend):
                 self._backend.restore_sequence_position(self._restored_count)
 
-        self._apply_measurement_context(carried_label=self._labels[0] if external is not None or not apply_treatment else None)
+        carried = external is not None or measured_only or not apply_treatment
+        self._apply_measurement_context(carried_label=self._labels[0] if carried else None)
         self._emit_phase(WorkflowPhase.LOADING)
 
         # Prepare bundle writer (VB6 specimen + RMG + MagIC measurement/specimen)
@@ -650,6 +665,9 @@ class MeasurementWorker(QtCore.QThread):
                     self._comm_info(f"Externally treated step {label}, attestation {external.evidence_id}")
                     rmg_treatment = replace(describe_rmg_treatment(label), level=external.peak_temperature_c,
                                             hold_time_s=external.hold_seconds, evidence_id=external.evidence_id)
+                elif apply_treatment and measured_only and idx == 0:
+                    self._comm_info(f"{label}: heated outside RAPID, confirmed by {self._external_heating['operator']}")
+                    rmg_treatment = describe_rmg_treatment(label)
                 elif apply_treatment:
                     self._emit_phase(WorkflowPhase.TREATING)
                     af_start, pulse_start = len(self._backend_af_records()), len(self._backend_pulse_records())
@@ -730,7 +748,8 @@ class MeasurementWorker(QtCore.QThread):
                         axis_sd_emu=(self._last_collection_stats.axis_sd_emu
                                      if self._last_collection_stats is not None else None),
                         sample_height_cm=sample_height_cm,
-                        treatment_temp_k=external.peak_temperature_c + 273.15 if external is not None else None,
+                        treatment_temp_k=(external.peak_temperature_c + 273.15 if external is not None
+                                          else temperature_c(label) + 273.15 if heated and idx == 0 else None),
                         retain_repeats=external is None):
                     self._skipped_labels.append(label)
                     self._emit_warning(
@@ -837,7 +856,8 @@ class MeasurementWorker(QtCore.QThread):
                         raise ValueError('The original Up acquisition changed during the Down pass.')
                     if side.legacy_up is not None:
                         side.verify_legacy_archive(self._pair_directory)
-                if external is None or not self._artifact_path('susceptibility.json').exists():
+                added = external is not None or (heated and not susceptibility_records)
+                if not added or not self._artifact_path('susceptibility.json').exists():
                     write_susceptibility_summary_json(
                         bundle.staged_susceptibility if bundle is not None else self._artifact_path('susceptibility.json'),
                         susceptibility_records,
@@ -1342,6 +1362,7 @@ class MeasurementWorker(QtCore.QThread):
             "rockmag_routine": dict(self._routine_context) if self._routine_context else None,
             "thermal_routine": dict(self._thermal_context) if self._thermal_context else None,
             "specimen_source": deepcopy(self._specimen_provenance),
+            **({"external_heating": deepcopy(self._external_heating)} if self._external_heating else {}),
         }
 
     def _run_provenance(self) -> dict[str, object]:
@@ -1689,7 +1710,7 @@ class MeasurementWorker(QtCore.QThread):
             description: str,
             include: bool = True,
         ) -> dict[str, object]:
-            source = sources.get(path, path)
+            source = absolute_io_path(sources.get(path, path))
             if diagnostics_pending and path.name in {'workflow_summary.json', 'communication.tsv',
                     'quicklook.json', 'rockmag_run.json', 'thermal_run.json'}:
                 required = include = False
@@ -1838,11 +1859,11 @@ class MeasurementWorker(QtCore.QThread):
             for name in self._saved_evidence:
                 payload['artifacts'].append(entry('checkpoint:' + name, self._artifact_path(name), required=True,
                     producer='MeasurementWorker', description='Original communication or treatment evidence from the saved prefix.'))
-        if self._progress is not None and self._progress.directory.is_dir():
-            paths = {self._progress._path(path.name) for path in self._progress.directory.iterdir()}
+        if self._progress is not None and absolute_io_path(self._progress.directory).is_dir():
+            paths = {self._progress._path(path.name) for path in absolute_io_path(self._progress.directory).iterdir()}
             paths.update(path for path in sources if path.parent == self._progress.directory)
             for path in sorted(paths):
-                if sources.get(path, path).is_file():
+                if absolute_io_path(sources.get(path, path)).is_file():
                     payload['artifacts'].append(entry('acquisition_progress:' + path.name, path,
                         required=True, producer='MeasurementProgress',
                         description='Original step intent, lossless raw acquisition or acceptance seal.'))

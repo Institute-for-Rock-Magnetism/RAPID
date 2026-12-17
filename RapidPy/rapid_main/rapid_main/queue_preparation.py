@@ -8,11 +8,13 @@ from typing import Callable
 from PySide6 import QtCore
 
 from .data_model import SampleIndexRegistrations
-from .io.measurement_bundle import validate_measurement_output
+from .io.bundle_publication import JOURNAL
+from .io.measurement_bundle import SIMULATED_SUBDIR, read_published_series, validate_measurement_output
 from .io.sample_index import read_sample_index_registrations
 from .queue_compiler import QueueCommand, QueueOptions, QueueSample, compile_queue, resolve_queue_samples
-from .specimen_metadata import capture_specimen_metadata
+from .specimen_metadata import capture_specimen_metadata, restore_specimen_metadata
 from .specimen_paths import specimen_run_directory
+from .thermal import preheated_label
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,8 @@ def prepare_queue(samples, options, *, labels, routine_labels, output, simulated
     for sample in samples:
         check_cancelled()
         index = Path(sample.source_file) if sample.source_file else None
+        # Find a misplaced TT step, or files it can't be added to, before anything moves.
+        heated = heated_before_loading(sample.measurement_labels, simulated) is not None
         directory = specimen_run_directory(output, sample.sample_name, index)
         validate_measurement_output(directory, sample.sample_name, simulated=simulated)
         if index is None:
@@ -80,8 +84,30 @@ def prepare_queue(samples, options, *, labels, routine_labels, output, simulated
         if sample.sample_name not in snapshots:
             snapshots[sample.sample_name] = capture_specimen_metadata(sample.sample_name,
                 sample_dir=index.parent, registrations=registrations)
+        if heated:
+            _check_series(directory, restore_specimen_metadata(snapshots[sample.sample_name]).meta, simulated)
     check_cancelled()
     return PreparedQueue(samples, options, commands, source_indexes)
+
+
+def heated_before_loading(labels, simulated):
+    """The TT step these samples were heated for. Practice runs may also model a whole thermal plan."""
+    try:
+        return preheated_label(labels)
+    except ValueError:
+        if simulated:
+            return None
+        raise
+
+
+def _check_series(directory, meta, simulated):
+    publish = Path(directory) / SIMULATED_SUBDIR if simulated else Path(directory)
+    if (publish / JOURNAL).exists():
+        return  # an unfinished save is recovered and checked when the measurement starts
+    try:
+        read_published_series(publish, meta, simulated=simulated)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"The TT step can't be added to {meta.name}'s earlier measurements in {publish}. {exc}") from exc
 
 
 class QueuePreparationWorker(QtCore.QThread):

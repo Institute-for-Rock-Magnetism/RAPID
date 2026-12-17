@@ -669,6 +669,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         queue_provenance = None
         queue_averages = 1
         queue_side = None
+        external_heating = None
         if queue_run and hasattr(mw, 'queue_measurement_labels'):
             try:
                 labels = mw.queue_measurement_labels(sample)
@@ -680,6 +681,8 @@ class MeasurementPanel(QtWidgets.QWidget):
                     queue_metadata = mw.queue_measurement_metadata(sample)
                 if hasattr(mw, 'queue_measurement_provenance'):
                     queue_provenance = mw.queue_measurement_provenance(sample)
+                if hasattr(mw, 'queue_external_heating'):
+                    external_heating = mw.queue_external_heating(sample)
                 if hasattr(mw, 'queue_measurement_side'):
                     queue_side = mw.queue_measurement_side(sample)
                 if queue_provenance is not None:
@@ -771,8 +774,9 @@ class MeasurementPanel(QtWidgets.QWidget):
                 return False
             labels = [external_thermal.label]
         admit = getattr(mw, "admit_treatment_plan", None)
+        treated = labels[1:] if external_heating is not None else labels
         if (external_thermal is None and (queue_side is None or queue_side.is_up) and callable(admit)
-                and not admit(labels)):
+                and not admit(treated)):
             return False
         if resolution.defaulted_fields:
             self._on_preflight_warning("Specimen metadata defaulted for: "
@@ -854,6 +858,7 @@ class MeasurementPanel(QtWidgets.QWidget):
                                         if queue_run and hasattr(mw, 'queue_pulse_confirmation') else None),
                 queue_side=queue_side,
                 external_thermal=external_thermal,
+                external_heating=external_heating,
                 checkpoint_profile=checkpoint_profile,
                 track_manual=cfg is not None and not queue_run and meta.name != 'UNKNOWN',
                 continue_from=saved if continue_saved else None,

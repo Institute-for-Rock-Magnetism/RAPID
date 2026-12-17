@@ -5,7 +5,8 @@
     "hardware_mode_without_adapter": "BLOCKED_BEFORE_HARDWARE_PREFLIGHT",
     "manual_external_treatment": "OPERATOR_CONTROLLED",
     "no_communication_execution": "SIMULATED_ONLY",
-    "planning": "SUPPORTED"
+    "planning": "SUPPORTED",
+    "queued_external_treatment_measurement": "LIVE_SQUID_WITH_OPERATOR_CONFIRMATION_PER_QUEUE_RUN"
   },
   "decision_id": "thermal/manual-external-until-protocol-known",
   "legacy_source_evidence": [

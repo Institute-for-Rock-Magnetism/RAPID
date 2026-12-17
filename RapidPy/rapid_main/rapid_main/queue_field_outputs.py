@@ -12,6 +12,7 @@ from rapidpy_common.relay_wiring import require_confirmed_wiring
 from .arm_bias import ArmBiasBackend
 from .pulse_circuit import PulseCircuit, PulseCircuitError, validate_pulse_bindings
 from .queue_compiler import is_nrm_label
+from .thermal import preheated_label
 
 
 def _snapshot(value):
@@ -31,7 +32,14 @@ def require_disabled_pulse(config, wiring):
 def require_nrm_plan(plan):
     def nrm(row):
         labels = row.get('measurement_labels')
-        return isinstance(labels, (list, tuple)) and labels and all(map(is_nrm_label, labels))
+        if not isinstance(labels, (list, tuple)) or not labels or any(not isinstance(label, str) for label in labels):
+            return False
+        try:
+            # A sample heated outside RAPID is only measured, so no step needs the field circuits.
+            measured = labels[1:] if preheated_label(labels) is not None else labels
+        except ValueError:
+            return False
+        return all(map(is_nrm_label, measured))
 
     commands = plan.get('commands', [])
     found = False

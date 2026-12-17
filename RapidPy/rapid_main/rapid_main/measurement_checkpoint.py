@@ -43,7 +43,7 @@ def has_finished_checkpoint(directory, progress):
     record, digest = progress._read(f'checkpoint-{count:05d}.json')
     if (not isinstance(record, dict) or record.get('schema') != _SCHEMA
             or record.get('identity_sha256') != progress.identity_sha256 or record.get('count') != count
-            or digest != pointer.get('sha256') or any(progress._path(f'{index:05d}-{suffix}.json').exists()
+            or digest != pointer.get('sha256') or any(progress._io_path(f'{index:05d}-{suffix}.json').exists()
                 for index in range(count, total) for suffix in ('started', 'captured'))):
         return False
     if not progress.identity['simulated']:
@@ -147,8 +147,8 @@ def restore_checkpoint(bundle, expected, *, labels, source, simulated):
         raise ValueError('Saved run does not match this specimen, sequence, operator, or calibration.')
     if _publication_digests(bundle) != checkpoint['publication_files']:
         raise ValueError('The accepted specimen output changed after the run was saved.')
-    if progress._path('accepted.json').exists() or any(
-            progress._path(f'{index:05d}-{record}.json').exists()
+    if progress._io_path('accepted.json').exists() or any(
+            progress._io_path(f'{index:05d}-{record}.json').exists()
             for index in range(count, len(labels)) for record in ('started', 'captured')):
         raise ValueError('A later treatment may already have started. Review the specimen before starting a new run.')
     prior = [progress.read_step(index) for index in range(count)]

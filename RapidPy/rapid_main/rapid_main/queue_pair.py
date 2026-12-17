@@ -175,7 +175,7 @@ class QueueSide:
 
     def seal_up(self, directory, progress):
         progress.accepted_steps()
-        seal = progress._path('accepted.json').read_bytes()
+        seal = progress._io_path('accepted.json').read_bytes()
         self._create(self._path(directory, 'up-ready.json'), dict(
             identity=progress.identity, seal_sha256=hashlib.sha256(seal).hexdigest()))
 
@@ -203,7 +203,7 @@ class QueueSide:
                 raise ValueError('Original Up acquisition identity changed.')
             progress = MeasurementProgress(self.up_directory(directory), **identity)
             payload, = progress.accepted_steps()
-            seal = progress._path('accepted.json').read_bytes()
+            seal = progress._io_path('accepted.json').read_bytes()
             if hashlib.sha256(seal).hexdigest() != receipt['seal_sha256']:
                 raise ValueError('Original Up acceptance seal changed.')
             up = read_up_measurements(payload['legacy_up'], self.pair.specimen)

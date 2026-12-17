@@ -9,6 +9,17 @@ def operator_present(window):
             and QtWidgets.QApplication.platformName() not in ('offscreen', 'minimal'))
 
 
+def confirm_heated(window, files):
+    """Ask once whether the samples of each TT file were heated and have cooled."""
+    buttons = QtWidgets.QMessageBox.StandardButton
+    listed = '\n'.join(f"{item['file']}: {item['temperature_c']:g} °C, {item['samples']} "
+                       f"{'sample' if item['samples'] == 1 else 'samples'}" for item in files)
+    return QtWidgets.QMessageBox.question(window, 'Confirm heated samples',
+        f"RAPID only measures these samples. It doesn't heat them.\n\n{listed}\n\n"
+        'Were they heated to this temperature, and have they cooled to room temperature?',
+        buttons.Yes | buttons.No, buttons.No) == buttons.Yes
+
+
 def confirm_pulse_off(window):
     if not operator_present(window):
         return False

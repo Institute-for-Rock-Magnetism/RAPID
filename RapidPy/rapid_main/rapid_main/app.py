@@ -10,7 +10,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from time import monotonic
 from dataclasses import asdict, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import shiboken6
@@ -105,7 +105,7 @@ from .panels import (
 )
 from .queue_compiler import QueueCommand, QueueOptions, QueueSample, validate_average_count
 from .queue_command_worker import QueueCommandWorker
-from .queue_preparation import PreparedQueue, QueuePreparationWorker, prepare_queue
+from .queue_preparation import PreparedQueue, QueuePreparationWorker, heated_before_loading, prepare_queue
 from .package_launch import ToolUnavailableError, resolve_tool_launch
 from .runtime_estimator import RuntimeEstimator
 from .vrm import (
@@ -1628,6 +1628,11 @@ class MainWindow(QtWidgets.QMainWindow):
                     station.xy_target(sample.hole)
             if not self._prepare_legacy_up_sources():
                 return False
+            heating = self._confirm_heated_samples(samples)
+            if heating is None:
+                self.set_flow_state('idle')
+                self.set_status('Queue canceled. Heat the samples and let them cool, then start again.')
+                return False
             if self._queue_start_canceled():
                 return False
             self._queue_lease = self.acquire_devices(
@@ -1664,7 +1669,8 @@ class MainWindow(QtWidgets.QMainWindow):
             startup = self._measurement_backend.prepare_queue_lifetime(self._vacuum_backend,
                 dict(commands=[asdict(command) for command in self._queue_plan],
                      samples=[asdict(sample) for sample in samples], options=asdict(options), file_directions=directions,
-                     source_indexes=self._queue_source_indexes, legacy_up_sources=self._legacy_up_plan()),
+                     source_indexes=self._queue_source_indexes, legacy_up_sources=self._legacy_up_plan(),
+                     **({'external_heating': heating} if heating else {})),
                 run_id='queue-' + uuid.uuid4().hex, operator=self.config.general.operator,
                 empty_rod_confirmed=True, operator_window=self, **startup_options)
             self._queue_native_startup, self._queue_native_session = startup, startup.session
@@ -1684,6 +1690,31 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_status('Native queue startup failed: ' + str(exc))
             QtWidgets.QMessageBox.critical(self, 'Native Queue Error', str(exc))
             return False
+
+    def _confirm_heated_samples(self, samples):
+        """Return the operator's confirmation for TT files, ``{}`` without any, or ``None`` if declined."""
+        from .queue_pulse_prompt import confirm_heated
+        from .thermal import preheated_label, temperature_c
+
+        files = {}
+        for sample in samples:
+            label = preheated_label(sample.measurement_labels)
+            if label is None:
+                continue
+            item = files.setdefault(sample.file_id, dict(
+                file=Path(sample.source_file or sample.file_id).name, label=label,
+                temperature_c=temperature_c(label), samples=0))
+            item['samples'] += 1
+        if not files:
+            return {}
+        operator = self.config.general.operator
+        if not isinstance(operator, str) or not operator.strip():
+            raise ValueError('Sign in before confirming heated samples.')
+        if not confirm_heated(self, list(files.values())):
+            return None
+        return dict(schema='rapidpy.queue_external_heating.v1', operator=operator.strip(),
+                    timestamp_iso=datetime.now(timezone.utc).isoformat(), files=files,
+                    statement='Heated outside RAPID and cooled to room temperature')
 
     def _release_queue_lease(self) -> bool:
         """Release queue workflow lease if present."""
@@ -2066,6 +2097,21 @@ class MainWindow(QtWidgets.QMainWindow):
         if session is not None:
             state = session.store._queue(session.token)
             return deepcopy(state['plan']['startup'].get('pulse_irm_confirmation'))
+
+    def queue_external_heating(self, sample_name: str):
+        """Describe the heating of a TT sample, or ``None`` for any other step."""
+        session = self._queue_native_session
+        label = heated_before_loading(self.queue_measurement_labels(sample_name), session is None)
+        if label is None:
+            return None
+        if session is None:
+            return dict(label=label, simulated=True)
+        record = session.store._queue(session.token)['plan']['commands'].get('external_heating')
+        item = record['files'].get(self._queue_current_command.file_id) if record else None
+        if item is None or item['label'] != label:
+            raise ValueError('The operator has not confirmed that these samples were heated and have cooled.')
+        return dict(label=label, simulated=False, file=item['file'],
+                    **{key: record[key] for key in ('operator', 'timestamp_iso', 'statement')})
 
     def queue_measurement_provenance(self, sample_name: str):
         metadata = self.queue_measurement_metadata(sample_name)

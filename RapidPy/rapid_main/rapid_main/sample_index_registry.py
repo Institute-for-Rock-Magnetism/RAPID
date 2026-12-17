@@ -11,6 +11,7 @@ from rapid_main.queue_compiler import parse_queue_sequence, validate_average_cou
 
 
 _GROUP = "sample-index-registry/v1"
+_ORDER = "sample-index-registry/order"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,17 +67,39 @@ def read_registered_indexes(settings: QtCore.QSettings) -> tuple[dict[Path, Inde
                 invalid += 1
     finally:
         settings.endGroup()
-    return entries, invalid
+    order = {key: index for index, key in enumerate(_read_order(settings))}
+    ranked = sorted(entries, key=lambda path: (order.get(_entry_key(path), len(order)), path.name.casefold()))
+    return {path: entries[path] for path in ranked}, invalid
+
+
+def _read_order(settings: QtCore.QSettings) -> list[str]:
+    try:
+        saved = json.loads(settings.value(_ORDER, "[]", type=str))
+    except (TypeError, ValueError):
+        return []
+    return [key for key in saved if isinstance(key, str)] if isinstance(saved, list) else []
 
 
 def save_registered_index(settings: QtCore.QSettings, path: Path, defaults: IndexQueueDefaults) -> None:
     path = path.resolve(strict=True)
     if not path.is_file():
         raise ValueError("Choose a readable sample index file.")
-    settings.setValue(f"{_GROUP}/{_entry_key(path)}", json.dumps({"path": str(path), **asdict(defaults)}))
+    key = _entry_key(path)
+    settings.setValue(f"{_GROUP}/{key}", json.dumps({"path": str(path), **asdict(defaults)}))
+    order = _read_order(settings)
+    if key not in order:
+        settings.setValue(_ORDER, json.dumps([*order, key]))
     _sync(settings)
 
 
 def remove_registered_index(settings: QtCore.QSettings, path: Path) -> None:
-    settings.remove(f"{_GROUP}/{_entry_key(path)}")
+    key = _entry_key(path)
+    settings.remove(f"{_GROUP}/{key}")
+    settings.setValue(_ORDER, json.dumps([item for item in _read_order(settings) if item != key]))
+    _sync(settings)
+
+
+def clear_registered_indexes(settings: QtCore.QSettings) -> None:
+    settings.remove(_GROUP)
+    settings.remove(_ORDER)
     _sync(settings)

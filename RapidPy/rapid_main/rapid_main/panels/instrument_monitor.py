@@ -1,4 +1,4 @@
-"""Instrument twin card, source cup and SQUID baseline controls."""
+"""Instrument dock: XY stage and Z lift twins, SQUID readings and baseline controls."""
 
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,95 +9,80 @@ from uuid import uuid4
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from rapid_main.instrument_monitor import legacy_companion_motion
+from rapid_main.panels.floating_pane import FloatingPane
+from rapid_main.panels.stage_map import StageLegend, StageMap
+from rapid_main.panels.twin_cutaway import TwinCutawayWidget
 from rapid_main.panels.twin_page import InstrumentTwinPage, TwinCompactCard
-from rapid_main.panels.twin_presenter import TwinPresenter
+from rapid_main.panels.twin_presenter import TwinPresenter, axis_view, format_value, highest_alarm
+from rapid_main.twin.model import Axis, Mode, Severity
 from rapid_main.twin.store import TwinReader
-from rapidpy_common.sample_tray import (
-    TRAY_CENTER_DROP_HOLE, TRAY_GRID_COLS, TRAY_GRID_ROWS, tray_logical_position,
-)
 
 
-class SourceCup(QtWidgets.QWidget):
-    """A fixed top view of the specimen's original cup, independent of stage travel."""
+class TwinTile(QtWidgets.QAbstractButton):
+    """A small live view in the dock. Clicking it opens or closes the large floating view."""
 
-    def __init__(self, parent):
+    def __init__(self, title: str, view: QtWidgets.QWidget, tip: str, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedSize(79, 81)
-        self.setAccessibleName("Source cup")
-        self._centers = {}
-        for hole in range(1, TRAY_GRID_COLS * TRAY_GRID_ROWS + 1):
-            x, y = tray_logical_position(hole)
-            self._centers[hole] = QtCore.QPointF(7 + 6.1 * x, 21 + 6.2 * y)
-        self._cups = QtGui.QPolygonF(list(self._centers.values()))
-        self._state = None
+        self.setCheckable(True)
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(title)
+        self.setToolTip(tip)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.view = view
+        self._title = title
+        self._caption = "—"
+        view.setParent(self)
+        view.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(5, 22, 5, 22)
+        layout.addWidget(view, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
 
-    def show_state(self, cup, phase, station):
-        xy = station.use_xy_table is not False
-        drop = station.hole_slot or TRAY_CENTER_DROP_HOLE
-        state = (cup, phase if cup else "", xy, drop, station.controller.get("slot_max"))
-        if state != self._state:
-            self._state = state
-            if cup:
-                number, specimen = cup
-                description = f"Cup {number} · {specimen} · {phase.replace('_', ' ').capitalize()}"
-            else:
-                description = "No active queue cup"
-            self.setAccessibleDescription(description)
-            self.setToolTip(description)
+    def sizeHint(self) -> QtCore.QSize:
+        return self.layout().sizeHint()
+
+    def caption(self) -> str:
+        return self._caption
+
+    def set_caption(self, text: str) -> None:
+        if text != self._caption:
+            self._caption = text
+            self.setAccessibleDescription(text)
             self.update()
 
-    def paintEvent(self, event):
-        if self._state is None:
-            return
-        cup, _, xy, drop, chain_slots = self._state
-        number = cup[0] if cup else None
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        color = QtGui.QColor
-        p.setPen(color("#496578"))
-        p.setBrush(color("#1f374a"))
-        p.drawRoundedRect(0, 0, 77, 79, 5, 5)
-        font = p.font()
+    def paintEvent(self, event) -> None:
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        frame = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        active = self.isChecked() or self.hasFocus()
+        painter.setPen(QtGui.QPen(QtGui.QColor(122, 2, 25, 190 if active else 40), 1.6 if active else 1))
+        painter.setBrush(QtGui.QColor(255, 255, 255, 245 if self.underMouse() or self.isChecked() else 190))
+        painter.drawRoundedRect(frame, 10, 10)
+        font = painter.font()
         font.setPixelSize(11)
-        font.setBold(True)
-        p.setFont(font)
-        p.setPen(color("#ffe2a2" if cup else "#abc2d3"))
-        p.drawText(QtCore.QRect(0, 2, 78, 16), QtCore.Qt.AlignmentFlag.AlignCenter,
-                   f"Cup {number}" if cup else "Cup —")
-        selected = None
-        if xy:
-            cup_pen = QtGui.QPen(color("#90aabc"), 2.8)
-            cup_pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-            p.setPen(cup_pen)
-            p.drawPoints(self._cups)
-            if drop in self._centers:
-                p.setPen(color("#6d899b"))
-                p.setBrush(color("#152935"))
-                p.drawEllipse(self._centers[drop], 2.2, 2.2)
-            selected = self._centers.get(number)
-        else:
-            p.setPen(color("#718d9f"))
-            p.drawLine(11, 47, 67, 47)
-            p.setBrush(color("#293f50"))
-            for x in (11, 25, 39, 53, 67):
-                p.drawEllipse(QtCore.QPointF(x, 47), 4, 4)
-            if number is not None:
-                selected = QtCore.QPointF(39, 47)
-                if chain_slots and 1 <= number <= chain_slots:
-                    font.setPixelSize(9)
-                    font.setBold(False)
-                    p.setFont(font)
-                    p.setPen(color("#abc2d3"))
-                    for x, neighbor in ((25, number - 2), (53, number)):
-                        p.drawText(QtCore.QRect(x - 14, 54, 28, 13), QtCore.Qt.AlignmentFlag.AlignCenter,
-                                   str(int(neighbor % chain_slots + 1)))
-        if selected is not None:
-            p.setPen(color("#fff0c8"))
-            p.setBrush(color("#ffc56d"))
-            p.drawEllipse(selected, 2.4, 2.4)
+        font.setWeight(QtGui.QFont.Weight.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor("#2b2326"))
+        painter.drawText(QtCore.QRectF(9, 4, self.width() - 30, 17),
+                         QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft, self._title)
+        # Two opposed arrows: this view opens larger.
+        x, y = self.width() - 18., 8.
+        painter.setPen(QtGui.QPen(QtGui.QColor("#7A0219"), 1.4))
+        for start, end, (dx, dy) in (((x + 5, y + 4), (x + 9, y), (-1, 1)), ((x + 4, y + 5), (x, y + 9), (1, -1))):
+            painter.drawLine(QtCore.QPointF(*start), QtCore.QPointF(*end))
+            painter.drawLine(QtCore.QPointF(*end), QtCore.QPointF(end[0] + 3.4 * dx, end[1]))
+            painter.drawLine(QtCore.QPointF(*end), QtCore.QPointF(end[0], end[1] + 3.4 * dy))
+        font.setWeight(QtGui.QFont.Weight.Normal)
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor("#5F5154"))
+        text = QtGui.QFontMetrics(font).elidedText(self._caption, QtCore.Qt.TextElideMode.ElideRight, self.width() - 10)
+        painter.drawText(QtCore.QRectF(5, self.height() - 21, self.width() - 10, 17),
+                         QtCore.Qt.AlignmentFlag.AlignCenter, text)
 
 
 class InstrumentMonitorPanel(QtWidgets.QFrame):
+    """Small always-visible twins. The XY and Z views open as separate panes over ``pane_host``."""
+
     def __init__(
         self,
         monitor,
@@ -108,6 +93,7 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         *,
         twin_reader: TwinReader | None = None,
         now: Callable[[], float] = time.monotonic,
+        pane_host: QtWidgets.QWidget | None = None,
     ):
         super().__init__(parent)
         self._monitor, self._config, self._workflow = monitor, config, workflow
@@ -118,10 +104,12 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         self._last_log = None
         self._twin_page: InstrumentTwinPage | None = None
         self._presenter = TwinPresenter(twin_reader, now=now, parent=self)
+        self.setObjectName("instrumentDock")
+        self.setAccessibleName("Instrument")
 
         outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        outer.setContentsMargins(8, 6, 8, 8)
+        outer.setSpacing(6)
 
         # Shared baseline & idle-SQUID controls.
         self.idle_watch = QtWidgets.QCheckBox("Watch idle SQUID")
@@ -140,32 +128,190 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         self._values.setAccessibleName("SQUID X Y Z readings in DVM volts and magnetic moment in emu")
         self._values.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         self._values.setWordWrap(True)
+        self._values.setStyleSheet("font-size: 11px; background: transparent;")
 
         self._status = QtWidgets.QLabel()
         self._status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._status.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         self._status.setWordWrap(True)
-        self._status.setStyleSheet("font-size: 10px;")
+        self._status.setStyleSheet("font-size: 11px;")
 
-        self._twin_card = TwinCompactCard(self._presenter, parent=self)
+        heading = QtWidgets.QHBoxLayout()
+        title = QtWidgets.QLabel("INSTRUMENT")
+        title.setObjectName("sectionHdr")
+        self._mode_badge = QtWidgets.QLabel("SIMULATED")
+        self._mode_badge.setStyleSheet("background: #4C0010; color: #FDB515; border-radius: 5px; padding: 1px 6px;"
+                                       " font-size: 9px; font-weight: 700;")
+        self._mode_badge.hide()
+        heading.addWidget(title, 1)
+        heading.addWidget(self._mode_badge)
+        outer.addLayout(heading)
+
+        # The card under the large Z view; its thumbnail is the Z tile in the dock.
+        self._twin_card = TwinCompactCard(self._presenter, own_thumbnail=False)
         self._twin_card.open_full_requested.connect(self.open_twin_page)
-        self._card_source_cup = SourceCup(self._twin_card)
-        self._twin_card.baseline_host.addWidget(self._card_source_cup)
         self._twin_card.baseline_host.addWidget(self.idle_watch)
         self._twin_card.baseline_host.addWidget(self._record)
-        self._twin_card.baseline_host.addWidget(self._status, 1)
-        outer.addWidget(self._twin_card)
+        self._twin_card.baseline_host.addStretch(1)
+        self._twin_card.add_footer(self._status)
+
+        self._stage_tile_map = StageMap(self._presenter, compact=True)
+        self.xy_tile = TwinTile("XY stage", self._stage_tile_map, "Open or close the XY stage view")
+        self.z_tile = TwinTile("Z lift", self._twin_card.thumbnail, "Open or close the Z lift view")
+        self.xy_tile.clicked.connect(lambda on: self.show_pane("xy", on))
+        self.z_tile.clicked.connect(lambda on: self.show_pane("z", on))
+        tiles = QtWidgets.QHBoxLayout()
+        tiles.setSpacing(6)
+        tiles.addWidget(self.xy_tile)
+        tiles.addWidget(self.z_tile)
+        outer.addLayout(tiles)
+
+        self._alarm = QtWidgets.QPushButton()
+        self._alarm.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self._alarm.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
+        self._alarm.clicked.connect(self.open_twin_page)
+        self._alarm.hide()
+        outer.addWidget(self._alarm)
+        self._alarm_text = ""
         outer.addWidget(self._values)
-        self._values.setVisible(twin_reader is None)
-        self._presenter.unavailable_changed.connect(
-            lambda unavailable, _: self._values.setVisible(unavailable or twin_reader is None))
         self._settings_pending = QtWidgets.QLabel("Settings pending restart")
         self._settings_pending.hide()
         outer.addWidget(self._settings_pending)
 
+        host = pane_host if pane_host is not None else self
+        self._stage_map = StageMap(self._presenter)
+        self.panes = {
+            "xy": FloatingPane(host, "XY stage", self._build_xy_view(), minimum=(340, 360)),
+            "z": FloatingPane(host, "Z lift", self._build_z_view(), minimum=(330, 440)),
+        }
+        for key, tile in (("xy", self.xy_tile), ("z", self.z_tile)):
+            self.panes[key].visibility_changed.connect(tile.setChecked)
+            self._presenter.register_surface(self.panes[key])
+
+        self._presenter.tick_updated.connect(self._sync_dock)
+        self._presenter.unavailable_changed.connect(lambda *_: self._sync_dock(self._presenter.view))
         self._presenter.baseline_refresh_requested.connect(self._refresh_monitor_and_baseline)
         self._presenter.register_surface(self)
         self.refresh()
+        self._sync_dock(self._presenter.view)
+
+    # Floating views ------------------------------------------------------------
+    def _build_xy_view(self) -> QtWidgets.QWidget:
+        body = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(body)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
+        layout.addWidget(self._stage_map, 1)
+        self._stage_readout = QtWidgets.QLabel("Stage position unknown")
+        self._stage_readout.setAccessibleName("XY stage position")
+        self._stage_readout.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._stage_readout.setWordWrap(True)
+        self._stage_readout.setStyleSheet("font-size: 13px; font-weight: 600; color: #2b2326;")
+        layout.addWidget(self._stage_readout)
+        layout.addWidget(StageLegend())
+        return body
+
+    def _build_z_view(self) -> QtWidgets.QWidget:
+        body = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(body)
+        layout.setContentsMargins(12, 10, 12, 12)
+        layout.setSpacing(8)
+        self._cutaway = TwinCutawayWidget(self._presenter)
+        layout.addWidget(self._cutaway, 1)
+        layout.addWidget(self._twin_card)
+        return body
+
+    def show_pane(self, key: str, visible: bool = True) -> FloatingPane:
+        """Open or close the floating ``"xy"`` or ``"z"`` view."""
+        pane = self.panes[key]
+        if visible:
+            if not pane.placed:
+                pane.place(self._default_rect(key))
+            pane.show_pane()
+            self._presenter.refresh(force=True)
+        else:
+            pane.close_pane()
+        return pane
+
+    def _default_rect(self, key: str) -> QtCore.QRect:
+        """Z stands at the right edge, XY beside it, so both can stay open together."""
+        area = self.panes[key].parentWidget().rect()
+        z_width = min(430, max(350, round(area.width() * .32)))
+        if key == "z":
+            height = min(area.height() - 24, 760)
+            return QtCore.QRect(area.width() - z_width - 10, 12, z_width, height)
+        side = min(560, max(330, area.width() - z_width - 280))
+        return QtCore.QRect(max(8, area.width() - z_width - side - 12), 12, side, min(area.height() - 24, side + 60))
+
+    def save_panes(self) -> dict:
+        return {key: {"open": not pane.isHidden(), "rect": list(pane.geometry().getRect())}
+                for key, pane in self.panes.items() if pane.placed}
+
+    def restore_panes(self, state) -> None:
+        if not isinstance(state, dict):
+            return
+        for key, pane in self.panes.items():
+            saved = state.get(key)
+            rect = saved.get("rect") if isinstance(saved, dict) else None
+            if not isinstance(rect, list) or len(rect) != 4 or any(type(value) is not int for value in rect):
+                continue
+            pane.place(QtCore.QRect(*rect))
+            if saved.get("open") is True:
+                pane.show()
+
+    def reset_panes(self) -> None:
+        """Close both panes; each opens in its default place next time."""
+        for pane in self.panes.values():
+            pane.forget_place()
+
+    def set_queue_cups(self, cups: dict[int, tuple[str, str]]) -> None:
+        """Show the queue's specimens on both stage maps."""
+        for stage in (self._stage_tile_map, self._stage_map):
+            stage.set_cups(cups)
+
+    def _sync_dock(self, view) -> None:
+        observed, requested = self._stage_map.observed_cup(), self._stage_map.requested_cup()
+        place = f"Cup {observed}" if observed is not None else "Cup —"
+        if requested is not None and requested != observed:
+            place += f" → {requested}"
+        self.xy_tile.set_caption(place)
+        lift = axis_view(view, Axis.LIFT)
+        height = None if lift is None else lift.position
+        if view is not None and view.specimen_z_cm is not None:
+            height = view.specimen_z_cm
+        unavailable = self._presenter.unavailable
+        self.z_tile.set_caption("Unavailable" if unavailable else format_value(height, ".2f", "cm"))
+        self._mode_badge.setVisible(view is not None and view.snapshot.mode is Mode.SIMULATED)
+        counts = []
+        for name, axis in (("X", Axis.X), ("Y", Axis.Y)):
+            reading = axis_view(view, axis)
+            if reading is not None and reading.last_readback_raw is not None:
+                counts.append(f"{name} {reading.last_readback_raw:,.0f}")
+        self._stage_readout.setText((f"{place}   ·   " + "   ".join(counts) + " counts") if counts
+                                    else (place if observed is not None else "Stage position unknown"))
+        alarm = None if unavailable else highest_alarm(view)
+        urgent = alarm is not None and alarm.severity in (Severity.WARNING, Severity.FAULT)
+        text = f"{'Fault' if alarm.severity is Severity.FAULT else 'Warning'}: {alarm.message}" if urgent else ""
+        if text != self._alarm_text:
+            self._alarm_text = text
+            fault = urgent and alarm.severity is Severity.FAULT
+            self._alarm.setStyleSheet(
+                "QPushButton { text-align: left; padding: 3px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;"
+                + (" background: #FEE2E2; color: #7F1D1D; border: 1px solid #DC2626; }" if fault
+                   else " background: #FFF3D1; color: #5B3A00; border: 1px solid #C98A00; }"))
+            self._alarm.setToolTip(f"{text}\nClick to open the full instrument twin.")
+            self._alarm.setAccessibleName(text or "No alarms")
+            self._fit_alarm()
+            self._alarm.setVisible(bool(text))
+
+    def _fit_alarm(self) -> None:
+        room = max(40, self.width() - 36)
+        self._alarm.setText(self._alarm.fontMetrics().elidedText(
+            self._alarm_text, QtCore.Qt.TextElideMode.ElideRight, room).replace("&", "&&"))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_alarm()
 
     @property
     def presenter(self) -> TwinPresenter:
@@ -180,8 +326,8 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         return self._twin_page
 
     @property
-    def source_cup_widget(self) -> SourceCup:
-        return self._card_source_cup
+    def source_cup_widget(self) -> StageMap:
+        return self._stage_tile_map
 
     def open_twin_page(self) -> InstrumentTwinPage:
         """Open or raise the single nonmodal InstrumentTwinPage sharing this panel's presenter."""
@@ -224,17 +370,18 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         cfg = self._config()
         phase, _ = self._workflow()
         reading, _ = self._monitor.snapshot()
-        self._card_source_cup.show_state(self._source_cup(), phase, cfg.motor_station)
+        for stage in (self._stage_tile_map, self._stage_map):
+            stage.show_state(self._source_cup(), phase, cfg.motor_station)
         stale = reading is not None and self._now() - reading[0] > 3
         state = (reading, stale)
         if state != self._last:
             self._last = state
             if reading:
                 _, sample = reading
-                self._values.setText(f"DVM V   {self._format(sample.volts)}\nMoment emu   {self._format(sample.moment_emu)}")
-                self._values.setToolTip(f"{sample.timestamp} · {sample.source}\nInstrument-axis moment before holder and background correction.")
+                self._values.setText(f"SQUID emu\n{self._format(sample.moment_emu)}")
+                self._values.setToolTip(f"{sample.timestamp} · {sample.source}\nDVM V  {self._format(sample.volts)}\nInstrument-axis moment before holder and background correction.")
             else:
-                self._values.setText("DVM V   X —   Y —   Z —\nMoment emu   X —   Y —   Z —")
+                self._values.setText("SQUID emu\nX —  Y —  Z —")
         if self._log is not None:
             if self._log.thread.is_alive():
                 self._status.setText(self._log.error or f"Recording · {self._log.count} samples")
@@ -268,7 +415,7 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
 
     @staticmethod
     def _format(values):
-        return "   ".join(f"{axis}\u00a0{value:+.4g}" for axis, value in zip("XYZ", values)) if values else "X —   Y —   Z —"
+        return "  ".join(f"{axis}\u00a0{value:+.2e}" for axis, value in zip("XYZ", values)) if values else "X —  Y —  Z —"
 
     def _toggle_recording(self):
         self.set_baseline_recording(self._log is None)

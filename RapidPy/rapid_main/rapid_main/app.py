@@ -69,6 +69,7 @@ from .twin.model import (
 )
 from rapidpy_common.hardware import HardwareError
 from .panels.instrument_monitor import InstrumentMonitorPanel
+from .panels.sample_loading import LoadedFile, LoadingHost
 from rapidpy_common.notify import (
     CODE_GREEN,
     CODE_ORANGE,
@@ -365,6 +366,7 @@ _QSETTINGS_QUEUE_ACTIVE = "ui/queue_active"
 _QSETTINGS_SHOW_STARTUP_GUIDE = "ui/show_startup_guide"
 _QSETTINGS_TILING_STATE = "ui/tiling_state"
 _QSETTINGS_TILING_VERSION = "ui/tiling_layout_version"
+_QSETTINGS_TWIN_PANES = "ui/twin_panes"
 #: Bump when the default arrangement changes so saved layouts from an older
 #: default are replaced once (v2: legible, width-adaptive workspaces).
 _TILING_LAYOUT_VERSION = 2
@@ -926,8 +928,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._dashboard.refresh_diagnostics_requested.connect(
             self._refresh_dashboard_diagnostics
         )
-        self._dashboard.load_sample_requested.connect(self._load_sample_from_index)
-        self._sample_queue = SampleQueuePanel()
+        self._dashboard.load_sample_requested.connect(self._open_sample_loading)
+        self._sample_queue = SampleQueuePanel(host=LoadingHost(
+            settings=self._settings,
+            data_dir=lambda: self.config.general.data_dir,
+            backup_dir=lambda: self.config.general.backup_dir,
+            sequence=lambda: tuple(self._sequence_labels),
+            edit_sequence=lambda: self._nav_select(2),
+            geometry=self._loading_geometry,
+            simulated=lambda: self.config.general.nocomm,
+            busy=self._has_active_automation,
+            place=self._place_files,
+            message=self.set_status,
+        ))
+        queue = self._sample_queue
+        queue.samples_changed.connect(lambda: self._instrument_panel.set_queue_cups(queue.changer_cups()))
         self._refresh_queue_vacuum_note()
         self._sample_queue.sample_index_requested.connect(self._load_sample_from_index)
         self._sequence    = SequencePanel()
@@ -983,10 +998,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._main_splitter.splitterMoved.connect(self._on_splitter_moved)
         self._instrument_panel = InstrumentMonitorPanel(
             self._instrument_monitor, lambda: self.config, lambda: (self._workflow_state, self._current_treatment),
-            self._active_measurement_cup, root,
-            twin_reader=self._twin_reader, now=self._twin_now,
+            self._active_measurement_cup, sidebar,
+            twin_reader=self._twin_reader, now=self._twin_now, pane_host=root,
         )
-        layout.addWidget(self._instrument_panel)
+        # The small twins stay at the foot of the sidebar; XY and Z open as floating panes.
+        sidebar_outer.addWidget(self._instrument_panel)
         layout.addWidget(splitter, 1)
 
     def _current_screen(self) -> QtCore.QRect | None:
@@ -1253,6 +1269,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def load_sequence_labels(self, labels: list[str]) -> None:
         """Set the sequence step labels and update the status bar estimate."""
         self._sequence_labels = list(labels)
+        self._sample_queue.sequence_changed()
         if self._rockmag_routine_plan is not None:
             planned = getattr(self._rockmag_routine_plan, "to_queue_labels", lambda: [])()
             if list(planned) != self._sequence_labels:
@@ -2907,7 +2924,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         fm = mb.addMenu("&File")
         fm.addAction("&New Session", self._new_session)
-        fm.addAction("&Load Sample Index…", self._load_sample_from_index)
+        fm.addAction("&Load SAM File…", self._open_sample_loading)
+        fm.addAction("Add &One Sample From a File…", self._load_sample_from_index)
         fm.addAction("Round-trip Legacy Rockmag CSV…", self._roundtrip_rockmag_csv)
         fm.addAction("Export Legacy Measurement Reports…", self._export_legacy_reports)
         fm.addAction("Export Legacy AF Ramp XML…", self._export_legacy_af_xml)
@@ -2933,6 +2951,10 @@ class MainWindow(QtWidgets.QMainWindow):
                             ("Se&quence", 2), ("Live &Measurement", 3),
                             ("&Settings", 4), ("&Calibration", 5)]:
             vm.addAction(label, lambda _c=False, i=idx: self._nav_select(i))
+        vm.addSeparator()
+        vm.addAction("&XY Stage", lambda: self._instrument_panel.show_pane("xy"))
+        vm.addAction("&Z Lift", lambda: self._instrument_panel.show_pane("z"))
+        vm.addAction("Full &Instrument Twin", lambda: self._instrument_panel.open_twin_page())
         vm.addSeparator()
         vm.addAction("Step &Monitor", self._launch_step_monitor)
         vm.addAction("&Data Review", self._launch_data_viewer)
@@ -3277,6 +3299,7 @@ class MainWindow(QtWidgets.QMainWindow):
         mode = "No-Comm simulation" if on else "hardware"
         self.set_status(f"Operating mode changed to {mode}.")
         self._usb234_test_action.setEnabled(not on)
+        self._sample_queue.refresh_mode()
         for name in ("_af_demo_action", "_af_queue_demo_action"):
             action = getattr(self, name, None)
             if action is not None:
@@ -4456,6 +4479,12 @@ class MainWindow(QtWidgets.QMainWindow):
             panel_index = self._settings.value("ui/active_panel", 0, type=int)
             self._nav_select(panel_index or 0)
 
+        try:
+            self._instrument_panel.restore_panes(
+                json.loads(self._settings.value(_QSETTINGS_TWIN_PANES, "{}", type=str)))
+        except ValueError:
+            pass  # unreadable pane positions: start with the panes closed
+
         sidebar_width = self._settings.value("ui/sidebar_width", self._sidebar_default_width, type=int)
         splitter_state = self._settings.value("ui/main_splitter_state")
         sidebar_target = self._sidebar_default_width
@@ -4519,6 +4548,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._settings.setValue(_QSETTINGS_TILING_STATE, json.dumps(self._stack.save_state()))
         self._settings.setValue(_QSETTINGS_TILING_VERSION, _TILING_LAYOUT_VERSION)
         self._settings.setValue("ui/main_splitter_state", self._main_splitter.saveState())
+        self._settings.setValue(_QSETTINGS_TWIN_PANES, json.dumps(self._instrument_panel.save_panes()))
         self._settings.setValue(
             "ui/sidebar_width",
             clamp_sidebar_target(
@@ -4596,6 +4626,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._settings.remove(_QSETTINGS_TILING_STATE)
         self._settings.remove("ui/sidebar_width")
         self._settings.remove("ui/main_splitter_state")
+        self._settings.remove(_QSETTINGS_TWIN_PANES)
+        self._instrument_panel.reset_panes()
         self._settings.remove(_QSETTINGS_QUEUE_ROWS)
         self._settings.remove(_QSETTINGS_QUEUE_PROGRESS)
         self._settings.remove(_QSETTINGS_QUEUE_CURRENT_SAMPLE)
@@ -5126,6 +5158,21 @@ class MainWindow(QtWidgets.QMainWindow):
 
         return QueueStationGeometry.from_config(self.config, use_xy_table=self.config.motor_station.use_xy_table)
 
+    def _loading_geometry(self):
+        """The station's tray, or in No-Comm the standard 100-cup tray when none is calibrated."""
+        from .queue_station import QueueStationGeometry
+
+        try:
+            return self._tray_configuration()
+        except ValueError:
+            if not self.config.general.nocomm or self.config.motor_station.use_xy_table is False:
+                raise
+            return QueueStationGeometry("Standard tray", True, 1, 100, 46, 1.0)
+
+    def _open_sample_loading(self) -> None:
+        self._nav_select(1)
+        self._sample_queue.show_page(0)
+
     def _tray_rows(self):
         from .panels.sample_queue import _parse_hole
 
@@ -5140,8 +5187,6 @@ class MainWindow(QtWidgets.QMainWindow):
         return rows, samples
 
     def _place_queue_registry(self) -> None:
-        from .tray_operations import place_registry
-
         if self._has_active_automation():
             self.set_status("Finish active automation before placing a registry.")
             return
@@ -5149,28 +5194,45 @@ class MainWindow(QtWidgets.QMainWindow):
         if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted or dialog.registrations is None:
             return
         try:
-            geometry = self._tray_configuration()
+            geometry = self._loading_geometry()
             first, ok = QtWidgets.QInputDialog.getInt(self, "Place Registry", "Starting slot",
                                                        geometry.slot_min, geometry.slot_min, geometry.slot_max)
-            if not ok or self._has_active_automation():
+            if not ok:
                 return
-            _, samples = self._tray_rows()
-            placements = place_registry(dialog.registrations, geometry, first,
-                                        ascending=self._sample_queue._order_radios[0].isChecked(),
-                                        occupied={item.hole for item in samples})
-            source = str(dialog.source_path.resolve())
-            defaults = dialog.queue_defaults
-            treatment = defaults.resolve_treatment(" → ".join(self._sequence_labels) or "NRM")
-            options = dict(do_up=defaults.do_up, do_both=defaults.do_both, avg_steps=defaults.avg_steps)
-            self._sample_queue.check_index_queue_settings(source, treatment, **options)
-            for slot, entry in placements:
-                self._sample_queue.add_sample(position=f"A{slot}", name=entry.specimen_name, treatment=treatment,
-                                              source_file=source, sample_set=entry.sample_set, **options)
-            self._save_queue_state()
+            count = self._place_files([LoadedFile(dialog.source_path, dialog.registrations, dialog.queue_defaults)],
+                                      first, ascending=self._sample_queue._order_radios[0].isChecked())
             self._nav_select(1)
-            self.set_status(f"Placed {len(placements)} specimens. Review the assignments before loading the tray.")
+            self._sample_queue.show_page(1)
+            self.set_status(f"Placed {count} specimens. Review the assignments before loading the tray.")
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Place Registry", str(exc))
+
+    def _place_files(self, files, first: int, *, ascending: bool) -> int:
+        """Give every sample in ``files`` the next cup. Nothing is added unless all of them fit."""
+        from .data_model import SampleIndexRegistrations
+        from .tray_operations import place_registry
+
+        if self._has_active_automation():
+            raise ValueError("Wait for the run to finish before adding samples.")
+        rows, samples = self._tray_rows()
+        listed = {os.path.normcase(os.path.normpath(row["source_file"])) for row in rows if row.get("source_file")}
+        planned = []
+        for file in files:
+            source = str(file.path.resolve())
+            if os.path.normcase(source) in listed:
+                raise ValueError(f"{file.path.name} is already in the changer list.")
+            treatment = file.defaults.resolve_treatment(" → ".join(self._sequence_labels) or "NRM")
+            options = dict(treatment=treatment, source_file=source, do_up=file.defaults.do_up,
+                           do_both=file.defaults.do_both, avg_steps=file.defaults.avg_steps)
+            planned.extend((entry, options) for entry in file.registrations.entries)
+        placements = place_registry(SampleIndexRegistrations([entry for entry, _ in planned]),
+                                    self._loading_geometry(), first, ascending=ascending,
+                                    occupied={item.hole for item in samples})
+        for (slot, entry), (_, options) in zip(placements, planned):
+            self._sample_queue.add_sample(position=f"A{slot}", name=entry.specimen_name,
+                                          sample_set=entry.sample_set, **options)
+        self._save_queue_state()
+        return len(placements)
 
     def _shift_queue_slots(self) -> None:
         from .tray_operations import shift_assignments

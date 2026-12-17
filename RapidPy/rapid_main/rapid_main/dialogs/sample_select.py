@@ -8,7 +8,7 @@ from rapidpy_common.flow_layout import FlowLayout
 from rapidpy_common.glass import fit_workspace_window
 from rapid_main.data_model import SampleIndexRegistrations
 from rapid_main.glass_theme import set_semantic_status
-from rapid_main.io.sample_index import read_sample_index_registrations
+from rapid_main.io.sample_index import read_checked_sample_index
 from rapid_main.io.specimen_reader import read_specimen
 from rapid_main.sample_index_registry import (IndexQueueDefaults, read_registered_indexes,
                                               remove_registered_index, save_registered_index)
@@ -353,15 +353,10 @@ class SampleSelectDialog(QtWidgets.QDialog):
 
     def _load_index(self, path: Path, *, preview_headers: bool) -> bool:
         try:
-            registrations = read_sample_index_registrations(path)
+            registrations = read_checked_sample_index(path)
             specimens = [contained_path(path.parent, entry.specimen_name) for entry in registrations.entries]
-            if len({str(item).casefold() for item in specimens}) != len(specimens):
-                raise ValueError("The sample index contains duplicate specimen names.")
         except (OSError, RuntimeError, ValueError, CsvError) as exc:
             QtWidgets.QMessageBox.warning(self, "Load Sample Index", str(exc))
-            return False
-        if not registrations.entries:
-            QtWidgets.QMessageBox.information(self, "Load Sample Index", "The file contains no samples.")
             return False
 
         self._table.setRowCount(0)

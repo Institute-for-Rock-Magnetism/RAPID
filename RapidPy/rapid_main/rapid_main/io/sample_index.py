@@ -1,12 +1,15 @@
 from __future__ import annotations
 """Utilities for VB6-style sample index files (.sam) and queue registry rows."""
+from dataclasses import dataclass
 from pathlib import Path
 import csv
 import math
+import os
 from typing import Iterable
 
 from rapid_main.data_model import SampleIndexRegistration, SampleIndexRegistrations
 from rapid_main.io.sam_reader import locality_header_index
+from rapid_main.specimen_paths import contained_path
 
 
 def _build_rows(raw_lines: Iterable[str]) -> list[str]:
@@ -39,6 +42,57 @@ def _site_declination(line: str) -> float | None:
     if not math.isfinite(declination):
         raise ValueError('Sample index magnetic declination must be finite.')
     return declination
+
+
+@dataclass(frozen=True, slots=True)
+class SampleSite:
+    """Locality header of an index file. Values are text exactly as the file gives them."""
+    locality: str = ""
+    latitude: str = ""
+    longitude: str = ""
+    declination: str = ""
+
+
+def read_sample_site(path: str | Path) -> SampleSite:
+    """Read the locality lines VB6 shows in File Info; a plain specimen list has none."""
+    path = Path(path)
+    if path.suffix.lower() == '.csv':
+        return SampleSite()
+    with path.open("r", encoding="latin-1", errors="replace") as handle:
+        rows = _build_rows(handle)
+    header = locality_header_index(rows) if rows else None
+    if header is None:
+        return SampleSite()
+    fields = rows[header].split()
+    declination = _site_declination(rows[header])
+    return SampleSite(rows[header - 1].strip(), fields[0], fields[1],
+                      "" if declination is None else f"{declination:g}")
+
+
+def read_checked_sample_index(path: str | Path) -> SampleIndexRegistrations:
+    """Read an index for the queue, refusing empty files and unsafe or repeated specimen names."""
+    path = Path(path)
+    registrations = read_sample_index_registrations(path)
+    if not registrations.entries:
+        raise ValueError("The file contains no samples.")
+    specimens = [contained_path(path.parent, entry.specimen_name) for entry in registrations.entries]
+    if len({str(item).casefold() for item in specimens}) != len(specimens):
+        raise ValueError("The sample index contains duplicate specimen names.")
+    return registrations
+
+
+def find_sample_codes(folder: str | Path) -> list[Path]:
+    """VB6's sample codes: each subfolder ``X`` that holds ``X\\X.sam``."""
+    found = []
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            index = Path(entry.path) / f"{entry.name}.sam"
+            try:
+                if entry.is_dir() and index.is_file():
+                    found.append(index)
+            except OSError:
+                continue  # an unreadable subfolder must not hide the others
+    return sorted(found, key=lambda item: item.stem.casefold())
 
 
 def read_sample_index_registrations(

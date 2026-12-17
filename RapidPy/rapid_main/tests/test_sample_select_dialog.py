@@ -68,10 +68,10 @@ class SampleSelectDialogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "empty.csv"
             path.write_text("Sample Name,Depth (cm),Formation,Location\n", encoding="utf-8")
-            with patch.object(QtWidgets.QMessageBox, "information") as information:
+            with patch.object(QtWidgets.QMessageBox, "warning") as warning:
                 self.assertFalse(dialog._load_csv(path))
 
-        information.assert_called_once()
+        warning.assert_called_once()
         self.assertEqual(dialog._table.rowCount(), 0)
         dialog.deleteLater()
 

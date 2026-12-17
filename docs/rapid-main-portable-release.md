@@ -62,15 +62,19 @@ The preview and snapshot button become active on receipt of a usable frame.
 
 ## Operator workflow
 
-The instrument strip stays visible across workspaces. Its cutaway labels the
+**Instrument**, at the foot of the sidebar, shows a small **XY stage** map and a
+small **Z lift** on every page. Click either one to open it full size in its own
+pane inside the RAPID window. Drag a pane by its title, resize it from its edges,
+and close it with the red button or Esc. RAPID reopens the panes where you left
+them. **View → XY Stage** and **View → Z Lift** open the same panes. The stage map
+shows which cups hold queued, running, finished and failed samples. The lift labels the
 sample tray, turn motor, susceptibility coil, AF coils, and three-axis SQUID.
 The gold specimen follows the lift position through the bore. The drawing uses
 station landmarks and encoder readings on hardware, and animated practice
 motion in No-Communication mode. Vertical distances are schematic. A dash
-indicates a value without an encoder reading. The **Source cup** inset pulses
-at the active specimen's original queue position and keeps that cup highlighted
-while the specimen is in the bore. Manual and holder measurements have no source
-cup indicator. The SQUID
+indicates a value without an encoder reading. The stage map keeps the active
+specimen's own cup highlighted while the specimen is in the bore. Manual and
+holder measurements have no source cup. The SQUID
 readout shows X, Y and Z DVM volts and instrument-axis moment in emu before
 holder and background correction. During acquisition the readout follows the
 instrument's existing latch cycles. A **Last reading** label means there has
@@ -101,8 +105,8 @@ start, recovery, and curve acceptance are performed at the desktop.
 1. Open Settings. Select No-Communication for practice and set the data folder.
    For supervised hardware testing, import the station INI and review ports,
    geometry, motion positions, enable flags, and calibration.
-2. Load a sample index or enter specimens in Sample Queue. Review specimen
-   names, changer positions, and orientations.
+2. In Sample Queue, load SAM files into the registry and fill the changer.
+   Review specimen names, cups, and orientations.
 3. Build/load a sequence, inspect its preview, save it, and select a specimen
    or queue. Live treatment plans are validated before ordinary preflight.
 4. Measure the holder before specimens. Rejected magnetic blocks or failed
@@ -220,7 +224,7 @@ The review does not issue instrument commands or accept partial measurements.
 For a chain-drive queue, import the original profile with
 `XYTable.UseXYTableAPS=False`, the chain motor's port and address, slot range,
 empty-hole interval, counts per slot, and the accepted lift and turning
-calibration. Start the queue in Sample Queue. After confirming the empty rod,
+calibration. Select **3 Start changer** in Sample Queue. After confirming the empty rod,
 enter the number physically marked on the chain slot under it. RAPID records
 this observation before connecting, then checks lift clearance and relabels the
 stopped chain controller. The chain has no independent absolute-slot sensor
@@ -241,7 +245,7 @@ Pickup and drop-off use the current verified specimen slot, with drop-off
 height calculated for the imported station mode. This panel moves motors.
 The native queue manages vacuum grip and specimen release.
 
-**Run Queue** checks specimen files and output paths in the background.
+**3 Start changer** checks specimen files and output paths in the background.
 The Preflight status stays on while those checks run. **Halt** cancels the
 pending start. If you edit the queue, sequence, or settings during preflight,
 start the updated queue again. Native station confirmation follows a
@@ -388,15 +392,29 @@ the first argument to the specimen output folder containing `artifact_index.json
 .\RapidPyMainConsole.exe --backup-measurement "D:\RAPID_data\Specimen-A" "E:\Lab backups"
 ```
 
-## Register sample indexes
+## Load samples and start the changer
 
-In **Sample Queue → Load Index**, use **Load File** to open a SAM or CSV index.
-Choose its treatment, measurement direction, and acquisition blocks per
-treatment, then select **Save to Registry**. **Registered indexes** reopens the
-source file with those defaults. Save again to update them or select **Remove**
-to remove the registry entry. A blank treatment uses the current Sequence.
+Sample Queue follows VB6's order: load SAM files, fill the changer, start.
 
-Select a specimen and enter its changer position to add it to the queue. Paired
+1. **1 Load SAM files.** Choose the data folder and a sample code, or use **Find
+   file…**. RAPID shows the locality, the sample names and the site coordinates.
+   Choose the type of demagnetization step, the directions to measure and the
+   measurement blocks per cycle, then select **Add to registry**. **AF** and
+   **Rockmag** take their levels from the Sequence page through **Set levels…**.
+   Click a file in the registry to change its settings. RAPID keeps the registry
+   between sessions.
+2. **2 Fill the changer.** Choose **[All]** or one file, the first cup and the load
+   order, then select **Add to changer list**. RAPID skips the open hole, refuses a
+   file that doesn't fit, and won't add the same file twice. Load the tray in the
+   order shown. The run options are VB6's: reload position, final position and how
+   often to measure the holder.
+3. **3 Start changer.**
+
+On the real instrument only **NRM**, **AF** and **Rockmag** can be chosen. **TT**,
+**MW** and **Other** work in No-Communication mode. **Measure susceptibility** adds a
+separate susceptibility step and starts off. VB6 ticked it by default.
+
+To add a single specimen, use **Pick from a file** and enter its changer position. Paired
 acquisition requires one treatment. If the queue already contains specimens
 from the same index with different settings, align those rows before adding
 another specimen.

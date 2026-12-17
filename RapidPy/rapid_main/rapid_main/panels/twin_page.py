@@ -141,9 +141,11 @@ class TwinCompactCard(QtWidgets.QFrame):
         presenter: TwinPresenter,
         *,
         parent: QtWidgets.QWidget | None = None,
+        own_thumbnail: bool = True,
     ) -> None:
         super().__init__(parent)
         self._presenter = presenter
+        self._own_thumbnail = own_thumbnail  # False: the host places the thumbnail elsewhere
         self._narrow_layout: bool | None = None
         self._last_semantic_key: tuple | None = None
         self._last_alarm_css: str = ""
@@ -230,6 +232,10 @@ class TwinCompactCard(QtWidgets.QFrame):
         self._presenter.unavailable_changed.connect(self._on_unavailable_changed)
         self._sync_view(self._presenter.view)
 
+    def add_footer(self, widget: QtWidgets.QWidget) -> None:
+        """Place a full-width status line under the baseline controls."""
+        self._right_box.layout().addWidget(widget)
+
     def is_reflowed(self) -> bool:
         return bool(self._narrow_layout)
 
@@ -240,14 +246,16 @@ class TwinCompactCard(QtWidgets.QFrame):
         while self._grid.count():
             self._grid.takeAt(0)
         if narrow:
-            self._grid.addWidget(self.thumbnail, 0, 0, QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft)
+            if self._own_thumbnail:
+                self._grid.addWidget(self.thumbnail, 0, 0, QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft)
             self._grid.addWidget(self._center_box, 0, 1)
             self._grid.addWidget(self._right_box, 1, 0, 1, 2)
             self._grid.setColumnStretch(0, 0)
             self._grid.setColumnStretch(1, 1)
             self._grid.setColumnStretch(2, 0)
         else:
-            self._grid.addWidget(self.thumbnail, 0, 0, QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft)
+            if self._own_thumbnail:
+                self._grid.addWidget(self.thumbnail, 0, 0, QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft)
             self._grid.addWidget(self._center_box, 0, 1)
             self._grid.addWidget(self._right_box, 0, 2, QtCore.Qt.AlignmentFlag.AlignTop)
             self._grid.setColumnStretch(0, 0)

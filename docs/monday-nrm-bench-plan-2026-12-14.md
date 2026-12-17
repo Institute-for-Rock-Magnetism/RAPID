@@ -173,9 +173,9 @@ the approved status-only method or stop. A fresh start can also recover an owned
   blocked. Never start it with a loose specimen.
 * With the field shutdown path approved, select only **Sequence → Measure and AF
   demagnetize NRM**, leave **along all three axes** unchecked and use **Generate Step List**.
-  Require precisely one step, `NRM`. **Sample Queue → Load Index → Load File…**,
+  Require precisely one step, `NRM`. **Sample Queue → 2 Fill the changer → Pick from a file → Load File…**,
   select the reference, **Select**, enter its reserved position and confirm the ID.
-  This also creates a queue row. Do not click Run Queue.
+  This also creates a queue row. Do not click 3 Start changer.
 * Use **Live Measure → Start / Resume** once. Expect two zeros around four orientations,
   no treatment, and one accepted NRM. Stop on wrong identity, drift, motion or holder
   error. Save the bundle below and compare against the reference. Cleanup can clear
@@ -193,11 +193,11 @@ grip and release, and the §1 approvals and field checks. The operator must be p
 
 1. Use a fresh test ID and one expendable specimen for the first automatic pickup.
    Manually seat it in the registered cup only when prompted in step 3.
-2. In **Sample Queue → Add Sample**, enter the integer cup, unique test ID, sample set
+2. In **Sample Queue → 2 Fill the changer → Add one sample**, enter the integer cup, unique test ID, sample set
    and explicit **Treatment sequence** `NRM`. Choose **Up**, no Down pass, **AvgSteps** 1.
    Use a reviewed index for reference metadata. Choose **Ascending**, **Reload Position →
    Leave at end**, **Final Position → Return to start**. **Export** the reviewed queue.
-3. Start empty. **Run Queue → Confirm empty control rod** only after inspection.
+3. Start empty. **3 Start changer → Confirm empty control rod** only after inspection.
    Confirm **the pulse IRM supply is off / disconnected** only after checking it.
    The answer defaults to No on every start, including reruns. Decline if unsure.
    Expect ARM and AF cutoff with relay readback, pump on with valve closed, lift
@@ -238,6 +238,6 @@ grip and release, and the §1 approvals and field checks. The operator must be p
   **Retry Queue Shutdown** is for a failed final close/publication. Manual MCC OFF requires
   independent support and does not clear the queue. Stop and call the owner if unresolved.
 * After verified shutdown and evidence review, **Rerun Failed** resets Error rows.
-  For Interrupted use **Recovery → Re-run interrupted**, **Skip interrupted** or
-  **Abort interrupted**. Verify pending IDs before **Run Queue**. A rerun starts the row
+  For Interrupted choose **Run again**, **Skip** or **Abort** in the yellow note.
+  Verify pending IDs before **3 Start changer**. A rerun starts the row
   over. Never repeat an already published measurement without review.

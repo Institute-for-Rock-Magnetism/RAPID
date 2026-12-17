@@ -71,9 +71,12 @@ stopped survey keeps what it measured:
 
 ## The run
 
-1. **Sequence Builder**: NRM only.
-2. **Sample Queue**: one sample, its cup number, Up only, AvgSteps 1.
-3. **Run Queue**. Confirm the empty rod, then that the pulse IRM supply is off.
+1. **Sample Queue → 1 Load SAM files**: choose the sample code. Keep **NRM**, untick **Down**,
+   leave **Measurement blocks per cycle** at 1, then select **Add to registry**.
+2. **2 Fill the changer**: for a single sample use **Pick from a file** and type its cup. For the
+   whole file set **First sample in cup** and select **Add to changer list**. Put the samples in
+   the cups the list shows.
+3. **3 Start changer**. Confirm the empty rod, then that the pulse IRM supply is off.
 4. RAPID homes the lift, then X and Y, and measures the holder with its baselines.
 5. It moves to the cup, picks up the sample, measures its height and moves it to the SQUID.
 6. Afterwards it returns the sample to its cup and switches the vacuum off.

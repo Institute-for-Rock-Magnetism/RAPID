@@ -114,7 +114,7 @@ class InstrumentMonitorTests(unittest.TestCase):
                 self.assertIsNotNone(sample.moment_emu)
                 window.set_flow_state("treating")
                 panel.refresh()
-                self.assertIn("Moment emu", panel._values.text())
+                self.assertIn("SQUID emu", panel._values.text())
                 self.assertEqual(panel.presenter.view.snapshot.workflow.phase, "treating")
                 self.assertTrue(panel.isVisible())
                 panel._record.click()

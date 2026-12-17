@@ -995,8 +995,8 @@
         status: "Released",
         statusClass: "ready",
         summary: "Standalone demagnetisation data viewer for CIT, MagIC, and CSV inputs with 2D and 3D Zijderveld diagrams, stereonets, moment curves, and quick next-step guidance.",
-        screenshot: "../images/data-viewer-3d.png?v=20261216",
-        screenshotAlt: "RapidPy DataViewer with the demo specimen in the 3D Zijderveld view, beside the stereonet and intensity decay",
+        screenshot: "../images/data-viewer-3d.png?v=20261217",
+        screenshotAlt: "RapidPy DataViewer with the demo specimen: 2D and 3D Zijderveld diagrams side by side above the equal-area net, intensity decay, measurements and specimen list",
         icon: "../images/app-icons/data-viewer.svg",
         placeholderIcon: "📊",
         facts: [
@@ -1011,7 +1011,8 @@
         launch: "conda activate paleomag\npython RapidPy/data_viewer/main.py",
         notes: [
           "Does not require instrument hardware to launch.",
-          "<strong>New plots and a 3D Zijderveld diagram · in the source, not yet in a release.</strong> Horizontal components are red circles and vertical ones are blue squares, with the fitted line in teal on both. In the 3D view, drag to turn, scroll to zoom, and walk through the steps with the slider. The floor and walls of the box show the familiar 2D plots. Click a step in any plot or in the table to ring it everywhere. Checked on the lab's AF and thermal files.",
+          "<strong>New plots and a 3D Zijderveld diagram · in the source, not yet in a release.</strong> Horizontal components are red circles and vertical ones are blue squares, with the fitted line in teal on both. In the 3D view, drag to turn, scroll to zoom, and walk through the steps with the slider. The floor and walls of the box show the familiar 2D plots. Click a step in any plot or in the table to ring it everywhere, and right-click it to start or end the fit there. The equal-area net has PmagPy's 10° ticks. Checked on the lab's AF and thermal files.",
+          "<strong>Panels and figures · in the source, not yet in a release.</strong> Drag a panel by its title to move, tab or float it, and drag the gaps to resize. The viewer opens with the panels as you left them. Right-click a plot to save it as SVG, PDF or 600 dpi PNG.",
           "The 3D view follows the idea of <a href=\"https://www.jiinjung.io/playground/apps/zjiderveldPlot.html\" target=\"_blank\" rel=\"noreferrer\">Ji-In Jung's 3D Zijderveld plot</a>. The plot colours follow <a href=\"https://github.com/PmagPy/PmagPy\" target=\"_blank\" rel=\"noreferrer\">PmagPy</a>'s interactive figures.",
           "A .sam list opens as soon as one of its specimens has been measured.",
           "Auto-watch reloads CIT, MagIC, and CSV sources after file changes settle.",

@@ -47,7 +47,7 @@ def _check_data_review_display(app: QtWidgets.QApplication) -> dict:
                         or control.visibleRegion().boundingRect() != control.rect()):
                     clipped.append(name)
 
-        plot = viewer._directional_stack
+        plot = viewer._zij
         scroll.ensureWidgetVisible(plot, 0, 0)
         plot_rect = QtCore.QRect(plot.mapTo(viewport, QtCore.QPoint()), plot.size())
         visible_plot = plot_rect.intersected(viewport.rect())

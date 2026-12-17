@@ -117,7 +117,7 @@ start, recovery, and curve acceptance are performed at the desktop.
    Use **Open File** in **Data Review** to open a CIT specimen directly or to
    browse the specimens listed in a `.sam` index.
    A `.sam` index opens as soon as one of its specimens has been measured.
-   In **2D projections**, red circles are the horizontal component and blue
+   In **Zijderveld**, red circles are the horizontal component and blue
    squares the vertical one. Choose **N–S projection** for east to the
    right or **E–W projection** for north to the right. Positive inclination
    is plotted below zero in both views.
@@ -125,9 +125,15 @@ start, recovery, and curve acceptance are performed at the desktop.
    walls show the same red and blue plots. **From above**, **Looking N** and
    **Looking W** turn to one of them, and the slider walks through the steps.
    Click a step in any plot or in the table to ring it in all of them.
+   Right-click a step to start or end the fit there. Right-click a plot to
+   save it as SVG, PDF or 600 dpi PNG.
+   Every plot, list and table is a panel. Drag its title to move it, drop it
+   on another panel to make tabs, and drag the gaps to resize. **Layout**
+   holds ready layouts and brings back hidden panels. Data Review opens
+   with the panels as you left them.
    Use **View → Step labels** to show endpoints, label every measured
    treatment step, or hide labels on the directional plots.
-   On narrow displays the controls wrap and the plots stack vertically. Scroll
+   On narrow displays the controls wrap and the panels stack vertically. Scroll
    down to reach the measurement table and specimen list.
    Use **View → Recent steps** to review the latest measurements in the
    directional plots, intensity decay plot, measurement table, and fit range.
@@ -161,9 +167,9 @@ start, recovery, and curve acceptance are performed at the desktop.
    RMG files include treatment levels in gauss or °C, susceptibility, moment
    components, available uncertainty, and core direction. Sample height is
    included when a queue measured it and the station has an imported `UpDownMotor1cm`.
-   In **Data Review**, choose **Susceptibility** above the main plot to review RMG
+   In **Data Review**, open the **Susceptibility** tab to review RMG
    readings in measurement order, by recorded AF level, or by temperature.
-   This view is available when the selected specimen has susceptibility readings.
+   The tab appears when the selected specimen has susceptibility readings.
    If publication is interrupted, reopening the original specimen for a run
    checks the journal before acquisition and restores the prior accepted files.
    Unexpected changes leave the journal available for review. A completed

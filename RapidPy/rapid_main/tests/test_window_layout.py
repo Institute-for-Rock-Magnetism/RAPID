@@ -73,6 +73,9 @@ class _MetricScreen(QtCore.QObject):
     geometryChanged = QtCore.Signal()
     logicalDotsPerInchChanged = QtCore.Signal()
 
+    def availableGeometry(self):
+        return QtCore.QRect(0, 0, 1920, 1080)
+
 
 class _WindowHandle(QtCore.QObject):
     screenChanged = QtCore.Signal(object)

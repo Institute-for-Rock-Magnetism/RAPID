@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from PySide6 import QtCore, QtWidgets
 from rapid_main.app import (
@@ -79,12 +80,13 @@ class SequenceLayoutSmokeTest(_TestAppMixin, unittest.TestCase):
 
     def test_sequence_panel_value_cells_fit_at_common_window_sizes(self) -> None:
         for width, height in ((1280, 720), (1920, 1080)):
-            with self.subTest(size=f"{width}x{height}"):
+            # The offscreen Qt screen can be smaller than both test sizes.
+            screen = QtCore.QRect(0, 0, width, height)
+            with (self.subTest(size=f"{width}x{height}"),
+                  patch("rapid_main.app._screen_area_for_widget", return_value=screen),
+                  patch("rapidpy_common.ui._screen_area_for_widget", return_value=screen)):
                 mw = MainWindow()
                 self.addCleanup(mw.deleteLater)
-                # The offscreen Qt screen can be smaller than both test sizes.
-                screen = QtCore.QRect(0, 0, width, height)
-                mw._current_screen = lambda screen=screen: screen
                 mw._fit_window_to_current_screen()
                 mw._stack.set_layout({1: {"leaf": "sequence"}})
                 mw.resize(width, height)

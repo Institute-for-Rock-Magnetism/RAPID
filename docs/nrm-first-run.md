@@ -21,6 +21,10 @@ Output Test. Use one expendable sample and stay at the emergency stop.
 4. **Vacuum → Runs Without a Pressure Gauge**: tick it and enter the approver's name.
 5. Turn off **Start in No-Comm mode**, save, and restart RAPID Main.
 
+From now on RAPID asks to home the motors each time you sign in. Answer **Yes** only with the
+glass tube empty, the vacuum off and your hand at the emergency stop. The glass tube goes to the
+top first, then X and Y move. It has run on simulated hardware only. **No** moves nothing.
+
 ## First: the tray survey
 
 **Diagnostics → Tray Survey…** touches the floor of every cup except 46 with the empty glass

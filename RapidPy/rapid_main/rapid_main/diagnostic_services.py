@@ -2547,6 +2547,34 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         return self._run_sample_lift('sample_dropoff', {'use_xy_table': use_xy},
             lambda: self._client.sample_dropoff(self._axes['Up/Down'], use_xy_table=use_xy))
 
+    def check_station_homing(self) -> bool:
+        """Whether this station homes an XY table, or why it can't be homed."""
+        if self._station_baud is None:
+            raise HardwareError('Import the station INI before homing the motors.')
+        if self.use_xy_table:
+            self._require_slot_geometry()
+        return bool(self.use_xy_table)
+
+    def home_station(self, report, *, empty_rod_confirmed):
+        """VB6's startup homing: lift to the top switch, then XY to center. Then free the ports."""
+        xy = self.check_station_homing()
+        if empty_rod_confirmed is not True:
+            raise HardwareError('Confirm the empty glass tube before homing.')
+        try:
+            report('Homing vertical motor…')
+            self.connect_for_survey()
+            self.home_to_top()
+            if xy:
+                report('Homing XY table…')
+                self.home_xy_to_center(empty_rod_confirmed=True)
+        except Exception as exc:
+            try:
+                self.finish_tray_survey()
+            except HardwareError as left:
+                raise HardwareError(f'{exc} {left}') from exc
+            raise
+        self.finish_tray_survey()
+
     def check_tray_survey(self):
         """Cup positions and pickup height for a survey, or why this station can't run one."""
         geometry = self._require_slot_geometry()

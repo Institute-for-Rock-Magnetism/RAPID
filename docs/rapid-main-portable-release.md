@@ -404,6 +404,28 @@ the first argument to the specimen output folder containing `artifact_index.json
 .\RapidPyMainConsole.exe --backup-measurement "D:\RAPID_data\Specimen-A" "E:\Lab backups"
 ```
 
+## Start up and home the motors
+
+Starting RAPID follows VB6: sign in, home the motors, then load the samples.
+
+1. Sign in. In Hardware mode RAPID then asks whether to home the XY stage to center.
+2. Check that the glass tube is empty, its vacuum is off, nothing is in the way and you
+   can reach the emergency stop. Then answer **Yes**. RAPID raises the glass tube to the
+   top limit switch, then moves the XY stage to its limit switches. **Stop** stops the
+   motors where they are.
+3. The **Sample Queue** page opens.
+
+Nothing moves until you answer **Yes**; VB6 raised the glass tube before asking. With
+**No**, RAPID opens without moving. **3 Start changer** homes the motors again before
+every run, and **Diagnostics → DC Motors** can home them at any time.
+
+RAPID doesn't ask in No-Communication mode, before the station INI is imported, or while
+an unfinished operation needs recovery. It frees the motor ports after homing. If homing
+fails, the reason stays on the screen, and RAPID emails it when notifications are on.
+
+VB6 also set the ARM bias to zero and discharged the IRM at this point. RAPID doesn't
+touch the IRM or ARM when it starts. Homing at startup has run on simulated hardware only.
+
 ## Load samples and start the changer
 
 Sample Queue follows VB6's order: load SAM files, fill the changer, start.

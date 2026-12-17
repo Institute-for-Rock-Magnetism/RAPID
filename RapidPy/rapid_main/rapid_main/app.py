@@ -47,6 +47,7 @@ from .hardware_contracts import (
 )
 from .diagnostic_services import (
     AfDemagBackendAdapter,
+    DCMotorBackendAdapter,
     build_af_demag_backend,
     build_backend_or_unavailable,
     build_dcmotor_backend,
@@ -78,6 +79,7 @@ from rapidpy_common.notify import (
     Notifier,
 )
 from .dialogs.notifications import NotificationsDialog
+from .dialogs.startup_homing import StartupHomingDialog, ask_to_home
 from .dialogs import (
     AboutDialog,
     DebugConsoleDialog,
@@ -1157,6 +1159,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._show_pending_recovery(status, result)
         if status.kind == "none" and result.ok and result.message == "Outputs verified off.":
             self.set_status(result.message)
+        if getattr(self, "_homing_after_safety_check", False):
+            self._defer_window_callback(0, self._offer_startup_homing)
 
     def _show_pending_recovery(self, status, result=None):
         self._shown_safety_status = status
@@ -4742,7 +4746,8 @@ class MainWindow(QtWidgets.QMainWindow):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(folder)))
         self.set_status(f"Error logs: {folder}")
 
-    def _launch_login(self) -> None:
+    def _launch_login(self) -> bool:
+        """Sign in. Returns whether an operator signed in."""
         reason = self._operating_mode_change_blocker(False)
         if reason:
             QtWidgets.QMessageBox.warning(
@@ -4750,18 +4755,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Change Operator",
                 reason,
             )
-            return
+            return False
         dialog = LoginDialog(self)
         dialog.set_operator_name(self.config.general.operator)
         dialog.set_operator_email(getattr(self.config.general, "operator_email", ""))
         dialog.set_nocomm(bool(self.config.general.nocomm))
         if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-            return
+            return False
         with self._autocal.ownership_gate():
             reason = self._operating_mode_change_blocker(bool(dialog.nocomm))
             if reason:
                 self.set_status(reason)
-                return
+                return False
             self.config.general.operator = dialog.operator_name
             self.config.general.operator_email = getattr(dialog, "operator_email", "")
             self.config.general.nocomm = bool(dialog.nocomm)
@@ -4773,6 +4778,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._on_nocomm_toggled(bool(dialog.nocomm))
         self.set_status(f"Operator changed to {dialog.operator_name}.")
         self.log_event(f"Operator session changed to {dialog.operator_name}.")
+        return True
 
     def _launch_about(self) -> None:
         AboutDialog(self).exec()
@@ -4805,10 +4811,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._launch_startup_guide()
 
     def _start_session(self) -> None:
-        """Startup: sign in first (VB6 frmLogin), then the optional Quick Start guide."""
+        """Startup in VB6's order: sign in, home the motors, then the sample files."""
         self._login_pending = True
         try:
-            self._launch_login()
+            signed_in = self._launch_login()
         finally:
             self._login_pending = False
         destination, self._open_after_login = getattr(self, "_open_after_login", None), None
@@ -4816,9 +4822,53 @@ class MainWindow(QtWidgets.QMainWindow):
             self._guide_after_login = False
             self._open_transition_destination(destination)
             return
+        if signed_in:
+            self._offer_startup_homing()
+            self.navigate_to("queue")  # VB6 opened its sample registry here
         if getattr(self, "_guide_after_login", False):
             self._guide_after_login = False
             self._launch_startup_guide_if_enabled()
+
+    def _offer_startup_homing(self) -> None:
+        """VB6 Magnetometer_Initialize: home the lift, then ask before homing the XY stage.
+
+        Unlike VB6, nothing moves until the operator answers Yes.
+        """
+        self._homing_after_safety_check = False
+        if self.config.general.nocomm is not False or self._shutdown_cleanup_requested:
+            return
+        if self._startup_safety_running:
+            self._homing_after_safety_check = True
+            return
+        if self._pending_hardware_status().kind != "none":
+            return  # the safety banner says what to recover first
+        try:
+            reason = self._calibration_admission_reason()
+            if reason:
+                raise HardwareError(reason)
+            if not isinstance(self._dc_motor_backend, DCMotorBackendAdapter):
+                raise HardwareError("The motors are unavailable. Check the station settings.")
+            xy_table = self._dc_motor_backend.check_station_homing()
+        except Exception as exc:
+            self.set_status(f"The motors were not homed. {exc}")
+            return
+        if not ask_to_home(self, xy_table):
+            self.set_status("The motors were not homed. Start Changer homes them, or use Diagnostics > DC Motors.")
+            return
+        opened = []
+
+        def factory(owner):
+            opened.append(StartupHomingDialog(owner, backend=self._dc_motor_backend))
+            return opened[0]
+
+        self._run_owned_dialog("changer", "startup_homing", factory)
+        if opened:
+            message = opened[0].outcome
+            opened[0].deleteLater()
+            self.set_status(message)
+            self.log_event(message)
+            if not opened[0].homed and not opened[0].stopped:
+                self.notify("Homing error!", message, CODE_RED)  # VB6 mailed this too
 
     def _launch_startup_guide(self) -> None:
         dialog = self._startup_guide_dialog

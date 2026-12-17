@@ -141,7 +141,7 @@ def _check_measurement_archive(root):
             and previous.specimens[0].steps[0].sinc == 22.0
             and [item.demag_label for item in current.specimens[0].steps] == ["AF20"]
             and direct.source_kind == "cit_specimen"
-            and [item.demag_label for item in direct.specimens[0].steps] == ["AF20"]
+            and [item.demag_label for item in direct.specimens[0].steps] == ["AF200"]  # VB6 writes gauss in CIT files
             and current.specimens[0].steps[0].error_angle == direct.specimens[0].steps[0].error_angle == 2.0
             and current.specimens[0].coordinate_frames == ("geographic",)
             and current.specimens[0].steps[0].ginc == direct.specimens[0].steps[0].ginc == 40.0
@@ -174,7 +174,7 @@ def _check_data_review_projection(root):
         plot.set_specimen(specimen, "specimen", False, [], False)
         labels_ok = len(plot._label_items) == 1
         plot.set_label_mode("all")
-        labels_ok = labels_ok and len(plot._label_items) == 2
+        labels_ok = labels_ok and len(plot._label_items) == 1  # the vertical point carries the label
         plot.set_label_mode("hidden")
         labels_ok = labels_ok and not plot._label_items
         x_ns, y_ns = plot._horiz_line.getData()

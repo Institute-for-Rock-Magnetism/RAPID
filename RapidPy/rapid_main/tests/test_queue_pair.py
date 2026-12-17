@@ -5,14 +5,22 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+import uuid
+from dataclasses import replace
 
 from PySide6 import QtCore, QtWidgets
 
+from rapid_main.acquisition import BlockContext
 from rapid_main.data_model import SpecimenMeta
-from rapid_main.hardware_contracts import NoCommBackend
+from rapid_main.hardware_contracts import NoCommBackend, PreflightResult
 from rapid_main.measurement_worker import MeasurementWorker
 from rapid_main.queue_compiler import QueueOptions, QueueSample, compile_queue
 from rapid_main.queue_pair import LegacyUpSource, QueuePair
+from rapidpy_common.io.sample_files import SampleFiles
+from rapidpy_common.io.rmg_reader import read_rmg
+from rapidpy_common.io.specimen_reader import read_specimen
+from tests.acquisition_fakes import counts_for
+from tests.test_acquisition import ARCHIVED_CALIBRATION, _build_service
 from tests.test_legacy_up import FIXTURE as VB6_UP
 
 
@@ -52,6 +60,47 @@ def queue_sides(label='NRM', *, run='queue-one'):
                  for command in commands if command.command_type == 'Meas')
 
 
+class InjectedStation:
+    simulated = False
+
+    def __init__(self, side=None):
+        self.is_up = side is None or side.is_up
+        self.completed = []
+
+    def preflight(self):
+        return PreflightResult.pass_ok()
+
+    def is_available(self):
+        return True
+
+    def set_measurement_context(self, **context):
+        self.context = context
+
+    def set_demag_step(self, label):
+        if not self.is_up:
+            raise AssertionError('Down must preserve the Up treatment')
+        self.context['treatment_label'] = label
+
+    def return_to_safe_state(self):
+        pass
+
+    def read_susceptibility(self):
+        return 0.
+
+    def read_squid(self):
+        z = 3. if self.is_up else -3.
+        observations = [counts_for((0., 0., value), ARCHIVED_CALIBRATION)
+                        for value in (0., z, z, z, z, 0.)]
+        service, *_ = _build_service(observations)
+        context = BlockContext(**self.context,
+            config_hash='station', holder_record_id=f'holder-{self.is_up}')
+        block = service.acquire(is_up=self.is_up, context=context).block
+        block = replace(block, audit=replace(block.audit,
+            block_id=uuid.uuid4().hex))
+        self.completed.append(block)
+        return block
+
+
 class QueuePairTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -59,9 +108,9 @@ class QueuePairTests(unittest.TestCase):
         self.output = Path(folder.name)
         self.simulated = self.output / 'SIMULATED'
 
-    def measure(self, side, backend, *, meta=None):
+    def measure(self, side, backend, *, meta=None, **options):
         worker = MeasurementWorker(meta or SpecimenMeta(name='A'), [side.pair.label], self.output, backend,
-            samples_per_position=side.pair.count, queue_side=side)
+            samples_per_position=side.pair.count, queue_side=side, **options)
         finished = []
         results = []
         worker.run_finished.connect(finished.append)
@@ -243,52 +292,62 @@ class QueuePairTests(unittest.TestCase):
         self.assertTrue(aborted['aborted'])
         self.assertTrue((failed._progress.directory / '00000.UP').is_file())
 
+    def sample_set(self):
+        folder = self.output / 'KL07'
+        folder.mkdir()
+        return folder, SampleFiles(folder, self.output / 'pending', instrument='Hargraves Magnetometer')
+
+    def test_pair_adds_one_result_beside_the_sam_file_with_both_sides_raw(self):
+        folder, files = self.sample_set()
+        up, down = queue_sides()
+        self.measure(up, InjectedStation(up), sample_files=files)
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ['NRM   .UP', 'NRM   .stat'])
+        worker, finished, results = self.measure(down, InjectedStation(down), sample_files=files)
+        self.assertEqual(finished, [False], worker._error_messages)
+        _, steps = read_specimen(folder / 'A')
+        self.assertEqual(len(steps), 1)
+        record, = read_rmg(folder / 'A.rmg')
+        self.assertAlmostEqual(record.moment_z_emu, results[0].step.sdz)  # RAPID's own holder and drift correction
+        rows = (folder / 'NRM   .UP').read_text().splitlines()
+        # VB6 writes the Up side alone, then Down and Up together with the count of both.
+        sides = [row.split('|')[1] for row in rows[1:]]
+        self.assertEqual(''.join(sides), 'U' * (len(sides) // 3) + 'D' * (len(sides) // 3) + 'U' * (len(sides) // 3))
+        self.assertEqual(len((folder / 'NRM   .stat').read_text().splitlines()), 3)
+
+    def test_each_run_is_added_and_a_halted_one_keeps_its_finished_steps(self):
+        folder, files = self.sample_set()
+
+        def run(labels, station=None):
+            worker = MeasurementWorker(SpecimenMeta(name='A'), labels, self.output / 'data', station or InjectedStation(),
+                                       sample_files=files, run_id=uuid.uuid4().hex)
+            worker.run()
+            return worker
+
+        self.assertEqual(run(['NRM'])._error_messages, [])
+        before = (folder / 'A').read_bytes()
+
+        class Fails(InjectedStation):
+            def set_demag_step(self, label):
+                if label == 'AF20':
+                    raise RuntimeError('ramp failed')
+                super().set_demag_step(label)
+
+        self.assertTrue(run(['NRM', 'AF20'], Fails())._error_messages)
+        data = (folder / 'A').read_bytes()
+        self.assertTrue(data.startswith(before))
+        self.assertEqual([step.demag_label for step in read_specimen(folder / 'A')[1]], ['NRM', 'NRM'])
+        self.assertEqual((folder / 'A.rmg').read_text().count('Instrument: Hargraves Magnetometer'), 2)
+
+    def test_practice_results_never_reach_the_sample_files(self):
+        folder, files = self.sample_set()
+        with self.assertRaisesRegex(ValueError, 'Practice results'):
+            MeasurementWorker(SpecimenMeta(name='A'), ['NRM'], self.output, NoCommBackend(), sample_files=files)
+        self.assertEqual(list(folder.iterdir()), [])
+
     def test_live_pair_retains_two_coherent_holder_audits(self):
-        from dataclasses import replace
-        from rapid_main.acquisition import BlockContext
-        from rapid_main.hardware_contracts import PreflightResult
         from rapid_main.io.bundle_history import open_bundle_archive
-        from test_acquisition import ARCHIVED_CALIBRATION, _build_service
-        from tests.acquisition_fakes import counts_for
 
         up, down = queue_sides()
-
-        class InjectedStation:
-            simulated = False
-
-            def __init__(self, side):
-                self.side = side
-                self.completed = []
-
-            def preflight(self):
-                return PreflightResult.pass_ok()
-
-            def is_available(self):
-                return True
-
-            def set_measurement_context(self, **context):
-                self.context = context
-
-            def set_demag_step(self, label):
-                if not self.side.is_up:
-                    raise AssertionError('Down must preserve the Up treatment')
-                self.context['treatment_label'] = label
-
-            def return_to_safe_state(self):
-                pass
-
-            def read_squid(self):
-                z = 3. if self.side.is_up else -3.
-                observations = [counts_for((0., 0., value), ARCHIVED_CALIBRATION)
-                                for value in (0., z, z, z, z, 0.)]
-                service, *_ = _build_service(observations)
-                context = BlockContext(**self.context,
-                    config_hash='station', holder_record_id=f'holder-{self.side.is_up}')
-                block = service.acquire(is_up=self.side.is_up, context=context).block
-                block = replace(block, audit=replace(block.audit,
-                    block_id=f'{self.side.run_id}-{len(self.completed)}'))
-                self.completed.append(block)
-                return block
 
         for side in (up, down):
             backend = InjectedStation(side)

@@ -73,7 +73,7 @@ class BundleBackupTests(unittest.TestCase):
         original_index = (source / 'artifact_index.json').read_bytes()
         original_digest = hashlib.sha256(original_index).hexdigest()
         self.assertEqual(self.measure('AF20'), source)
-        self.assertEqual(load_magic_directory(source).specimens[0].steps[0].demag_label, 'AF20')
+        self.assertEqual([step.demag_label for step in load_magic_directory(source).specimens[0].steps], ['NRM', 'AF20'])
 
         result = backup_measurement(source, self.destination, expected_index_sha256=original_digest)
         self.assertEqual(result, backup_measurement(source, self.destination, expected_index_sha256=original_digest))

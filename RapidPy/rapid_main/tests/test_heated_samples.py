@@ -14,13 +14,13 @@ from PySide6 import QtCore, QtWidgets
 
 from rapid_main.app import MainWindow
 from rapid_main.data_model import SpecimenMeta
+from rapid_main.io import bundle_history
+from rapid_main.io.specimen_writer import write_header
 from rapid_main.measurement_worker import MeasurementWorker
 from rapid_main.offline_profile import offline_profile
 from rapid_main.queue_compiler import QueueOptions, QueueSample, compile_queue
 from rapid_main.queue_field_outputs import require_nrm_plan
 from rapid_main.queue_preparation import prepare_queue
-from rapid_main.specimen_metadata import restore_specimen_metadata
-from rapid_main.specimen_paths import specimen_run_directory
 from rapid_main.thermal import preheated_label
 from rapidpy_common.hardware_safety import HardwareSafetyError
 from rapidpy_common.paths import absolute_io_path
@@ -111,14 +111,19 @@ class HeatedWorkerTests(unittest.TestCase):
             with self.subTest(labels), self.assertRaisesRegex(ValueError, "heating confirmation"):
                 MeasurementWorker(self.meta, labels, self.output, backend=LiveBackend(), external_heating=heating)
 
-    def test_edited_file_is_left_alone(self):
+    def test_edited_copy_is_archived_and_a_new_one_starts(self):
         self.measure(["NRM"])
         edited = (self.output / "S1").read_bytes() + b"edited\n"
         (self.output / "S1").write_bytes(edited)
         backend = LiveBackend()
         MeasurementWorker(self.meta, ["TT250"], self.output, backend=backend, external_heating=HEATING).run()
-        self.assertEqual(backend.squid_calls, 0)
-        self.assertEqual((self.output / "S1").read_bytes(), edited)
+        self.assertGreater(backend.squid_calls, 0)
+        self.assertEqual(labels_in(self.output), ["TT250"])
+        saved = json.loads((self.output / "provenance.json").read_text(encoding="utf-8"))
+        self.assertTrue(saved["series_restarted"])
+        with bundle_history.open_bundle_archive((self.output / saved["previous_publication"]["relative_path"]).parent,
+                                                expected_id=saved["previous_publication"]["archive_id"]) as archive:
+            self.assertEqual(archive.read("S1"), edited)
 
 
 class HeatedPreparationTests(unittest.TestCase):
@@ -131,21 +136,25 @@ class HeatedPreparationTests(unittest.TestCase):
         prepare_queue(rows, QueueOptions(), labels=(), routine_labels=(), output=folder, simulated=True)
 
 
-    def test_edited_earlier_file_is_found_before_the_queue_starts(self):
+    def test_a_sample_file_open_elsewhere_is_found_before_the_queue_starts(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         index = write_set(root, "KL07", 1)
         rows = [QueueSample("KL07-01", os.path.normcase(str(index)), 1, measurement_labels=("TT250",),
                             source_file=str(index))]
         inputs = dict(labels=(), routine_labels=(), output=root / "data", simulated=False)
-        prepared = prepare_queue(rows, QueueOptions(), **inputs)
-        snapshot = prepared.source_indexes[rows[0].file_id]["specimens"]["KL07-01"]
-        folder = specimen_run_directory(root / "data", "KL07-01", index)
-        MeasurementWorker(restore_specimen_metadata(snapshot).meta, ["NRM"], folder, backend=LiveBackend()).run()
+        write_header(index.parent / "KL07-01", SpecimenMeta("KL07-01", comment="core"))
         prepare_queue(rows, QueueOptions(), **inputs)
-        with (folder / "KL07-01").open("ab") as stream:
-            stream.write(b"edited\n")
-        with self.assertRaisesRegex(ValueError, "can't be added to KL07-01's earlier measurements"):
-            prepare_queue(rows, QueueOptions(), **inputs)
+        real_open = Path.open
+
+        def busy(path, mode="r", *args, **kwargs):
+            if path.name == "KL07-01" and "+" in mode:
+                raise PermissionError(13, "in use")
+            return real_open(path, mode, *args, **kwargs)
+
+        with patch.object(Path, "open", busy):
+            with self.assertRaisesRegex(ValueError, "Close any program"):
+                prepare_queue(rows, QueueOptions(), **inputs)
+            prepare_queue(rows, QueueOptions(), **{**inputs, "simulated": True})  # practice leaves the file alone
 
 
 class HeatedNativeStartTests(NativeTrayFixture, unittest.TestCase):

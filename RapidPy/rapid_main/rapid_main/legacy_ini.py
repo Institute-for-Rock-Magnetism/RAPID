@@ -219,6 +219,11 @@ def import_vb6_ini(config: AppConfig, path: str | Path) -> LegacyIniImportReport
         config.general.sample_dir = str(sample_file.parent)
         mark_mapped(program_section, "UsageFile", "general.sample_dir")
 
+    raw = _value(parser, "Email", "MailFromName")
+    if raw:
+        config.general.instrument_name = raw
+        mark_mapped("Email", "MailFromName", "general.instrument_name")
+
     # COM ports (legacy communication mapping)
     com_section = "COMPorts"
     raw = _value(parser, com_section, "COMPortSquids")

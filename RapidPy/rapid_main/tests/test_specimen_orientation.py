@@ -94,7 +94,7 @@ class SpecimenOrientationTests(unittest.TestCase):
             self.assertEqual(tuple(map(float, fields[1:5])), (30.7, -2.2, 33.5, 27.4))
             self.assertEqual(tuple(map(float, fields[7:9])), (326.3, 15.5))
             self.assertEqual(fields[5], f'{moment / 8.2:.2E}')
-            self.assertEqual(fields[9], f'{math.sqrt(.16 / 3):.4E}')
+            self.assertEqual(fields[9], f'{math.sqrt(.16 / 3):.6f}')
             self.assertEqual(tuple(map(float, fields[10:12])), (0., 0.))
 
             rows = (output / 'measurements.txt').read_text().splitlines()

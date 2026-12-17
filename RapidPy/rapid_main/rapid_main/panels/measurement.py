@@ -19,7 +19,8 @@ from rapid_main.dialogs.external_thermal import ExternalThermalDialog
 from rapid_main.geometry import Angular3D, angular3d_to_viewer_cartesian3d
 from rapid_main.hardware_contracts import MeasurementBackend, NoCommBackend, config_fingerprint
 from rapid_main.io.measurement_bundle import SIMULATED_SUBDIR, validate_measurement_output
-from rapid_main.specimen_paths import specimen_run_directory
+from rapid_main.specimen_paths import contained_path, specimen_run_directory
+from rapidpy_common.io.sample_files import PENDING_DIRECTORY, SampleFiles
 from rapid_main.measurement_worker import MeasurementWorker, StepResult
 from rapid_main.measurement_checkpoint import discard_checkpoint, pending_checkpoint
 from rapid_main.manual_run_recovery import acknowledge_interruption, reconcile_manual_run
@@ -834,6 +835,17 @@ class MeasurementPanel(QtWidgets.QWidget):
                 "bundle will preserve this as an empty calibration-record list."
             )
 
+        # As in VB6, results join the sample's own files beside its .sam file. Practice runs never touch them.
+        sample_folder = (queue_source[0].parent if queue_source
+                         else Path(cfg.general.sample_dir) if cfg and cfg.general.sample_dir else None)
+        instrument = cfg.general.instrument_name.strip() if cfg else ""
+        sample_files = None
+        if not self._current_run_simulated and sample_folder is not None and (
+                (queue_source and queue_source[0].suffix.lower() == ".sam")
+                or contained_path(sample_folder, meta.name).is_file()):
+            sample_files = SampleFiles(sample_folder, out / PENDING_DIRECTORY, instrument=instrument,
+                                       backup=cfg.general.backup_dir.strip() if cfg else None)
+
         try:
             self._worker = MeasurementWorker(
                 meta=meta,
@@ -862,6 +874,8 @@ class MeasurementPanel(QtWidgets.QWidget):
                 checkpoint_profile=checkpoint_profile,
                 track_manual=cfg is not None and not queue_run and meta.name != 'UNKNOWN',
                 continue_from=saved if continue_saved else None,
+                sample_files=sample_files,
+                instrument=instrument,
                 instrument_monitor=getattr(mw, "_instrument_monitor", None),
                 twin_feed=getattr(mw, "measurement_twin_feed", lambda: None)(),
                 parent=self,

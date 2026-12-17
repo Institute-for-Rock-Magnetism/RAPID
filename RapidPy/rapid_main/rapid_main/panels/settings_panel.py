@@ -121,6 +121,11 @@ class SettingsPanel(QtWidgets.QWidget):
         self._lab_name    = QtWidgets.QLineEdit()
         self._lab_name.setPlaceholderText("Laboratory name")
         fl.addRow("Laboratory:", self._lab_name)
+        self._instrument_name = QtWidgets.QLineEdit()
+        self._instrument_name.setPlaceholderText("Uses the operator's name if empty")
+        self._instrument_name.setToolTip("Written in the sample and .rmg files, as VB6 did. "
+                                         "Sample files keep the first 8 letters.")
+        fl.addRow("Instrument name:", self._instrument_name)
 
         self._nocomm_chk  = QtWidgets.QCheckBox("Start in No-Comm mode")
         fl.addRow("", self._nocomm_chk)
@@ -726,6 +731,7 @@ class SettingsPanel(QtWidgets.QWidget):
         self._backup_dir.setText(g.backup_dir)
         self._operator.setText(g.operator)
         self._lab_name.setText(g.lab_name)
+        self._instrument_name.setText(g.instrument_name)
         self._nocomm_chk.setChecked(g.nocomm)
         self._auto_save.setChecked(g.auto_save)
 
@@ -881,6 +887,7 @@ class SettingsPanel(QtWidgets.QWidget):
         g.backup_dir  = self._backup_dir.text()
         g.operator    = self._operator.text()
         g.lab_name    = self._lab_name.text()
+        g.instrument_name = self._instrument_name.text().strip()
         g.nocomm      = self._nocomm_chk.isChecked()
         g.auto_save   = self._auto_save.isChecked()
 

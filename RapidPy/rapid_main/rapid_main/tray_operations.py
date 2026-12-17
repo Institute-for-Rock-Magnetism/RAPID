@@ -1,6 +1,7 @@
 """Plan tray edits and saved-CSD reruns without moving the changer."""
 
 from dataclasses import replace
+from datetime import datetime
 import math
 from pathlib import Path
 
@@ -61,10 +62,12 @@ def scan_saved_error_angles(samples, threshold, *, data_dir=None):
                 paths.append(contained_path(run, sample.sample_name))
             if index is not None:
                 paths.append(contained_path(index.parent, sample.sample_name))
-            path = next((candidate for candidate in paths if candidate.is_file()), None)
-            if path is None:
+            paths = [candidate for candidate in paths if candidate.is_file()]
+            if not paths:
                 raise FileNotFoundError(sample.sample_name)
-            _, steps = read_specimen(path, validate_format=True)
+            # VB6 may have added to the sample's own file since RAPID last measured it.
+            steps = max((read_specimen(path, validate_format=True)[1] for path in paths),
+                        key=lambda found: found[-1].timestamp if found else datetime.min)
             if steps and math.isfinite(steps[-1].error_angle) and steps[-1].error_angle > threshold:
                 selected.append(sample)
         except (OSError, ValueError) as exc:

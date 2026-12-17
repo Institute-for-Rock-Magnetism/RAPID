@@ -45,6 +45,14 @@ class TestSampleIndexIO(unittest.TestCase):
             self.assertEqual(records.entries[1].location, '')
             self.assertTrue(all(entry.source_file == str(path.resolve()) for entry in records.entries))
 
+    def test_a_name_with_spaces_is_kept_when_its_sample_file_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            index = Path(td) / "field.sam"
+            index.write_text("BK 01 top\nBK-02 120 note\n", encoding="latin-1")
+            (Path(td) / "BK 01 top").write_text("core\n", encoding="latin-1")
+            names = [entry.specimen_name for entry in read_sample_index_registrations(index).entries]
+        self.assertEqual(names, ["BK 01 top", "BK-02"])
+
     def test_read_sample_index_plain_list(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "plain.sam"

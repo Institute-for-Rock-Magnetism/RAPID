@@ -79,12 +79,13 @@ from rapid_main.magnetometer import (
     MagnetometerReading,
     ObservationIntegrityError,
 )
-from rapid_main.specimen_reduction import reduce_specimen, specimen_action
+from rapid_main.specimen_reduction import reduce_specimen, specimen_action, specimen_path
 from rapid_main.status_codes import OperatorStatus, error_status, status_for_phase, warning_status
 from rapid_main.susceptibility import write_susceptibility_summary_json
 from rapid_main.susceptibility_acquisition import write_susceptibility_acquisition
 from rapid_main.af_treatment import write_af_treatment_record
 from rapid_main.rockmag import write_rockmag_run_artifact
+from rapidpy_common.io.sample_files import SampleFiles
 from rapidpy_common.paths import absolute_io_path
 from rapid_main.thermal import (ExternalThermalTreatment, bind_external_thermal_treatment, preheated_label,
                                 temperature_c, write_thermal_run_artifact)
@@ -191,6 +192,8 @@ class MeasurementWorker(QtCore.QThread):
         checkpoint_profile: str = '',
         continue_from: str | None = None,
         track_manual: bool = False,
+        sample_files: SampleFiles | None = None,
+        instrument: str = '',
         instrument_monitor=None,
         twin_feed=None,
     ) -> None:
@@ -259,6 +262,10 @@ class MeasurementWorker(QtCore.QThread):
                 or self._external_heating.get("label") != preheated_label(self._labels)
                 or self._external_heating.get("simulated") is not self._simulated):
             raise ValueError("The heating confirmation does not match this measurement.")
+        if sample_files is not None and self._simulated:
+            raise ValueError("Practice results can't be added to the sample's own files.")
+        self._sample_files = sample_files
+        self._instrument = instrument
         validate_measurement_output(self._output_dir, self._meta.name, simulated=self._simulated,
             allow_simulated_production_output=self._allow_simulated_production_output)
         self._last_block_audit: BlockAudit | None = None
@@ -337,8 +344,11 @@ class MeasurementWorker(QtCore.QThread):
     def _open_bundle(self, cleanup):
         bundle = MeasurementBundleWriter(self._output_dir, self._meta, simulated=self._simulated,
             allow_simulated_production_output=self._allow_simulated_production_output,
-            provenance=self._base_provenance(), continue_series=self._external_heating is not None)
+            provenance=self._base_provenance(), continue_series=True, instrument=self._instrument)
         cleanup.callback(bundle.abort)
+        if bundle.series_restarted:
+            self._emit_warning(f"RAPID's own copy of {self._meta.name}'s earlier results can't be continued, so it is "
+                               f'archived and a new copy starts. {bundle.series_restarted}')
         return bundle
 
     def run(self) -> None:
@@ -402,6 +412,10 @@ class MeasurementWorker(QtCore.QThread):
             self._protect_checkpoint = True
         if pending != self._continue_from:
             raise ValueError('Review the saved run before starting another measurement for this specimen.')
+        if self._sample_files is not None:
+            # Find a missing folder or a file open elsewhere before anything moves.
+            for message in self._sample_files.check(self._meta.name):
+                self._emit_warning(message)
         source = dict(specimen_source=self._specimen_provenance, specimen_metadata=asdict(self._meta),
                       samples_per_position=self._samples_per_position, operator=self._operator,
                       calibration_records=self._calibration_records, routine=self._routine_context,
@@ -461,8 +475,9 @@ class MeasurementWorker(QtCore.QThread):
             susceptibility_records.extend(checkpoint['susceptibility'])
             bundle.set_provenance(**self._base_provenance())
             _, saved_rows = read_specimen(bundle._staged.specimen_file, specimen_name=self._meta.name)
-            if len(saved_rows) != self._restored_count:
+            if len(saved_rows) != len(bundle._existing_labels) + self._restored_count:
                 raise ValueError('The saved specimen rows do not match the acquisition prefix.')
+            saved_rows = saved_rows[len(bundle._existing_labels):]
             retained_steps = []
             for record, row in zip(prior, saved_rows):
                 blocks = record['blocks']
@@ -486,7 +501,7 @@ class MeasurementWorker(QtCore.QThread):
             bundle = MeasurementBundleWriter(
                 self._output_dir, self._meta, provenance=self._base_provenance(),
                 thermal_steps_through_current=tuple(planned[:planned.index(external.label) + 1]),
-                external_thermal=external,
+                external_thermal=external, instrument=self._instrument,
             )
             cleanup.callback(bundle.abort)
 
@@ -743,6 +758,7 @@ class MeasurementWorker(QtCore.QThread):
                     range_factor=self._cycle_blocks[0].range_factor if self._cycle_blocks else None)
                 self._validate_step(step)
                 self._emit_phase(WorkflowPhase.SAVING)
+                holder_emu = self._holder_moment_emu()
                 if bundle is not None and not bundle.append_step(step, susceptibility=susc,
                         rmg_treatment=rmg_treatment,
                         axis_sd_emu=(self._last_collection_stats.axis_sd_emu
@@ -750,12 +766,16 @@ class MeasurementWorker(QtCore.QThread):
                         sample_height_cm=sample_height_cm,
                         treatment_temp_k=(external.peak_temperature_c + 273.15 if external is not None
                                           else temperature_c(label) + 273.15 if heated and idx == 0 else None),
+                        holder_emu=holder_emu,
                         retain_repeats=external is None):
                     self._skipped_labels.append(label)
                     self._emit_warning(
                         f"Step {label} is already present from an interrupted run; "
                         "it was not written twice."
                     )
+                elif self._sample_files is not None:
+                    self._add_to_sample_files(step, rmg_treatment, up_blocks, susc, sample_height_cm,
+                                              holder_emu if idx == 0 else None)
                 if label.strip().upper() == "SUSC":
                     susceptibility_records.append(
                         {
@@ -856,7 +876,8 @@ class MeasurementWorker(QtCore.QThread):
                         raise ValueError('The original Up acquisition changed during the Down pass.')
                     if side.legacy_up is not None:
                         side.verify_legacy_archive(self._pair_directory)
-                added = external is not None or (heated and not susceptibility_records)
+                added = external is not None or (bundle is not None and bundle.continues_series
+                                                 and not susceptibility_records)
                 if not added or not self._artifact_path('susceptibility.json').exists():
                     write_susceptibility_summary_json(
                         bundle.staged_susceptibility if bundle is not None else self._artifact_path('susceptibility.json'),
@@ -914,6 +935,29 @@ class MeasurementWorker(QtCore.QThread):
         self._finish_run(aborted=aborted)
         if side is not None and side.is_up and self._pending_run_result is False:
             side.seal_up(self._pair_directory, self._progress)
+
+    def _holder_moment_emu(self):
+        """The holder moment RAPID subtracted, for the line VB6 puts in the .rmg file at the start of a run."""
+        if not self._cycle_blocks:
+            return None
+        block = self._cycle_blocks[0]
+        if specimen_path(block) == 'subtracted':
+            return tuple(block.holder_moment_emu)
+        average = reduce_specimen(block).holder_average_raw
+        return tuple(value * gain * block.range_factor for value, gain in zip(average, block.axis_calibration))
+
+    def _add_to_sample_files(self, step, treatment, up_blocks, susceptibility, sample_height_cm, holder_emu) -> None:
+        statistics = self._last_collection_stats
+        if self._queue_side is not None and self._queue_side.is_up:
+            problem = self._sample_files.add_up(self._meta.name, treatment, self._cycle_blocks, statistics,
+                                                step.timestamp)
+        else:
+            problem = self._sample_files.add_step(
+                self._meta, step, treatment, blocks=(*self._cycle_blocks, *up_blocks), statistics=statistics,
+                susceptibility=susceptibility, sample_height_cm=sample_height_cm, holder_emu=holder_emu,
+                axis_sd_emu=statistics.axis_sd_emu if statistics is not None else None)
+        if problem:
+            self._emit_warning(problem)
 
     @property
     def is_paused(self) -> bool:

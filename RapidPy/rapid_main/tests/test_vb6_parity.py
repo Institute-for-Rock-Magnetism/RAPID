@@ -363,8 +363,8 @@ class InterruptionAndResumeParityTests(unittest.TestCase):
 
         text = (self.tmp / "PAR01").read_text(encoding="latin-1")
         self.assertEqual(text.count("NRM"), 1)
-        self.assertEqual(text.count("AF10"), 1)
-        self.assertEqual(text.count("AF20"), 1)
+        self.assertEqual(text.count("AF  10"), 1)
+        self.assertEqual(text.count("AF  20"), 1)
 
 
 if __name__ == "__main__":

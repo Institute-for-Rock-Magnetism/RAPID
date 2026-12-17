@@ -76,8 +76,8 @@ class RmgFieldsTests(unittest.TestCase):
 
             published = output / 'SIMULATED' / 'A.rmg'
             with published.open(encoding='latin-1', newline='') as handle:
-                header, columns, row = list(csv.reader(handle))
-            self.assertEqual(header[1], 'quoted, comment')
+                header, columns, _instrument, _time, row = list(csv.reader(handle))
+            self.assertEqual(header[1:3], ['quoted', ' comment'])  # VB6 doesn't quote it
             self.assertEqual(len(row), 20)
             self.assertEqual(columns[8], 'Moment Susceptibility (emu/Oe)')
             record, = read_rmg(published)

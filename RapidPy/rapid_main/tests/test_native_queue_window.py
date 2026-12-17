@@ -92,7 +92,7 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
             self.window.queue_measurement_metadata('S1')
         captured['specimens']['S1']['meta']['volume'] = 8.2
         original_header = header.read_bytes()
-        header.write_bytes(original_header + b'changed\n')
+        header.write_bytes(b'changed ' + original_header)
         with self.assertRaisesRegex(ValueError, 'header changed'):
             self.window.queue_measurement_metadata('S1')
         header.write_bytes(original_header)

@@ -95,6 +95,13 @@ def find_sample_codes(folder: str | Path) -> list[Path]:
     return sorted(found, key=lambda item: item.stem.casefold())
 
 
+def _names_a_sample_file(folder: Path, name: str) -> bool:
+    try:
+        return contained_path(folder, name).is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def read_sample_index_registrations(
     sam_path: str | Path,
 ) -> SampleIndexRegistrations:
@@ -145,6 +152,8 @@ def read_sample_index_registrations(
     registrations: list[SampleIndexRegistration] = []
     for idx, line in enumerate(rows[data_start:], start=1):
         columns = [part.strip() for part in line.split()]
+        if len(columns) > 1 and _names_a_sample_file(sam_path.parent, line.strip()):
+            columns = [line.strip()]  # VB6 takes the whole line as the name, spaces included
         specimen = columns[0] if columns else ""
         if not specimen:
             continue

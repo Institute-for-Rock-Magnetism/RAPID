@@ -417,10 +417,40 @@ only **NRM** and **TT**.
 For **TT**, heat the samples in your oven and let them cool before loading them. RAPID
 only measures them. Enter the temperature, then load and start as usual. RAPID lists each
 file and its temperature and asks whether the samples were heated and have cooled. **No**
-stops before anything moves. Measure one temperature per run. Each TT run is added after
-the sample's earlier steps in the same file, and RAPID stops first if that file was edited
-or its orientation changed. An NRM, AF or Rockmag run still starts a new file and moves the
-earlier one to `.rapidpy-history` in the sample's folder.
+stops before anything moves. Measure one temperature per run.
+
+#### Where results are saved
+
+On the real instrument, each result goes into the sample's own files beside its `.sam`
+file, in VB6's formats:
+
+| File | Contents |
+|---|---|
+| `<sample>` | One line per step: directions, moment per volume and error angle |
+| `<sample>.rmg` | One line per step: moments, standard deviations, field, susceptibility and height. Each run starts with the instrument, the time and the holder moment. |
+| `<step>.UP` | Every SQUID reading behind the step, for all samples in the set |
+| `<step>.stat` | Signal compared with drift, holder and noise |
+
+- Every run is added after what is already there. RAPID never rewrites or removes existing
+  lines. A result is added as soon as its step finishes, so a halted run keeps its
+  finished steps.
+- As in VB6, field levels are in gauss. `AF 200` is 20 mT.
+- The moments include RAPID's own holder and drift corrections. Recalculating from a `.UP`
+  file with VB6's method gives slightly different numbers.
+- VB6 kept six characters of a step's name, so `AFmax1000` became `AFmax0`. RAPID keeps the
+  six characters and adds the whole name at the end of the line. Comments longer than 79
+  characters and sample names longer than 22 are kept whole. A name can contain spaces if
+  its sample file already exists.
+- If a file is open in another program, RAPID won't start that sample. If it opens during a
+  run, RAPID keeps the result and adds it at the next run.
+- With a backup folder set, the sample and `.rmg` files are copied there after each step.
+- Set **Settings > General > Instrument name** to the name VB6 wrote in these files, such as
+  `Hargraves Magnetometer`. If it is empty, RAPID writes the operator's name.
+- Practice runs never touch the files beside the `.sam` file.
+
+RAPID also keeps its own copy with MagIC output and full details in the data folder. Later
+runs are added there too. If that copy was edited, or the sample's orientation changed, it
+moves to `.rapidpy-history` and a new copy starts.
 
 **Measure susceptibility** adds a
 separate susceptibility step and starts off. VB6 ticked it by default.

@@ -120,7 +120,7 @@ with patch.object(bundle_publication, '_replace_snapshot', crash):
         previous = load_magic_directory(manifest.parent)
         self.assertEqual(previous.source_kind, 'measurement_archive')
         self.assertEqual([step.demag_label for step in previous.specimens[0].steps], ['NRM'])
-        self.assertEqual(load_magic_directory(output).specimens[0].steps[0].demag_label, 'AF20')
+        self.assertEqual([step.demag_label for step in load_magic_directory(output).specimens[0].steps], ['NRM', 'AF20'])
         members['measurements.txt'] = b'changed archive'
         with ZipFile(manifest.parent / bundle_history.ARCHIVE_PAYLOAD, 'w') as archive:
             for name, data in members.items():

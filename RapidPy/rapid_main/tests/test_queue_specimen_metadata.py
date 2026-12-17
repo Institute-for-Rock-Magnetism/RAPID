@@ -9,6 +9,9 @@ from rapid_main.data_model import SampleIndexRegistration, SampleIndexRegistrati
 from rapid_main.io.specimen_writer import write_header
 from rapid_main.specimen_metadata import capture_specimen_metadata, restore_specimen_metadata
 from rapid_main import specimen_metadata
+from rapidpy_common.io.rmg_writer import describe_rmg_treatment
+from rapidpy_common.io.sample_files import SampleFiles
+from tests.test_bundle_publication import _step as step_for
 
 
 class QueueSpecimenMetadataTests(unittest.TestCase):
@@ -39,7 +42,10 @@ class QueueSpecimenMetadataTests(unittest.TestCase):
         write_header(path, SpecimenMeta('A', comment='Original'))
         snapshot = self.capture()
         original = path.read_bytes()
-        path.write_bytes(original + b'changed\n')
+        # Results are added below the header while the queue runs.
+        path.write_bytes(original + b'NRM   a result\r\n')
+        self.assertEqual(restore_specimen_metadata(snapshot).meta.comment, 'Original')
+        path.write_bytes(b'changed ' + original)
         with self.assertRaisesRegex(ValueError, 'header changed'):
             restore_specimen_metadata(snapshot)
         path.unlink()
@@ -50,6 +56,9 @@ class QueueSpecimenMetadataTests(unittest.TestCase):
         snapshot = self.capture()
         self.assertEqual(restore_specimen_metadata(snapshot).meta.comment, 'depth 12 cm')
         self.assertEqual(snapshot['sources'], {str((self.root / 'A').resolve()): None})
+        files = SampleFiles(self.root, self.root / 'pending')
+        files.add_step(restore_specimen_metadata(snapshot).meta, step_for('NRM'), describe_rmg_treatment('NRM'))
+        self.assertEqual(restore_specimen_metadata(snapshot).meta.comment, 'depth 12 cm')
         write_header(self.root / 'A', SpecimenMeta('A', comment='Unexpected'))
         with self.assertRaisesRegex(ValueError, 'header changed'):
             restore_specimen_metadata(snapshot)

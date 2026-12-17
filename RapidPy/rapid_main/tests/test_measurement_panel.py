@@ -13,6 +13,7 @@ from PySide6 import QtCore, QtWidgets
 from rapid_main.data_model import MeasurementStep, SpecimenMeta
 from rapid_main.io.specimen_writer import write_header
 from rapid_main.specimen_metadata import capture_specimen_metadata, restore_specimen_metadata
+from tests.test_queue_pair import InjectedStation
 from rapid_main.dialogs.plots import PlotsDialog
 from rapid_main.hardware_contracts import NoCommBackend
 from rapid_main.measurement_worker import StepResult
@@ -106,10 +107,37 @@ class TestMeasurementPanelHelpers(unittest.TestCase):
                 self.assertEqual(panel._worker._base_provenance()['specimen_source'], provenance)
                 folders.append(panel._worker._output_dir)
                 worker = panel._worker
+                self.assertIsNone(worker._sample_files)  # practice results stay in RAPID's own folder
                 (index.parent / 'SAME').write_bytes(b'Changed header\n')
                 self.assertFalse(panel.start_measurement_for_sample('SAME', queue_run=True))
                 self.assertIs(panel._worker, worker)
             self.assertNotEqual(folders[0], folders[1])
+
+    def test_live_results_go_beside_the_sam_file_under_the_instrument_name(self):
+        window = QtWidgets.QMainWindow()
+        self.addCleanup(self._dispose_window, window)
+        panel = MeasurementPanel(window)
+        window.queue_measurement_labels = lambda name: ['NRM']
+        window.measurement_backend = InjectedStation
+        window.set_status = lambda message: None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        window.config = AppConfig()
+        window.config.general.data_dir = str(root / 'output')
+        window.config.general.backup_dir = str(root / 'backup')
+        window.config.general.instrument_name = 'Hargraves Magnetometer'
+        index = root / 'KL07' / 'KL07.sam'
+        index.parent.mkdir()
+        index.write_text('S1\n', encoding='latin-1')
+        registrations = read_sample_index_registrations(index)
+        window.queue_measurement_source = lambda name: (index, registrations)
+        with patch.object(MeasurementWorker, 'start', lambda worker: None):
+            self.assertTrue(panel.start_measurement_for_sample('S1', queue_run=True))
+        worker = panel._worker
+        worker.run()
+        self.assertEqual(worker._error_messages, [])
+        self.assertIn(' hargrave ', (index.parent / 'S1').read_text(encoding='latin-1'))
+        for name in ('S1', 'S1.rmg'):
+            self.assertEqual((root / 'backup' / 'KL07' / name).read_bytes(), (index.parent / name).read_bytes())
     @classmethod
     def setUpClass(cls) -> None:
         cls._app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

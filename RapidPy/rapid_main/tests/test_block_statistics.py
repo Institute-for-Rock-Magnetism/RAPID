@@ -136,7 +136,7 @@ class BlockStatisticsTests(unittest.TestCase):
             self.assertEqual(provenance['block_collection_statistics'][0]['position_count'], 8)
             # Header occupies two lines; error-angle is the sixth step column.
             step_columns = (published / 'A').read_text().splitlines()[-1].split()
-            self.assertIn(f'{expected.fischer_sd_deg:.1f}', step_columns)
+            self.assertIn(f'{expected.fischer_sd_deg:05.1f}', step_columns)
             self.assertEqual(backend.returned, 1)
 
     def test_worker_rejects_mixed_payload_cycle_and_leaves_no_scientific_bundle(self):

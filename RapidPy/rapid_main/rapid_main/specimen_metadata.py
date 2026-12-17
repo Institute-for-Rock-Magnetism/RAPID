@@ -23,12 +23,26 @@ from typing import Iterable
 from rapid_main.data_model import SampleIndexRegistration, SampleIndexRegistrations, SpecimenMeta
 from rapid_main.io.specimen_reader import read_specimen
 from rapid_main.specimen_paths import contained_path, relative_specimen_path
+from rapidpy_common.io.vb6_format import sample_header
 
 
 def _source_digest(path: Path) -> str | None:
+    """Identify the two header lines. Results are added below them while the queue runs."""
     if not path.is_file():
         return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open('rb') as stream:
+        return _header_digest(stream.readline() + stream.readline())
+
+
+def _header_digest(header: bytes) -> str:
+    return hashlib.sha256(header).hexdigest()
+
+
+def _started_digest(meta: SpecimenMeta) -> str:
+    """The header RAPID gives a sample file that didn't exist when its queue was prepared."""
+    volume = meta.volume if meta.volume > 0 else 1.
+    return _header_digest(sample_header(meta.comment, meta.core_plate_strike, meta.core_plate_dip,
+                                        meta.bedding_strike, meta.bedding_dip, volume).encode('latin-1', 'replace'))
 
 
 def capture_specimen_metadata(name: str, *, sample_dir: Path,
@@ -64,7 +78,8 @@ def restore_specimen_metadata(snapshot: dict) -> 'SpecimenMetaResolution':
     for path, digest in snapshot['sources'].items():
         if not Path(path).resolve().is_relative_to(root):
             raise ValueError('The original specimen header escapes its captured source directory.')
-        if _source_digest(Path(path)) != digest:
+        found = _source_digest(Path(path))
+        if found != digest and not (digest is None and found == _started_digest(SpecimenMeta(**snapshot['meta']))):
             raise ValueError('The original specimen header changed after queue preparation.')
     return SpecimenMetaResolution(meta=SpecimenMeta(**snapshot['meta']), source=snapshot['source'],
         header_path=Path(snapshot['header_path']) if snapshot['header_path'] else None,

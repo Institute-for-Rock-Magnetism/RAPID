@@ -7,6 +7,7 @@ from rapid_main.data_model import MeasurementStep, SampleIndexRegistration, Samp
 from rapid_main.io.specimen_writer import append_step, write_header
 from rapid_main.queue_compiler import QueueSample
 from rapid_main.queue_station import QueueStationGeometry
+from rapid_main.specimen_paths import specimen_run_directory
 from rapid_main.tray_operations import place_registry, scan_saved_error_angles, shift_assignments
 
 
@@ -45,3 +46,15 @@ class TrayOperationsTest(unittest.TestCase):
             selected, unreadable = scan_saved_error_angles(samples, 8)
         self.assertEqual([item.sample_name for item in selected], ["high"])
         self.assertEqual([name for name, _ in unreadable], ["missing"])
+
+    def test_error_angle_scan_uses_whichever_copy_was_measured_last(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        index = root / "registry.sam"
+        sample = QueueSample("S1", "file", 1, source_file=str(index))
+        saved = specimen_run_directory(root / "data", "S1", index) / "S1"
+        for path, day, error in ((root / "S1", 11, 9), (saved, 10, 1)):
+            write_header(path, SpecimenMeta(name="S1", volume=1))
+            append_step(path, MeasurementStep("NRM", 1, 2, 3, 4, 1e-6, error, 5, 6, 0, 0, 0, "test",
+                                              datetime(2026, 12, day)))
+        selected, _ = scan_saved_error_angles([sample], 8, data_dir=root / "data")
+        self.assertEqual([item.sample_name for item in selected], ["S1"])

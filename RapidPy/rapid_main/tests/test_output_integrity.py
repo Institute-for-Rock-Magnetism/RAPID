@@ -109,8 +109,8 @@ class TransactionalBundleTests(unittest.TestCase):
         resumed = (self.tmp / "OUT01").read_text(encoding="latin-1")
         self.assertTrue(resumed.startswith(first_specimen))
         self.assertEqual(resumed.count("NRM"), 1)
-        self.assertEqual(resumed.count("AF20"), 1)
-        self.assertEqual(resumed.count("AF40"), 1)
+        self.assertEqual(resumed.count("AF  20"), 1)
+        self.assertEqual(resumed.count("AF  40"), 1)
 
     def test_provenance_records_metadata_and_holder_association(self) -> None:
         with MeasurementBundleWriter(self.tmp, _meta()) as writer:

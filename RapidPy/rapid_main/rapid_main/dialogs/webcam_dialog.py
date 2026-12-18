@@ -13,7 +13,7 @@ from typing import Optional
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from rapidpy_common.layout_store import keep_frame_inside
-from rapidpy_common.ui import clamp_window_geometry
+from rapidpy_common.ui import workspace_window_size
 
 # Import the installed package first, then support a source checkout fallback.
 try:
@@ -69,7 +69,8 @@ class WebcamDialog(QtWidgets.QDialog):
         if active_screen is None:
             return
         available = active_screen.availableGeometry()
-        max_w, max_h = clamp_window_geometry(available, (self.width(), self.height()))
+        max_w, max_h = workspace_window_size(available, (self.width(), self.height()),
+                                             self.minimumSizeHint().toTuple())
         min_size = self.minimumSize()
         if min_size.isValid() and not min_size.isNull():
             self.setMinimumSize(min(min_size.width(), max_w), min(min_size.height(), max_h))

@@ -86,7 +86,7 @@ class TelemetryThread(QtCore.QThread):
                 axis = self._axis
 
             if (
-                axis is not None
+                axis
                 and hasattr(self._backend, "read_telemetry")
                 and self._backend.is_connected()
             ):
@@ -191,8 +191,12 @@ class DCMotorDialog(QtWidgets.QDialog):
     _NARROW_SPLIT_WIDTH = 560
     _LOG_EVERY_N_SAMPLES = 12
     _MIN_WINDOW_SIZE = (500, 500)
-    _SPLIT_LEFT_WIDTH_MIN = 160
-    _SPLIT_LEFT_WIDTH_MAX = 240
+    _MOTOR_NAMES = {
+        "Changer (X)": "X · tray left–right (Changer X)",
+        "Changer (Y)": "Y · tray front–back (Changer Y)",
+        "Up/Down": "Z · tube lift (Up/Down)",
+        "Turning": "Turning · sample rotation (Turning)",
+    }
 
     def __init__(
         self,
@@ -209,7 +213,7 @@ class DCMotorDialog(QtWidgets.QDialog):
         self.setAccessibleName("QuickSilver DC motor diagnostics and control")
         self.setMinimumWidth(self._MIN_WINDOW_SIZE[0])
         self.setMinimumHeight(self._MIN_WINDOW_SIZE[1])
-        self.resize(*self._MIN_WINDOW_SIZE)
+        self.resize(1414, 828)
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowContextHelpButtonHint)
 
         # Hardware mode fails closed: a missing adapter becomes a visible
@@ -229,6 +233,7 @@ class DCMotorDialog(QtWidgets.QDialog):
         self._axes = self._discover_axes()
         wiring = getattr(self._backend, 'wiring_summary', '')
         self._fixed_wiring = isinstance(wiring, str) and bool(wiring)
+        self._lift_counts_per_cm = abs(getattr(self._backend, "_lift_counts_per_cm", 0) or 961)
         self._chain_station = getattr(self._backend, 'use_xy_table', None) is False
         slots = getattr(self._backend, 'slot_range', None)
         self._station_slots = slots if isinstance(slots, tuple) else None
@@ -268,7 +273,8 @@ class DCMotorDialog(QtWidgets.QDialog):
         self._plot_timer.timeout.connect(self._refresh_plots)
         self._values_per_row = self._VALUE_GRID_COLUMNS
         self._build_ui()
-        self._refresh_axis_summary()
+        self._control_panel.widget().installEventFilter(self)
+        self._update_panel_width()
 
         self._telemetry_thread = TelemetryThread(self._backend, self)
         self._telemetry_thread.sample_ready.connect(self._on_telemetry)
@@ -281,20 +287,11 @@ class DCMotorDialog(QtWidgets.QDialog):
 
     def _discover_axes(self) -> tuple[str, ...]:
         try:
-            axes = self._backend.available_axes()
+            axes = tuple(self._backend.available_axes())
         except Exception:
-            axes = (
-                "Changer (X)",
-                "Turning",
-                "Up/Down",
-                "Changer (Y)",
-            )
-        return tuple(axes) if axes else (
-            "Changer (X)",
-            "Turning",
-            "Up/Down",
-            "Changer (Y)",
-        )
+            return ()
+        known = tuple(key for key in self._MOTOR_NAMES if key in axes)
+        return known + tuple(key for key in axes if key not in self._MOTOR_NAMES)
 
     def _build_ui(self) -> None:
         root = QtWidgets.QVBoxLayout(self)
@@ -302,23 +299,15 @@ class DCMotorDialog(QtWidgets.QDialog):
         root.setSpacing(10)
 
         header = QtWidgets.QVBoxLayout()
-        heading = QtWidgets.QVBoxLayout()
-        title = QtWidgets.QLabel("Quicksilver Motor Control")
+        title = QtWidgets.QLabel("QuickSilver Motor Control")
         title.setObjectName("dialogTitle")
         title.setAccessibleName("QuickSilver motor control")
-        subtitle = QtWidgets.QLabel(
-            "Live command, encoder, velocity, and torque feedback for any selected QuickSilver axis."
-        )
-        subtitle.setObjectName("dialogSubtitle")
-        subtitle.setWordWrap(True)
-        heading.addWidget(title)
-        heading.addWidget(subtitle)
-        header.addLayout(heading)
+        header.addWidget(title)
         summary = QtWidgets.QHBoxLayout()
         self._status = QtWidgets.QLabel()
         self._status.setWordWrap(True)
         self._status.setMaximumHeight(64)
-        self._axis_summary = QtWidgets.QLabel("Monitoring axis: --")
+        self._axis_summary = QtWidgets.QLabel()
         self._axis_summary.setWordWrap(True)
         self._axis_summary.setObjectName("valuePill")
         self._axis_summary.setAccessibleName("Monitored motor axis")
@@ -345,7 +334,6 @@ class DCMotorDialog(QtWidgets.QDialog):
         splitter.addWidget(self._telemetry_panel)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([self._SPLIT_LEFT_WIDTH_MAX, max(1, self._MIN_WINDOW_SIZE[0] - self._SPLIT_LEFT_WIDTH_MAX)])
         self._splitter = splitter
         self._workspace_stack = QtWidgets.QStackedWidget()
         self._compact_tabs = QtWidgets.QTabWidget()
@@ -355,7 +343,8 @@ class DCMotorDialog(QtWidgets.QDialog):
 
         self.connect_btn.clicked.connect(self._connect)
         self.disconnect_btn.clicked.connect(self._disconnect)
-        self.axis_combo.currentTextChanged.connect(self._axis_changed)
+        self.axis_combo.currentIndexChanged.connect(self._axis_changed)
+        self.pos_spin.valueChanged.connect(self._update_depth)
         self.move_btn.clicked.connect(self._move_axis)
         self.spin_btn.clicked.connect(self._spin_turning)
         self.goto_hole_btn.clicked.connect(self._goto_hole)
@@ -375,19 +364,21 @@ class DCMotorDialog(QtWidgets.QDialog):
             (self.recover_stop_btn, 'Recover motor stopped state', 'Verifies the original axes stopped in place; never homes or replays motion.'),
             (self.port_edit, "Motor controller serial port", "Serial port used only when Connect is pressed."),
             (self.baud_combo, "Motor controller baud rate", "Baud rate used only when Connect is pressed."),
-            (self.connect_btn, "Connect motor controller", "Opens the configured motor-controller connection; it does not move an axis."),
+            (self.connect_btn, "Connect all motors" if self._fixed_wiring else "Connect motor controller",
+             "Opens the configured connections without moving a motor."),
             (self.disconnect_btn, "Disconnect motor controller", "Stops live telemetry and closes the motor-controller connection."),
-            (self.axis_combo, "Active motor axis", "Selects the axis monitored and used by Move Axis."),
-            (self.pos_spin, "Target motor position", "Target encoder position for the selected axis."),
+            (self.axis_combo, "Active motor axis", "Choose the motor to move and monitor."),
+            (self.pos_spin, "Target motor position", "Target position in counts for the selected motor."),
+            (self.depth_label, "Lift target in millimetres below top", "Negative counts lower the tube."),
             (self.speed_spin, "Motor velocity", "Requested controller velocity for Move Axis."),
-            (self.move_btn, "Move selected motor axis", "Moves physical hardware when a live backend is connected."),
+            (self.move_btn, self.move_btn.text(), "Moves physical hardware to the target when connected."),
             (self.spin_rps, "Turning motor rotations per second", "Requested turning speed."),
             (self.spin_btn, "Spin turning motor", "Moves physical turning hardware for the configured duration when connected."),
             (self.hole_spin, "Target sample changer hole", "Select a target from the displayed changer slot range."),
             (self.goto_hole_btn, "Move changer to target hole", "Moves physical changer hardware when connected."),
             (self.read_hole_btn, "Read current changer hole", "Reads changer encoder position without commanding motion."),
             (self.reference_chain_btn, "Set the physical chain reference", "Records the marked slot under the empty rod."),
-            (self.home_top_btn, "Home vertical axis to top", "Homes physical vertical hardware when connected."),
+            (self.home_top_btn, "Home Z to Top", "Raises the tube to the top when connected."),
             (self.home_xy_btn, "Home XY axes to center", "Homes physical XY hardware when connected."),
             (self.corner_btn, "Move XY axes to corner", "Moves physical XY hardware when connected."),
             (self.pickup_btn, "Run sample pickup", "Runs the connected vertical sample-pickup motion."),
@@ -450,7 +441,7 @@ class DCMotorDialog(QtWidgets.QDialog):
             max_w < self._COMPACT_SPLIT_WIDTH
             or max_h < self._COMPACT_SPLIT_HEIGHT
         )
-        if available.width() < self._NARROW_SPLIT_WIDTH:
+        if max_w < self._NARROW_SPLIT_WIDTH:
             wanted_columns = self._VALUE_GRID_NARROW_COLUMNS
         elif compact:
             wanted_columns = self._VALUE_GRID_COMPACT_COLUMNS
@@ -472,20 +463,13 @@ class DCMotorDialog(QtWidgets.QDialog):
                 self._compact_tabs.removeTab(0)
             self._splitter.addWidget(self._control_panel)
             self._splitter.addWidget(self._telemetry_panel)
+            self._control_panel.show()
+            self._telemetry_panel.show()
+            self._splitter.setStretchFactor(0, 0)
+            self._splitter.setStretchFactor(1, 1)
             self._workspace_stack.setCurrentWidget(self._splitter)
-
-        if self._splitter.orientation() == QtCore.Qt.Orientation.Horizontal:
-            left = max(
-                self._SPLIT_LEFT_WIDTH_MIN,
-                min(self._SPLIT_LEFT_WIDTH_MAX, max_w // 3),
-            )
+            left = self._control_panel.minimumWidth()
             self._splitter.setSizes([left, max(1, max_w - left)])
-        else:
-            left = max(
-                self._SPLIT_LEFT_WIDTH_MIN,
-                min(self._SPLIT_LEFT_WIDTH_MAX, max_h // 3),
-            )
-            self._splitter.setSizes([left, max(1, max_h - left)])
 
         self.resize(
             min(self.width(), max_w),
@@ -502,12 +486,21 @@ class DCMotorDialog(QtWidgets.QDialog):
             frame.moveTopLeft(QtCore.QPoint(new_x, new_y))
             self.move(frame.topLeft())
 
-    def _build_control_panel(self) -> QtWidgets.QWidget:
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QtCore.QEvent.Type.LayoutRequest and watched is self._control_panel.widget():
+            self._update_panel_width()
+        return super().eventFilter(watched, event)
+
+    def _update_panel_width(self) -> None:
+        panel = self._control_panel
+        width = panel.widget().sizeHint().width()
+        panel.setMinimumWidth(width + panel.verticalScrollBar().sizeHint().width())
+
+    def _build_control_panel(self) -> QtWidgets.QScrollArea:
         scroll = QtWidgets.QScrollArea()
         scroll.setObjectName("panelScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         left = QtWidgets.QFrame()
         left.setObjectName("card")
@@ -516,15 +509,15 @@ class DCMotorDialog(QtWidgets.QDialog):
             QtWidgets.QSizePolicy.Policy.Expanding,
         )
         l = QtWidgets.QVBoxLayout(left)
-        l.setContentsMargins(16, 16, 16, 16)
+        l.setContentsMargins(8, 8, 8, 8)
         l.setSpacing(10)
 
-        conn_card = self._build_section_card("Connection")
+        conn_card = self._build_section_card("Motor")
         conn_layout = conn_card.layout()
         if conn_layout is None:
             return scroll
 
-        motion_card = self._build_section_card("Motion Commands")
+        motion_card = self._build_section_card("Turning and Changer")
         motion_layout = motion_card.layout()
         if motion_layout is None:
             return scroll
@@ -534,37 +527,41 @@ class DCMotorDialog(QtWidgets.QDialog):
         if sample_layout is None:
             return scroll
 
+        self.port_edit = QtWidgets.QLineEdit(self._default_port, conn_card)
+        self.baud_combo = QtWidgets.QComboBox(conn_card)
+        self.baud_combo.addItems(["9600", "19200", "38400", "57600", "115200"])
+        self.baud_combo.setCurrentText(str(self._default_baud))
+        if self._fixed_wiring:
+            self.port_edit.hide()
+            self.baud_combo.hide()
+        else:
+            serial_row = QtWidgets.QHBoxLayout()
+            conn_layout.addLayout(serial_row)
+            serial_row.addWidget(QtWidgets.QLabel("Serial port"))
+            serial_row.addWidget(self.port_edit, 1)
+            serial_row.addWidget(QtWidgets.QLabel("Baud"))
+            serial_row.addWidget(self.baud_combo)
+
         conn_row = QtWidgets.QHBoxLayout()
-        self.port_edit = QtWidgets.QLineEdit(self._default_port)
-        self.port_edit.setPlaceholderText("COM port")
-        self.connect_btn = QtWidgets.QPushButton("Connect")
+        self.connect_btn = QtWidgets.QPushButton("Connect all motors" if self._fixed_wiring else "Connect")
         self.connect_btn.setObjectName("accent")
         self.disconnect_btn = QtWidgets.QPushButton("Disconnect")
-        conn_row.addWidget(self.port_edit, 1)
         conn_row.addWidget(self.connect_btn)
         conn_row.addWidget(self.disconnect_btn)
         conn_layout.addLayout(conn_row)
 
-        self.baud_combo = QtWidgets.QComboBox()
-        self.baud_combo.addItems(["9600", "19200", "38400", "57600", "115200"])
-        self.baud_combo.setCurrentText(str(self._default_baud))
-        self._baud_row = QtWidgets.QHBoxLayout()
-        self._baud_row.addWidget(QtWidgets.QLabel("Baud"))
-        self._baud_row.addWidget(self.baud_combo)
-        self._baud_row.addStretch(1)
-        conn_layout.addLayout(self._baud_row)
-        if self._fixed_wiring:
-            self.port_edit.setReadOnly(True)
-            self.baud_combo.setCurrentText(str(self._backend._station_baud))
-            self.baud_combo.setEnabled(False)
-            wiring_label = QtWidgets.QLabel(self._backend.wiring_summary)
-            wiring_label.setWordWrap(True)
-            conn_layout.addWidget(wiring_label)
-
         self.axis_combo = QtWidgets.QComboBox()
-        self.axis_combo.addItems(self._axes)
+        self.axis_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self._populate_axes()
+        conn_layout.addWidget(self.axis_combo)
+        self.home_top_btn = QtWidgets.QPushButton("Home Z to Top")
+        conn_layout.addWidget(self.home_top_btn)
         self.pos_spin = QtWidgets.QSpinBox()
         self.pos_spin.setRange(-5_000_000, 5_000_000)
+        self.depth_label = QtWidgets.QLabel()
+        target = QtWidgets.QHBoxLayout()
+        target.addWidget(self.pos_spin, 1)
+        target.addWidget(self.depth_label)
         self.speed_spin = QtWidgets.QSpinBox()
         self.speed_spin.setRange(50, 500_000_000)
         self.speed_spin.setValue(1200)
@@ -573,11 +570,10 @@ class DCMotorDialog(QtWidgets.QDialog):
 
         form = QtWidgets.QFormLayout()
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.addRow("Active Axis", self.axis_combo)
-        form.addRow("Target Position", self.pos_spin)
+        form.addRow("Target (counts)", target)
         form.addRow("Velocity", self.speed_spin)
-        form.addRow("", self.move_btn)
-        motion_layout.addLayout(form)
+        conn_layout.addLayout(form)
+        conn_layout.addWidget(self.move_btn)
 
         self.spin_rps = QtWidgets.QDoubleSpinBox()
         self.spin_rps.setRange(0.01, 20.0)
@@ -585,24 +581,23 @@ class DCMotorDialog(QtWidgets.QDialog):
         self.spin_btn = QtWidgets.QPushButton("Spin Turning Motor")
         spin_form = QtWidgets.QFormLayout()
         spin_form.addRow("Spin (rps)", self.spin_rps)
-        spin_form.addRow("", self.spin_btn)
+        spin_form.addRow(self.spin_btn)
         motion_layout.addLayout(spin_form)
 
         self.hole_spin = QtWidgets.QDoubleSpinBox()
         self.hole_spin.setRange(*(self._station_slots or (1, 101)))
         self.hole_spin.setDecimals(0 if self._station_slots else 1)
-        self.goto_hole_btn = QtWidgets.QPushButton("Changer Motor To Hole")
+        self.goto_hole_btn = QtWidgets.QPushButton("Move Changer to Hole")
         self.read_hole_btn = QtWidgets.QPushButton("Read Changer Hole")
         self.reference_chain_btn = QtWidgets.QPushButton('Set Chain Reference')
         self.reference_chain_btn.setVisible(self._chain_station)
         hole_form = QtWidgets.QFormLayout()
         hole_form.addRow("Target Hole", self.hole_spin)
-        hole_form.addRow("", self.goto_hole_btn)
-        hole_form.addRow("", self.read_hole_btn)
+        hole_form.addRow(self.goto_hole_btn)
+        hole_form.addRow(self.read_hole_btn)
         hole_form.addRow(self.reference_chain_btn)
         motion_layout.addLayout(hole_form)
 
-        self.home_top_btn = QtWidgets.QPushButton("Home Z to Top")
         self.home_xy_btn = QtWidgets.QPushButton("Home XY to Center")
         self.corner_btn = QtWidgets.QPushButton("Move XY to Corner")
         self.home_xy_btn.setVisible(not self._chain_station)
@@ -611,11 +606,10 @@ class DCMotorDialog(QtWidgets.QDialog):
         self.dropoff_btn = QtWidgets.QPushButton("Sample Dropoff")
 
         ops = QtWidgets.QGridLayout()
-        ops.addWidget(self.home_top_btn, 0, 0)
-        ops.addWidget(self.home_xy_btn, 0, 1)
-        ops.addWidget(self.corner_btn, 1, 0)
-        ops.addWidget(self.pickup_btn, 1, 1)
-        ops.addWidget(self.dropoff_btn, 2, 0, 1, 2)
+        ops.addWidget(self.home_xy_btn, 0, 0)
+        ops.addWidget(self.corner_btn, 0, 1)
+        ops.addWidget(self.pickup_btn, 1, 0)
+        ops.addWidget(self.dropoff_btn, 1, 1)
         sample_layout.addLayout(ops)
         l.addWidget(conn_card)
         l.addWidget(motion_card)
@@ -636,9 +630,10 @@ class DCMotorDialog(QtWidgets.QDialog):
         r.setContentsMargins(16, 16, 16, 16)
         r.setSpacing(10)
 
-        legend = QtWidgets.QLabel("Live Controller Feedback")
-        legend.setObjectName("dialogTitle")
-        r.addWidget(legend)
+        self._feedback_title = QtWidgets.QLabel()
+        self._feedback_title.setObjectName("dialogTitle")
+        self._feedback_title.setWordWrap(True)
+        r.addWidget(self._feedback_title)
 
         trace_controls = QtWidgets.QHBoxLayout()
         trace_controls.addStretch(1)
@@ -717,8 +712,8 @@ class DCMotorDialog(QtWidgets.QDialog):
         card = QtWidgets.QGroupBox(title)
         card.setObjectName("card")
         layout = QtWidgets.QVBoxLayout(card)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(10, 5, 10, 5)
+        layout.setSpacing(6)
         return card
 
     @staticmethod
@@ -916,30 +911,29 @@ class DCMotorDialog(QtWidgets.QDialog):
         )
 
     def _selected_axis(self) -> str:
-        current = self.axis_combo.currentText().strip()
-        if current:
-            return current
-        if self._axes:
-            return self._axes[0]
-        return ""
+        return self.axis_combo.currentData() or ""
 
-    def _refresh_axis_combo(self, *, preserve_axis: str | None = None) -> None:
-        self.axis_combo.blockSignals(True)
-        self.axis_combo.clear()
-        self.axis_combo.addItems(self._axes)
-        selected = preserve_axis or self._selected_axis()
-        if selected in self._axes:
-            self.axis_combo.setCurrentText(selected)
-        elif self.axis_combo.count():
-            self.axis_combo.setCurrentIndex(0)
-        self._telemetry_thread.set_axis(self._selected_axis())
-        self.axis_combo.blockSignals(False)
-        self._refresh_axis_summary()
+    def _select_axis(self, axis: str) -> None:
+        index = self.axis_combo.findData(axis)
+        if index >= 0:
+            self.axis_combo.setCurrentIndex(index)
 
-    def _axis_changed(self, _name: str) -> None:
+    def _populate_axes(self) -> None:
+        selected = self._selected_axis()
+        with QtCore.QSignalBlocker(self.axis_combo):
+            self.axis_combo.clear()
+            for index, axis in enumerate(self._axes):
+                self.axis_combo.addItem(self._MOTOR_NAMES.get(axis, axis), axis)
+                if self._fixed_wiring:
+                    motor = self._backend._axes[axis]
+                    wiring = f"{motor.port}, address {motor.address}"
+                    self.axis_combo.setItemData(index, wiring, QtCore.Qt.ItemDataRole.ToolTipRole)
+            self._select_axis(selected)
+
+    def _axis_changed(self) -> None:
         self._telemetry_thread.set_axis(self._selected_axis())
         self._clear_traces()
-        self._log(f"Telemetry axis: {self._selected_axis()}")
+        self._console.appendPlainText(f"Selected {self.axis_combo.currentText()}")
         self._refresh_axis_summary()
 
     def _start_command(self, label, action, *, requires_connected=True, recovery=False):
@@ -983,7 +977,8 @@ class DCMotorDialog(QtWidgets.QDialog):
         self._connected = bool(self._backend.is_connected())
         if label == 'Connect':
             self._axes = self._discover_axes()
-            self._refresh_axis_combo(preserve_axis=self._selected_axis())
+            self._populate_axes()
+            self._axis_changed()
         self._log(label + ' finished after cleanup' + (': ' + str(result) if result is not None else '.'))
 
     def _command_failed(self, label, message):
@@ -1018,7 +1013,10 @@ class DCMotorDialog(QtWidgets.QDialog):
         if self._recovery_only and getattr(self._backend, 'can_recover_pending', False) is not True:
             self._log('The stopped-state recovery has already settled.')
             return
-        port, baud = self.port_edit.text().strip(), int(self.baud_combo.currentText())
+        if self._fixed_wiring:
+            port, baud = self._default_port, self._backend._station_baud
+        else:
+            port, baud = self.port_edit.text().strip(), int(self.baud_combo.currentText())
         self._start_command('Connect', lambda: self._backend.connect(port, baud), requires_connected=False, recovery=True)
 
     def _disconnect(self) -> None:
@@ -1042,15 +1040,13 @@ class DCMotorDialog(QtWidgets.QDialog):
     def _refresh_connection_state(self) -> None:
         self.connect_btn.setEnabled(self._backend_available and not self._connected)
         self.disconnect_btn.setEnabled(self._connected)
-        self.port_edit.setEnabled(self._backend_available and not self._connected)
-        self.baud_combo.setEnabled(self._backend_available and not self._connected and not self._fixed_wiring)
-        self.axis_combo.setEnabled(self._connected)
-        for widget in (
-            self.move_btn,
-            self.spin_btn,
-            self.home_top_btn,
-        ):
-            widget.setEnabled(self._connected)
+        edit_serial = self._backend_available and not self._connected and not self._fixed_wiring
+        self.port_edit.setEnabled(edit_serial)
+        self.baud_combo.setEnabled(edit_serial)
+        self.axis_combo.setEnabled(bool(self._axes))
+        self.move_btn.setEnabled(self._connected and bool(self._selected_axis()))
+        self.spin_btn.setEnabled(self._connected and "Turning" in self._axes)
+        self.home_top_btn.setEnabled(self._connected and "Up/Down" in self._axes)
         slot_ok = self._connected and getattr(self._backend, 'can_address_slots', True) is True
         for widget in (self.goto_hole_btn, self.read_hole_btn, self.pickup_btn, self.dropoff_btn):
             widget.setEnabled(slot_ok)
@@ -1061,7 +1057,13 @@ class DCMotorDialog(QtWidgets.QDialog):
         if not self._backend_available:
             self._set_status(self._backend.status(), "unavailable")
         elif self._connected and self._backend.is_connected():
-            self._set_status(self._backend.status())
+            status = self._backend.status()
+            if self._fixed_wiring:
+                wiring = f"Connected to {self._backend.wiring_summary}"
+                if status.startswith(wiring):
+                    detail = status.removeprefix(wiring).removeprefix(f":{self._backend._station_baud}")
+                    status = "Connected to all motors" + detail
+            self._set_status(status)
         else:
             self._set_status("Disconnected")
         active = getattr(self._backend, 'operation_active', False) is True
@@ -1089,31 +1091,40 @@ class DCMotorDialog(QtWidgets.QDialog):
         self._refresh_axis_summary()
 
     def _refresh_axis_summary(self) -> None:
-        if not self._connected:
-            self._axis_summary.setText("Monitoring axis: -- (connect to enable)")
-            return
-        selected = self._selected_axis()
-        if selected:
-            self._axis_summary.setText(f"Monitoring axis: {selected}")
-            return
-        self._axis_summary.setText("Monitoring axis: --")
+        name = self.axis_combo.currentText()
+        self.axis_combo.setToolTip(self.axis_combo.currentData(QtCore.Qt.ItemDataRole.ToolTipRole) or "")
+        self._axis_summary.setText(name or "No motor available")
+        self._axis_summary.setAccessibleDescription(self._axis_summary.text())
+        self._feedback_title.setText(f"Live feedback · {name}" if name else "Live feedback")
+        self.move_btn.setText(f"Move {name}" if name else "Move Axis")
+        self.move_btn.setAccessibleName(self.move_btn.text())
+        lift = self._selected_axis() == "Up/Down"
+        self.home_top_btn.setVisible(lift)
+        self.depth_label.setVisible(lift)
+        self._update_depth()
+
+    def _update_depth(self) -> None:
+        if self._selected_axis() == "Up/Down":
+            depth = -self.pos_spin.value() * 10 / self._lift_counts_per_cm
+            self.depth_label.setText(f"{depth:.2f} mm below top")
 
     def _move_axis(self) -> None:
         axis, target, speed = self._selected_axis(), self.pos_spin.value(), self.speed_spin.value()
-        self._start_command('Move ' + axis, lambda: self._backend.move_motor(axis, target=target, speed=speed, wait_for_stop=True))
+        self._start_command(self.move_btn.text(), lambda: self._backend.move_motor(
+            axis, target=target, speed=speed, wait_for_stop=True))
 
     def _spin_turning(self) -> None:
-        self.axis_combo.setCurrentText('Turning')
+        self._select_axis('Turning')
         rps = self.spin_rps.value()
         self._start_command('Turning spin', lambda: self._backend.spin_turning(speed_rps=rps, duration_s=60.))
 
     def _goto_hole(self) -> None:
         hole = self.hole_spin.value()
-        self.axis_combo.setCurrentText('Changer (X)')
+        self._select_axis('Changer (X)')
         self._start_command('Go to changer hole', lambda: self._backend.goto_hole(hole=hole))
 
     def _read_hole(self) -> None:
-        self.axis_combo.setCurrentText('Changer (X)')
+        self._select_axis('Changer (X)')
         self._start_command('Read changer hole', lambda: self._backend.read_hole('Changer (X)'))
 
     def _reference_chain_slot(self) -> None:
@@ -1127,7 +1138,7 @@ class DCMotorDialog(QtWidgets.QDialog):
             lambda: self._backend.reference_chain_slot(hole=hole, empty_rod_confirmed=True))
 
     def _home_to_top(self) -> None:
-        self.axis_combo.setCurrentText('Up/Down')
+        self._select_axis('Up/Down')
         self._start_command('Home to top', self._backend.home_to_top)
 
     def _home_xy_to_center(self) -> None:
@@ -1218,7 +1229,7 @@ class DCMotorDialog(QtWidgets.QDialog):
             self._traces["velocity_2"].append(float(velocity_2))
         if self._sample_tick % self._LOG_EVERY_N_SAMPLES == 0:
             self._log(
-                f"Live @{self._selected_axis()} | "
+                f"Live {self.axis_combo.currentText()} | "
                 f"in={target_position:,} out={actual_position:,}"
             )
 

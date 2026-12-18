@@ -50,7 +50,6 @@ class CompanionPairingDialog(QtWidgets.QDialog):
         self.setWindowTitle("Mobile Companion")
         self.setAccessibleName("Mobile Companion pairing")
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowType.WindowContextHelpButtonHint)
-        self.setMinimumWidth(420)
         self._bridge = bridge
         self._save_address = save_address
         self._saved_address = address
@@ -95,6 +94,7 @@ class CompanionPairingDialog(QtWidgets.QDialog):
         key_row = QtWidgets.QHBoxLayout()
         self.key = QtWidgets.QLineEdit(self._bridge.token)
         self.key.setReadOnly(True)
+        self.key.setMinimumWidth(self.key.fontMetrics().horizontalAdvance(self.key.text()) + 28)
         self.key.setCursorPosition(0)
         self.key.setAccessibleName("Pairing key")
         self.copy_key = QtWidgets.QPushButton("Copy Key")

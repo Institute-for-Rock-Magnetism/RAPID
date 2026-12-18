@@ -1041,10 +1041,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # it to the restored/current size.
         self.setMaximumWidth(maximum_w)
         self.setMaximumHeight(maximum_h)
-        min_size = self.minimumSize()
-        if min_size.isValid() and not min_size.isNull():
-            self.setMinimumSize(min(min_size.width(), fitted_w), min(min_size.height(), fitted_h))
-
+        self.setMinimumSize(min(_MAIN_MIN_WIDTH, fitted_w), min(_MAIN_MIN_HEIGHT, fitted_h))
         self.resize(min(self.width(), fitted_w), min(self.height(), fitted_h))
         return fitted_w, fitted_h
 

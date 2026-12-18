@@ -20,11 +20,12 @@ class StartupGuideDialog(QtWidgets.QDialog):
         self.setObjectName("glassDialog")
         self.setWindowTitle("RAPID Quick Start")
         self.setAccessibleName("RAPID quick start guide")
-        self.setMinimumSize(340, 280)
+        self.setMinimumWidth(360)
         self.resize(500, 320)
         self.setModal(False)
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowContextHelpButtonHint)
         self._build_ui(show_at_startup)
+        self.setMinimumHeight(self.heightForWidth(self.minimumWidth()))
 
     def set_show_at_startup(self, enabled: bool) -> None:
         self._show_at_startup.blockSignals(True)
@@ -34,7 +35,7 @@ class StartupGuideDialog(QtWidgets.QDialog):
     def _build_ui(self, show_at_startup: bool) -> None:
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
         title = QtWidgets.QLabel("Ready to begin a RAPID session?")
         title.setObjectName("dialogTitle")

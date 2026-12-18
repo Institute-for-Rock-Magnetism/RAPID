@@ -45,6 +45,7 @@ def _practice_geometry(station, controller):
 
 class XYAlignmentDialog(QtWidgets.QDialog):
     position_read = QtCore.Signal(object, object)
+    tube_read = QtCore.Signal(object)
     shutdown_blocked = QtCore.Signal(str)
 
     def __init__(self, parent=None, *, backend, config, blocked='', busy=None, webcam=None, presenter=None):
@@ -70,7 +71,7 @@ class XYAlignmentDialog(QtWidgets.QDialog):
             if self._simulated:
                 self._geometry = _practice_geometry(config.motor_station, self._controller)
                 if isinstance(backend, DCMotorNoCommBackend):
-                    backend.reload_xy_positions(self._geometry, self._controller)
+                    backend.reload_xy_positions(self._geometry, self._controller, config.motor_station.lift_counts_per_cm)
             else:
                 self._geometry = QueueStationGeometry.from_config(config, use_xy_table=True)
             self._saved = {cup: (x, y) for cup, x, y in self._geometry.xy_positions}
@@ -80,6 +81,7 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         self._cups = sorted(self._positions)
         self._build(webcam)
         self.position_read.connect(self._show_position)
+        self.tube_read.connect(self._show_tube)
         self._set_running(False)
         self.status.setText(self._problem or 'Select a cup. Double-click X or Y to change it.')
 
@@ -118,6 +120,8 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         self.table = QtWidgets.QTableWidget(len(self._cups), len(headers))
         self.table.setHorizontalHeaderLabels(headers)
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+        if offsets:
+            self.table.horizontalHeader().setSectionResizeMode(5, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         self.table.verticalHeader().hide()
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
@@ -147,7 +151,13 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         self.table.cellChanged.connect(self._typed)
 
         self.controls = QtWidgets.QWidget()
-        body.addWidget(self.controls)
+        # On a short screen the controls scroll; they never squeeze or cut off.
+        self.controls_scroll = controls_scroll = QtWidgets.QScrollArea()
+        controls_scroll.setWidgetResizable(True)
+        controls_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        controls_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        controls_scroll.setWidget(self.controls)
+        body.addWidget(controls_scroll)
         side = QtWidgets.QVBoxLayout(self.controls)
         side.setContentsMargins(0, 0, 0, 0)
 
@@ -161,7 +171,6 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         self.set_button = button(pair, 'Set Cup', self._set_cup)
         pair = line()
         self.home_button = button(pair, 'Move Home', lambda: self._run('Move Home'))
-        self.raise_button = button(pair, 'Raise the lift', lambda: self._run('Raise the lift'))
         side.addSpacing(10)
         pair = line()
         self.counts = QtWidgets.QSpinBox()
@@ -179,6 +188,37 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         for title, dx, dy in (('−X', 1, 0), ('+X', -1, 0), ('−Y', 0, -1), ('+Y', 0, 1)):
             button(pair, title, lambda checked=False, x=dx, y=dy: self._jog(x, y))
         side.addWidget(QtWidgets.QLabel('+X decreases X counts. +Y increases Y counts.'))
+        tube = QtWidgets.QGroupBox('Tube')
+        side.addWidget(tube)
+        column = QtWidgets.QVBoxLayout(tube)
+        row = QtWidgets.QHBoxLayout()
+        column.addLayout(row)
+        row.addWidget(QtWidgets.QLabel('View height'))
+        self.view_height = QtWidgets.QDoubleSpinBox()
+        self.view_height.setDecimals(1)
+        self.view_height.setSuffix(' mm below the top')
+        self._scale = self._backend._lift_counts_per_cm if self._geometry else 0
+        self._limit = self._backend.view_depth_limit() if self._geometry else 0
+        maximum = max(0, -10 * self._limit / self._scale) if self._scale else 0
+        self.view_height.setRange(0, maximum)
+        settings = QtCore.QSettings('RAPID', 'RapidPy-rapid_main')
+        key = 'ui/xy_alignment_view_mm'
+        self.view_height.setValue(settings.value(key, max(0., maximum - 10), type=float))
+        self.view_height.valueChanged.connect(lambda mm: settings.setValue(key, mm))
+        row.addWidget(self.view_height, 1)
+        row = QtWidgets.QHBoxLayout()
+        column.addLayout(row)
+        self.lower_button = button(row, 'Lower to view', lambda: self._run('Lower to view'))
+        self.raise_button = button(row, 'Raise to top', lambda: self._run('Raise to top'))
+        self.tube = QtWidgets.QLabel('Tube: no reading yet')
+        column.addWidget(self.tube)
+        self.lower_again = QtWidgets.QCheckBox('Lower again after each move')
+        self.lower_again.setChecked(True)
+        column.addWidget(self.lower_again)
+        if not maximum:
+            self.tube.setText('Check the lift scale and pickup height.')
+            for control in (self.view_height, self.lower_button, self.lower_again):
+                control.setEnabled(False)
         side.addSpacing(12)
         self.row_shift = QtWidgets.QCheckBox('Apply the same change to the rest of this row')
         self.all_shift = QtWidgets.QCheckBox('Apply the same change to every cup')
@@ -209,6 +249,13 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         pair = line()
         self.revert_button = button(pair, 'Revert', self._revert)
         self.save_button = button(pair, 'Save', self._save)
+        bar = self.controls_scroll.verticalScrollBar().sizeHint().width()
+        self.controls_scroll.setMinimumWidth(self.controls.minimumSizeHint().width() + bar)
+        self.controls.setMinimumHeight(self.controls.minimumSizeHint().height())
+        self.controls_scroll.setMinimumHeight(0)
+        header = self.table.horizontalHeader()
+        self.table.setMinimumWidth(sum(header.sectionSizeHint(col) for col in range(self.table.columnCount()))
+                                   + self.table.verticalScrollBar().sizeHint().width() + 4)
 
     def _paint_row(self, row):
         cup = self._cups[row]
@@ -302,6 +349,17 @@ class XYAlignmentDialog(QtWidgets.QDialog):
             title = 'between cups'
         self.live.setText(f'X  {xy[0]}      Y  {xy[1]}      {title}')
 
+    @QtCore.Slot(object)
+    def _show_tube(self, position):
+        if position is None:
+            self.tube.setText('Tube: no reading yet')
+        elif position == 0:
+            self.tube.setText('Tube: at top')
+        elif self._scale:
+            self.tube.setText(f'Tube: {-10 * position / self._scale:.1f} mm below top')
+        else:
+            self.tube.setText('Tube: check the lift scale.')
+
     def _current_geometry(self):
         return replace(self._geometry, xy_positions=tuple((cup, *xy) for cup, xy in self._positions.items()))
 
@@ -367,7 +425,7 @@ class XYAlignmentDialog(QtWidgets.QDialog):
             self.status.setText(f'Cup {cup}. {exc}')
             return
         needs_home = not getattr(backend, 'can_address_slots', True)
-        if needs_home and (jog or set_cup is not None):
+        if needs_home and (jog or set_cup is not None or label == 'Lower to view'):
             self.status.setText('Use Move Home or Move To Cup first.')
             return
         home = label == 'Move Home' or (bool(cups) and needs_home)
@@ -384,54 +442,119 @@ class XYAlignmentDialog(QtWidgets.QDialog):
 
         self._after = Event()
         self._set_target = set_cup
+        depth = max(self._limit, -round(self.view_height.value() * self._scale / 10))
+        repeat = self.lower_again.isChecked() and depth < 0
+
+        def check_stop():
+            if worker._stop_event.is_set():
+                raise InterruptedError('Stopped.')
+
+        def raise_tube():
+            check_stop()
+            log.info('XY raise tube to top')
+            self.tube_read.emit(None)
+            backend.home_to_top()
+            self.tube_read.emit(0)
+
+        def lower_tube():
+            check_stop()
+            log.info('XY lower tube to %s counts', depth)
+            self.tube_read.emit(None)
+            self.tube_read.emit(backend.lower_tube_to_view(depth))
 
         def go_home():
             backend.read_xy_position()
+            check_stop()
             log.info('XY move home')
             xy = backend.home_xy_to_center(empty_rod_confirmed=True)
             self.position_read.emit(None, xy)
+            return xy
+
+        def command():
+            if label == 'Raise to top':
+                raise_tube()
+                return backend.read_xy_position()
+            x, y, z = backend.read_alignment_position()
+            self.tube_read.emit(z)
+            if set_cup is not None:
+                return x, y
+            if label == 'Lower to view':
+                self.position_read.emit(None, (x, y))
+                lower_tube()
+                return x, y
+
+            def view_again(xy):
+                if not (z and repeat):
+                    return False
+                try:
+                    # Only saved cups count. An edit alone cannot make a safe landing.
+                    slot = self._geometry.slot_from_xy_counts(*xy)
+                except ValueError:
+                    return False
+                if self._geometry.is_empty(slot):
+                    return False
+                lower_tube()
+                return True
+
+            if z:
+                raise_tube()
+            if home:
+                xy = go_home()
+                if not cups:
+                    view_again(xy)
+            if jog:
+                check_stop()
+                dx, dy, speed = jog
+                log.info('XY jog (%s, %s) at %s', dx, dy, speed)
+                xy = backend.jog_xy(dx, dy, speed=speed)
+                self.position_read.emit(None, xy)
+                view_again(xy)
+            down = False
+            for index, cup in enumerate(cups):
+                if worker._stop_event.is_set() or (index and self._after.is_set()):
+                    break
+                if down:
+                    raise_tube()
+                if index and between:
+                    go_home()
+                    if self._after.is_set():
+                        break
+                check_stop()
+                target = self._positions[cup]
+                log.info('XY move to cup %s at %s', cup, target)
+                if target == self._saved[cup]:
+                    backend.goto_hole(hole=cup)
+                    xy = backend.read_xy_position()
+                else:
+                    xy = backend.move_xy_to(*target)
+                log.info('XY cup %s stopped at %s', cup, xy)
+                self.position_read.emit(cup, xy)
+                down = view_again(xy)
+                if worker._stop_event.wait(dwell) or self._after.is_set():
+                    break
 
         def run():
             finished = False
+            observe = getattr(backend, 'set_lift_observer', None)
             try:
                 if not backend.is_connected():
                     backend.connect_for_survey()
                 self._connected = True
-                if label == 'Raise the lift':
-                    log.info('XY raise lift')
-                    backend.home_to_top()
-                elif home:
-                    go_home()
-                if jog:
-                    dx, dy, speed = jog
-                    log.info('XY jog (%s, %s) at %s', dx, dy, speed)
-                    self.position_read.emit(None, backend.jog_xy(dx, dy, speed=speed))
-                if set_cup is not None or label == 'Raise the lift':
-                    xy = backend.read_xy_position()
-                    finished = True
-                    return xy
-                for index, cup in enumerate(cups):
-                    if worker._stop_event.is_set() or (index and self._after.is_set()):
-                        break
-                    if index and between:
-                        go_home()
-                        if worker._stop_event.is_set() or self._after.is_set():
-                            break
-                    target = self._positions[cup]
-                    log.info('XY move to cup %s at %s', cup, target)
-                    if target == self._saved[cup]:
-                        backend.goto_hole(hole=cup)
-                        xy = backend.read_xy_position()
-                    else:
-                        xy = backend.move_xy_to(*target)
-                    log.info('XY cup %s stopped at %s', cup, xy)
-                    self.position_read.emit(cup, xy)
-                    if worker._stop_event.wait(dwell) or self._after.is_set():
-                        break
+                if observe:
+                    observe(self.tube_read.emit)
+                result = command()
                 finished = True
+                return result
             finally:
+                if observe:
+                    observe(None)
                 # Keep the reference for the next jog. Disconnecting loses it.
                 if not finished or worker._stop_event.is_set():
+                    if self._connected:
+                        try:
+                            self.tube_read.emit(backend.read_alignment_position()[2])
+                        except Exception:
+                            self.tube_read.emit(None)
                     backend.finish_tray_survey()
                     self._connected = False
 
@@ -468,8 +591,8 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         if self._set_target is not None:
             self._edit(self._set_target, result, 'set from readback')
             self.status.setText(f'Cup {self._set_target} set. Save to keep changes.')
-        elif label == 'Raise the lift':
-            self.status.setText('The lift is at the top.')
+        elif label == 'Raise to top':
+            self.status.setText('The tube is at the top.')
         elif self._after.is_set():
             self.status.setText('Stopped after this cup.')
         else:
@@ -481,7 +604,7 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         self._confirmed = False
         log.info('XY %s stopped: %s', label, message)
         if 'lift clearance' in message:
-            message = 'The lift must be at the top. Use Raise the lift.'
+            message = 'The tube must be at the top. Use Raise to top.'
         self.status.setText(f'{label} stopped. {message}')
 
     @QtCore.Slot()

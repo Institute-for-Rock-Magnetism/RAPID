@@ -432,19 +432,23 @@ touch the IRM or ARM when it starts. Homing at startup has run on simulated hard
 centre the pickup tube over cups that aren't centred.
 
 1. With the glass tube empty, its vacuum off and nothing in the way, open the window. RAPID asks
-   you to confirm that before the first move. The lift must be at the top; **Raise the lift**
-   does that.
+   you to confirm that before the first move. **Raise to top** raises the tube and sets Z to
+   zero at the top switch.
 2. Select a cup in the table or on the tray map, and click **Move To Cup** (or double-click the
    cup on the map). The map marks the stage's position with a crosshair and changed cups in
    amber. Open **Webcam** to watch the tube over the cup.
-3. Nudge the tray with **−X**, **+X**, **−Y** and **+Y**. **Counts** sets the step (25 counts is
-   about 0.3 mm). As in VB6, +X lowers the X count.
-4. When the tube is centred, click **Set Cup**. It copies the X and Y readings into that cup's
-   row. You can also type a value: double-click X or Y. To move the rest of the row, or every
+3. Set **View height** in mm below the top and click **Lower to view**. RAPID remembers the height.
+   The tube won't come down between cups or over hole 46. If it touches something, click
+   **Raise to top** and check the cup.
+4. Nudge the tray with **−X**, **+X**, **−Y** and **+Y**. **Counts** sets the step (25 counts is
+   about 0.3 mm). As in VB6, +X lowers the X count. If the tube is down, RAPID raises it before
+   moving and lowers it again over a cup. Clear **Lower again after each move** to leave it up.
+5. When the tube is centred, click **Set Cup**. It copies the X and Y readings into that cup's
+   row. To type a value, double-click X or Y. To move the rest of the row, or every
    cup, by the same amount, tick the box before you change the cup.
-5. **Test All Cups** visits the cups you list and waits at each one. **Stop After This Cup**
+6. **Test All Cups** visits the cups you list and waits at each one. **Stop After This Cup**
    and **Stop Now** stop it.
-6. **Save** shows every change and asks before saving. **Revert** drops unsaved changes.
+7. **Save** shows every change and asks before saving. **Revert** drops unsaved changes.
 
 The column **Survey ΔX, ΔY** shows where the tray stopped at each cup in the latest tray survey,
 compared with its saved position. Moves stay within the saved tray, plus about 1.3 mm at the

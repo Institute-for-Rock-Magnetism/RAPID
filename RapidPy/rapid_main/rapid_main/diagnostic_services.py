@@ -1715,6 +1715,15 @@ class DCMotorBackend(Protocol):
     def read_xy_position(self) -> tuple[int, int]:
         ...
 
+    def read_alignment_position(self) -> tuple[int, int, int]:
+        ...
+
+    def view_depth_limit(self) -> int:
+        ...
+
+    def lower_tube_to_view(self, depth_counts: int) -> int:
+        ...
+
     def move_xy_to(self, x: int, y: int) -> tuple[int, int]:
         ...
 
@@ -1756,6 +1765,11 @@ class DCMotorBackend(Protocol):
 XY_JOG_MAX = 5000  # VB6 MoveCounts
 
 
+def _check_view_depth(depth, limit):
+    if type(depth) is not int or not limit <= depth <= 0:
+        raise HardwareError('Choose a view height between the top and the viewing limit.')
+
+
 def check_xy_target(geometry, controller, x, y):
     """Bound alignment to the saved tray and home, allowing one landing tolerance at the edges."""
     if not geometry.use_xy_table or not geometry.xy_positions:
@@ -1791,6 +1805,7 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
         self._state = _DCMotorSimulationState(port=port, baud=int(baud))
         self._slot_geometry = None
         self._controller = MotorControllerConfig()
+        self._lift_counts_per_cm = 961
         self._state.target_positions = {
             "Changer (X)": 0,
             "Turning": 0,
@@ -1828,6 +1843,8 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
     def move_motor(self, axis: str, *, target: int, speed: int, wait_for_stop: bool = True) -> tuple[int, int, bool]:
         del wait_for_stop
         self._require_axis(axis)
+        if axis in ('Changer (X)', 'Changer (Y)'):
+            self._require_lift_clearance()
         jitter = self._rng.uniform(-0.2, 0.2) if speed > 0 else 0.0
         final = int(float(target) + jitter)
         self._state.target_positions[axis] = int(target)
@@ -1861,6 +1878,7 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
         return (int(self._state.turning_pos), final, True)
 
     def goto_hole(self, *, hole: float) -> float:
+        self._require_lift_clearance()
         if self._slot_geometry is not None:
             self.move_xy_to(*self._slot_geometry.xy_target(hole))
             return float(hole)
@@ -1887,6 +1905,7 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
 
     def home_to_top(self) -> None:
         self._state.updown_pos = 0.0
+        self._state.target_positions['Up/Down'] = 0
         self._state.last_status = "Homed to top (sim)"
 
     def connect_for_survey(self):
@@ -1895,15 +1914,43 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
     def finish_tray_survey(self):
         self.disconnect()
 
-    def reload_xy_positions(self, geometry, controller=None):
+    def reload_xy_positions(self, geometry, controller=None, lift_counts_per_cm=None):
         self._slot_geometry = geometry
         if controller is not None:
             self._controller = controller
+            self._lift_counts_per_cm = abs(lift_counts_per_cm or 961)
+
+    def _require_lift_clearance(self):
+        if self._state.updown_pos != 0:
+            raise HardwareError('Use Raise to top before moving the tray.')
+
+    def read_alignment_position(self):
+        return int(self._state.x_pos), int(self._state.y_pos), int(self._state.updown_pos)
 
     def read_xy_position(self):
-        if self._state.updown_pos != 0:
-            raise HardwareError('Raise the lift to the top before moving the tray.')
-        return int(self._state.x_pos), int(self._state.y_pos)
+        self._require_lift_clearance()
+        return self.read_alignment_position()[:2]
+
+    def view_depth_limit(self):
+        from .tray_survey import SurveySettings
+        bottom = self._controller.sample_bottom
+        return (bottom if bottom < 0 else -5000) + SurveySettings().start_above
+
+    def lower_tube_to_view(self, depth_counts):
+        _check_view_depth(depth_counts, self.view_depth_limit())
+        if self._slot_geometry is None:
+            raise HardwareError('Load the XY tray positions first.')
+        try:
+            cup = self._slot_geometry.slot_from_xy_counts(*self.read_xy_position())
+        except ValueError as exc:
+            raise HardwareError('The tray is between cups. Move to a cup first.') from exc
+        if self._slot_geometry.is_empty(cup):
+            raise HardwareError(f'The tube cannot come down over hole {cup}.')
+        self._state.updown_pos = self._state.target_positions['Up/Down'] = depth_counts
+        x, y, z = self.read_alignment_position()
+        if self._slot_geometry.slot_from_xy_counts(x, y) != cup:
+            raise HardwareError(f'The tray moved away from cup {cup}. Raise the tube and check the tray.')
+        return z
 
     def move_xy_to(self, x, y, *, speed=None):
         self.read_xy_position()
@@ -1921,6 +1968,7 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
         return self.move_xy_to(x + dx, y + dy, speed=speed)
 
     def home_xy_to_center(self, *, empty_rod_confirmed=False) -> tuple[int, int]:
+        self._require_lift_clearance()
         if self._slot_geometry is not None:
             return self.move_xy_to(*self._slot_geometry.xy_home)
         self._state.x_pos = 0.0
@@ -1928,6 +1976,7 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
         return (int(self._state.x_pos), int(self._state.y_pos))
 
     def move_xy_to_corner(self) -> tuple[int, int]:
+        self._require_lift_clearance()
         self._state.x_pos = -3000.0
         self._state.y_pos = -2500.0
         return (int(self._state.x_pos), int(self._state.y_pos))
@@ -2568,6 +2617,93 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
     def reload_xy_positions(self, geometry):
         self._slot_geometry = geometry
 
+    def set_lift_observer(self, report):
+        """Share the motion worker's readings without polling the drive from another thread."""
+        def observe(axis, _time, position):
+            if axis == self._axes['Up/Down']:
+                report(position)
+        self._client.set_position_observer(observe if report else None)
+
+    def read_alignment_position(self):
+        """Read stopped X, Y and lift counts, including while sighting a cup."""
+        from rapidpy_common.motor_diagnostic_safety import POSITION_JITTER
+        self._require_connected()
+        if not self._require_slot_geometry().use_xy_table:
+            raise HardwareError('Alignment needs the XY table.')
+        with self._state_lock:
+            if self._operation_active:
+                raise HardwareError('Wait for the motors to stop.')
+            positions = {}
+            for name in (*self._changer_labels(), 'Up/Down'):
+                positions[name], velocity = self._client.read_registers(self._axes[name], (1, 7))
+                if velocity != 0:
+                    raise HardwareError('Wait for the motors to stop.')
+            z = positions['Up/Down']
+            if z >= 0 or self._client.check_internal_status(self._axes['Up/Down'], 4) == 1:
+                self._require_lift_clearance(positions)
+                # A shallow view can still be on the switch. Home again before moving XY.
+                if z > -POSITION_JITTER:
+                    z = 0
+            return positions['Changer (X)'], positions['Changer (Y)'], z
+
+    def view_depth_limit(self):
+        from .tray_survey import SurveySettings
+        return self._client.config.sample_bottom + SurveySettings().start_above
+
+    def lower_tube_to_view(self, depth_counts: int) -> int:
+        """Descend over a verified cup and hold at the first contact or the view height."""
+        from rapidpy_common.motor_diagnostic_safety import POSITION_JITTER
+        from .tray_survey import SurveySettings
+        self._require_slot_reference()
+        config, lift = self._client.config, self._axes['Up/Down']
+        if not self._slot_geometry.use_xy_table or not self._lift_counts_per_cm:
+            raise HardwareError('Check the XY table and lift scale.')
+        _check_view_depth(depth_counts, self.view_depth_limit())
+        pickup = round(config.pickup_torque_throttle * config.updown_torque_factor)
+        full = math.floor(config.updown_torque_factor)
+        if not 0 < pickup < full:
+            raise HardwareError('Check the pickup torque. It must be lower than the travel torque.')
+        names = (*self._changer_labels(), 'Up/Down')
+
+        def lower(observations):
+            self._require_slot_reference()
+            initial = self._observe_stopped(names, observations, 'before_view')
+            self._require_lift_clearance(initial)
+            try:
+                cup = self._slot_from_readbacks(initial)
+            except ValueError as exc:
+                raise HardwareError('The tray is between cups. Move to a cup first.') from exc
+            if self._slot_geometry.is_empty(cup):
+                raise HardwareError(f'The tube cannot come down over hole {cup}.')
+            if depth_counts == 0:
+                return initial['Up/Down']
+            if self._client.read_telemetry(lift).actual_torque is None:
+                raise HardwareError('The lift did not report its torque. The tube stayed up.')
+            try:
+                self._client.set_torques(lift, pickup, pickup, pickup, pickup)
+                touch = self._lower_to_contact(lift, depth_counts, SurveySettings().approach_cm_s, pickup, [])
+            finally:
+                # Hold the measured position before restoring torque. Never push through contact.
+                self._client.enable_driver(lift)
+                self._client.set_torques(lift, full, full, full, full)
+            final = self._observe_stopped(names, observations, 'after_view')
+            position = final['Up/Down']
+            observations.append(dict(cup=cup, touch=asdict(touch)))
+            try:
+                stopped_cup = self._slot_from_readbacks(final)
+            except ValueError:
+                stopped_cup = None
+            if stopped_cup != cup:
+                raise HardwareError(f'The tray moved away from cup {cup}. Raise the tube and check the tray.')
+            # The survey counts a stop near its target as arrival, even if the tube stopped short.
+            if touch.contact != 'limit' or position - depth_counts >= POSITION_JITTER:
+                mm = -10 * position / self._lift_counts_per_cm
+                raise HardwareError(f'The tube touched something {mm:.1f} mm below the top over cup {cup}. '
+                                    'Raise it and check the cup.')
+            return position
+
+        return self._run_changer_motion('lower_tube_to_view', dict(depth_counts=depth_counts), lower)
+
     def read_xy_position(self):
         """Read both stopped axes and prove clearance, including before alignment homing."""
         self._require_connected()
@@ -2850,6 +2986,7 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         from .tray_survey import LiftSample
         self._client._check_motion_cancel(lift)
         reading = self._client.read_telemetry(lift)
+        self._client._notify_position(lift, reading.actual_position)
         samples.append(LiftSample(reading.timestamp, reading.actual_position, reading.target_position,
                                   reading.velocity_1 or reading.velocity_2, reading.actual_torque,
                                   reading.position_error))

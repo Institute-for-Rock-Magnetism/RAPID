@@ -6,6 +6,7 @@ from typing import Callable
 
 from PySide6 import QtCore, QtWidgets
 
+from rapidpy_common.widgets import PathEdit
 from rapid_main.autocal import CalibrationService
 from rapid_main.calibration import (
     CalibrationResult,
@@ -160,7 +161,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
 
         self._baseline_context = QtWidgets.QLineEdit("operator-entry")
         self._baseline_operator = QtWidgets.QLineEdit()
-        self._baseline_artifact_dir = QtWidgets.QLineEdit(
+        self._baseline_artifact_dir = PathEdit(
             str(Path.home() / ".rapid" / "calibrations")
         )
         fl.addRow("Run context:", self._baseline_context)
@@ -181,7 +182,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._irm_force_zero = QtWidgets.QCheckBox("Force zero intercept")
         self._irm_context = QtWidgets.QLineEdit("operator-entry")
         self._irm_operator = QtWidgets.QLineEdit()
-        self._irm_artifact_dir = QtWidgets.QLineEdit(
+        self._irm_artifact_dir = PathEdit(
             str(Path.home() / ".rapid" / "calibrations")
         )
         irm_form.addRow("Point 1 field:", self._irm_field_1)
@@ -196,7 +197,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._run_irm_btn = QtWidgets.QPushButton("Record IRM Voltage Fit")
         self._run_irm_btn.clicked.connect(self._run_irm_voltage)
         irm_form.addRow("", self._run_irm_btn)
-        fl.addRow("", self._irm_box)
+        fl.addRow(self._irm_box)
 
         self._thermal_box = QtWidgets.QGroupBox("Thermal planning — manual/external treatment only")
         thermal_form = QtWidgets.QFormLayout(self._thermal_box)
@@ -218,7 +219,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._thermal_ramp_rate = self._spin(0.001, 500.0, 20.0, " C/min")
         self._thermal_context = QtWidgets.QLineEdit("operator-entry")
         self._thermal_operator = QtWidgets.QLineEdit()
-        self._thermal_artifact_dir = QtWidgets.QLineEdit(
+        self._thermal_artifact_dir = PathEdit(
             str(Path.home() / ".rapid" / "calibrations")
         )
         thermal_form.addRow("Routine name:", self._thermal_name)
@@ -244,7 +245,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._run_thermal_btn.setAccessibleName("Record and load manual-external thermal plan")
         self._run_thermal_btn.clicked.connect(self._run_thermal_routine)
         thermal_form.addRow("", self._run_thermal_btn)
-        fl.addRow("", self._thermal_box)
+        fl.addRow(self._thermal_box)
 
         self._rod_box = QtWidgets.QGroupBox("Bartington susceptibility standard")
         rod_form = self._rod_form = QtWidgets.QFormLayout(self._rod_box)
@@ -260,7 +261,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._rod_reference.setToolTip("Enter the standard's certified moment susceptibility in CGS units.")
         self._rod_drift_limit = QtWidgets.QLineEdit("1e-6")
         self._rod_threshold = self._spin(.01, 99.99, 10, " %")
-        self._rod_artifact_dir = QtWidgets.QLineEdit(str(self._registry.root.parent))
+        self._rod_artifact_dir = PathEdit(str(self._registry.root.parent))
         rod_form.addRow("Standard identity:", self._rod_standard)
         rod_form.addRow("Standard tray slot:", self._rod_tray_slot)
         rod_form.addRow("Standard height:", self._rod_height)

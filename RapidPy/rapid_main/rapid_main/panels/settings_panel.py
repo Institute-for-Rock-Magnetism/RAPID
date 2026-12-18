@@ -16,7 +16,7 @@ from rapid_main.bench_ports import apply_bench_ports, bench_port_changes, clear_
 from rapid_main.legacy_ini import import_vb6_ini
 from rapid_main.holder_model import HOLDER_MODELS
 from rapidpy_common.af_relay_widget import RelayWiringSummary
-from rapidpy_common.widgets import ContentComboBox
+from rapidpy_common.widgets import ContentComboBox, PathEdit
 
 
 def _sec_hdr(text: str) -> QtWidgets.QLabel:
@@ -76,9 +76,12 @@ class SettingsPanel(QtWidgets.QWidget):
         bottom.addWidget(backup_btn)
         bottom.addWidget(restore_btn)
         bottom.addStretch()
-        bottom.addWidget(cancel_btn)
-        bottom.addWidget(save_btn)
         root.addLayout(bottom)
+        actions = QtWidgets.QHBoxLayout()
+        actions.addStretch()
+        actions.addWidget(cancel_btn)
+        actions.addWidget(save_btn)
+        root.addLayout(actions)
 
     # ── General tab ───────────────────────────────────────────────────────────
     def _build_general_tab(self) -> QtWidgets.QWidget:
@@ -97,7 +100,7 @@ class SettingsPanel(QtWidgets.QWidget):
 
         def _path_row(label: str) -> QtWidgets.QLineEdit:
             rl = QtWidgets.QHBoxLayout()
-            edit = QtWidgets.QLineEdit()
+            edit = PathEdit()
             edit.setPlaceholderText("Browse or type path…")
             browse = QtWidgets.QPushButton("Browse…")
             browse.setFixedWidth(80)

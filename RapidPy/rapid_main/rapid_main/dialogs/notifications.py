@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6 import QtCore, QtWidgets
 
 from rapid_main.glass_theme import set_semantic_status
+from rapidpy_common.widgets import ContentComboBox
 from rapidpy_common.notify import (
     EmailSettings,
     NotificationSettings,
@@ -30,7 +31,6 @@ class NotificationsDialog(QtWidgets.QDialog):
         self.setWindowTitle("Email Notifications")
         self.setAccessibleName("Email notification settings")
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowContextHelpButtonHint)
-        self.setMinimumWidth(420)
         self._settings = settings
         self._settings_path = Path(settings_path)
         self._log_path = log_path
@@ -60,7 +60,7 @@ class NotificationsDialog(QtWidgets.QDialog):
         scroll.setObjectName("dialogScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setMinimumHeight(180)
         host = QtWidgets.QWidget()
         body = QtWidgets.QVBoxLayout(host)
         body.setContentsMargins(0, 0, 0, 0)
@@ -96,7 +96,7 @@ class NotificationsDialog(QtWidgets.QDialog):
         how = QtWidgets.QGroupBox("Sending")
         how_form = QtWidgets.QFormLayout(how)
         how_form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
-        self._method = QtWidgets.QComboBox()
+        self._method = ContentComboBox()
         self._method.addItem("SMTP server", "smtp")
         self._method.addItem("Classic Outlook on this PC (no password stored)", "outlook")
         self._method.currentIndexChanged.connect(self._update_method)
@@ -125,6 +125,7 @@ class NotificationsDialog(QtWidgets.QDialog):
         body.addWidget(how)
         body.addStretch(1)
         scroll.setWidget(host)
+        scroll.setMinimumWidth(host.minimumSizeHint().width() + scroll.verticalScrollBar().sizeHint().width())
         outer.addWidget(scroll, 1)
 
         actions = QtWidgets.QHBoxLayout()

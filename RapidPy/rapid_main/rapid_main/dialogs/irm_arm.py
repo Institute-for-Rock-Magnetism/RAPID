@@ -40,7 +40,7 @@ class IrmArmDialog(QtWidgets.QDialog):
         self.setObjectName("glassDialog")
         self.setWindowTitle("IRM / ARM Control")
         self.setAccessibleName("IRM and ARM field control")
-        self.setMinimumWidth(340)
+        self.setMinimumWidth(380)
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowContextHelpButtonHint)
         self._backend = backend or IrmArmNoCommBackend()
         self._manual_arm = manual_arm
@@ -58,7 +58,7 @@ class IrmArmDialog(QtWidgets.QDialog):
     def _build_ui(self) -> None:
         vl = QtWidgets.QVBoxLayout(self)
         vl.setContentsMargins(20, 16, 20, 16)
-        vl.setSpacing(12)
+        vl.setSpacing(8)
 
         hdr = QtWidgets.QLabel("IRM / ARM Control")
         hdr.setObjectName("dialogTitle")
@@ -161,7 +161,7 @@ class IrmArmDialog(QtWidgets.QDialog):
         vl.addWidget(self._status_lbl)
 
         # ── Control buttons ──────────────────────────────────────────────
-        ctrl_row = QtWidgets.QHBoxLayout()
+        ctrl_row = QtWidgets.QGridLayout()
         self._apply_btn = QtWidgets.QPushButton("Apply Field")
         self._apply_btn.setObjectName("accent")
         self._apply_btn.setAccessibleName("Apply configured IRM or ARM field")
@@ -184,11 +184,10 @@ class IrmArmDialog(QtWidgets.QDialog):
         self._apply_btn.setEnabled(connected and not self._recovery_only)
         self._reset_btn.setEnabled(connected)
 
-        ctrl_row.addWidget(self._apply_btn)
-        ctrl_row.addWidget(self._reset_btn)
-        ctrl_row.addWidget(self._cancel_btn)
-        ctrl_row.addStretch()
-        ctrl_row.addWidget(self._close_btn)
+        ctrl_row.addWidget(self._apply_btn, 0, 0)
+        ctrl_row.addWidget(self._reset_btn, 0, 1)
+        ctrl_row.addWidget(self._cancel_btn, 1, 0)
+        ctrl_row.addWidget(self._close_btn, 1, 1)
         vl.addLayout(ctrl_row)
 
     def _set_status(self, text: str, level: str) -> None:

@@ -4,8 +4,9 @@ import math
 import unittest
 from typing import cast
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from rapid_main.dialogs.dc_motors import DCMotorDialog
 from rapid_main.diagnostic_services import DCMotorNoCommBackend
@@ -242,6 +243,143 @@ class DCMotorDialogTelemetryTest(_TestAppMixin, unittest.TestCase):
             self.assertTrue(dialog._sample_tick)
         finally:
             self._close_dialog(dialog)
+
+    def test_bench_motor_choices_keep_command_and_telemetry_keys(self) -> None:
+        dialog = self._build_dialog()
+        self.addCleanup(self._close_dialog, dialog)
+        dialog._refresh_connection_state()
+        dialog.show()
+        QtWidgets.QApplication.processEvents()
+        self.assertTrue(dialog.port_edit.isVisible())
+        self.assertTrue(dialog.baud_combo.isVisible())
+        names = {
+            "Changer (X)": "X · tray left–right (Changer X)",
+            "Changer (Y)": "Y · tray front–back (Changer Y)",
+            "Up/Down": "Z · tube lift (Up/Down)",
+            "Turning": "Turning · sample rotation (Turning)",
+        }
+        for axis, name in names.items():
+            with self.subTest(axis=axis):
+                dialog.axis_combo.setCurrentText(name)
+                self.assertEqual(dialog._selected_axis(), axis)
+                self.assertEqual(dialog._telemetry_thread._axis, axis)
+                self.assertIn(name, dialog.move_btn.text())
+                self.assertIn(name, dialog._axis_summary.text())
+                self.assertIn(name, dialog._feedback_title.text())
+                self.assertEqual(dialog.home_top_btn.isVisible(), axis == "Up/Down")
+                self.assertEqual(dialog.depth_label.isVisible(), axis == "Up/Down")
+
+    @staticmethod
+    def _station_backend(*, xy: bool) -> DCMotorNoCommBackend:
+        backend = DCMotorNoCommBackend()
+        backend.use_xy_table = xy
+        keys = ("Changer (X)", "Turning", "Up/Down")
+        if xy:
+            keys += ("Changer (Y)",)
+        backend._axes = {key: SimpleNamespace(port=f"COM{i}", address=16)
+                         for i, key in enumerate(keys, 4)}
+        backend.wiring_summary = "; ".join(f"{key}: {motor.port} @{motor.address}"
+                                          for key, motor in backend._axes.items())
+        backend._station_baud = 57600
+        return backend
+
+    def test_chain_connect_preserves_lift_and_moves_in_counts(self) -> None:
+        backend = self._station_backend(xy=False)
+        backend._lift_counts_per_cm = 1200
+        dialog = DCMotorDialog(backend=backend)
+        self.addCleanup(self._close_dialog, dialog)
+        self.assertEqual(dialog.axis_combo.count(), 3)
+        self.assertEqual(dialog.axis_combo.findData("Changer (Y)"), -1)
+        dialog._select_axis("Up/Down")
+        self.assertFalse(dialog.home_top_btn.isEnabled())
+        with patch.object(dialog, "_start_command", side_effect=lambda label, action, **kwargs: action()):
+            with patch.object(backend, "connect", wraps=backend.connect) as connect:
+                dialog.connect_btn.click()
+                connect.assert_called_once_with("COM3", 57600)
+            dialog._command_succeeded("Connect", None)
+            dialog._refresh_connection_state()
+            self.assertEqual(dialog._selected_axis(), "Up/Down")
+            self.assertEqual(dialog.axis_combo.toolTip(), "COM6, address 16")
+            dialog.pos_spin.setValue(-360)
+            self.assertEqual(dialog.depth_label.text(), "3.00 mm below top")
+            with patch.object(backend, "move_motor") as move:
+                dialog.move_btn.click()
+                move.assert_called_once_with("Up/Down", target=-360, speed=1200, wait_for_stop=True)
+            with patch.object(backend, "home_to_top") as home:
+                dialog.home_top_btn.click()
+                home.assert_called_once_with()
+            with patch.object(backend, "spin_turning"):
+                dialog.spin_btn.click()
+                self.assertEqual(dialog._selected_axis(), "Turning")
+            with patch.object(backend, "read_hole"):
+                dialog.read_hole_btn.click()
+                self.assertEqual(dialog._selected_axis(), "Changer (X)")
+
+    def test_motor_controls_fit_split_and_tabbed_layouts(self) -> None:
+        from rapid_main.app import _apply_desktop_theme
+
+        app = QtWidgets.QApplication.instance()
+        # The theme changes the whole application, window guard included; later tests expect none of it.
+        had_guard = getattr(app, "_rapidpy_window_guard", None) is not None
+        self.addCleanup(app.setStyle, app.style().name())
+        self.addCleanup(app.setPalette, QtGui.QPalette(app.palette()))
+        self.addCleanup(app.setStyleSheet, app.styleSheet())
+        self.addCleanup(app.setFont, app.font())
+        _apply_desktop_theme(app)
+        if not had_guard:
+            guard = app._rapidpy_window_guard
+            self.addCleanup(setattr, app, "_rapidpy_window_guard", None)
+            self.addCleanup(app.removeEventFilter, guard)
+        backend = self._station_backend(xy=True)
+        backend.connect("COM3", 9600)
+        backend.status = lambda: f"Connected to {backend.wiring_summary}:57600. Home the XY station."
+        dialog = DCMotorDialog(backend=backend)
+        self.addCleanup(self._close_dialog, dialog)
+        self.assertEqual(dialog.size(), QtCore.QSize(1414, 828))
+        dialog._connected = True
+        dialog._refresh_connection_state()
+        self.assertNotIn("COM", dialog._status.text())
+        self.assertNotIn("57600", dialog._status.text())
+        self.assertIn("Home the XY station.", dialog._status.text())
+        dialog._select_axis("Up/Down")
+        dialog.pos_spin.setValue(-481)
+        self.assertEqual(dialog.axis_combo.toolTip(), "COM6, address 16")
+        self.assertEqual(dialog.depth_label.text(), "5.01 mm below top")
+        screen = _FakeScreen(QtCore.QRect(0, 0, 1920, 1080))
+        with patch.object(dialog, "screen", return_value=screen), patch(
+            "rapidpy_common.ui._screen_area_for_widget", return_value=screen.availableGeometry()
+        ):
+            dialog.show()
+            for width, height in ((1414, 828), dialog._MIN_WINDOW_SIZE, (1414, 828)):
+                dialog.resize(width, height)
+                app.processEvents()
+                app.processEvents()
+                panel = dialog._control_panel
+                self.assertEqual(dialog.size(), QtCore.QSize(width, height))
+                self.assertTrue(panel.isVisible())
+                if width == 1414:
+                    self.assertGreater(dialog._telemetry_panel.width(), panel.width())
+                else:
+                    self.assertIs(dialog._compact_tabs.currentWidget(), panel)
+                self.assertTrue(dialog.port_edit.isHidden())
+                self.assertTrue(dialog.baud_combo.isHidden())
+                self.assertTrue(dialog.home_top_btn.isVisible())
+                for key in backend.available_axes():
+                    dialog._select_axis(key)
+                    app.processEvents()
+                    app.processEvents()
+                    self.assertLessEqual(panel.widget().width(), panel.viewport().width())
+                    for kind in (QtWidgets.QPushButton, QtWidgets.QLabel):
+                        for widget in panel.findChildren(kind):
+                            if widget.isVisible():
+                                self.assertLessEqual(widget.sizeHint().width(), widget.width(), widget.text())
+                    self.assertLessEqual(dialog.axis_combo.sizeHint().width(), dialog.axis_combo.width())
+                dialog._select_axis("Up/Down")
+            left = panel.width()
+            dialog._splitter.setSizes([left + 100, 800])
+            dialog.resize(1450, 828)
+            app.processEvents()
+            self.assertGreater(panel.width(), left)
 
     def test_telemetry_panel_compacts_value_grid_when_area_is_narrow(self) -> None:
         dialog = self._build_dialog()

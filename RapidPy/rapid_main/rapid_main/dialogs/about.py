@@ -26,6 +26,7 @@ class AboutDialog(QtWidgets.QDialog):
         self.setMinimumWidth(340)
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowContextHelpButtonHint)
         self._build_ui()
+        self.resize(360, 480)
 
     def _build_ui(self) -> None:
         vl = QtWidgets.QVBoxLayout(self)
@@ -91,7 +92,12 @@ class AboutDialog(QtWidgets.QDialog):
         desc.setObjectName("guidanceText")
         desc.setAccessibleName("RAPID application description")
         bl.addWidget(desc)
-        vl.addWidget(body)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(body)
+        scroll.setMinimumHeight(200)
+        vl.addWidget(scroll)
 
         # ── Buttons ────────────────────────────────────────────────────────
         btn_row = QtWidgets.QHBoxLayout()

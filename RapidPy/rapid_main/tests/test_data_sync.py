@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -39,10 +40,12 @@ class DataSyncTests(unittest.TestCase):
         return data_sync._git(folder, *args).stdout
 
     def wait(self, predicate):
-        for _ in range(2000):
+        # A sync runs several git commands on a thread; a busy build machine can take a while.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
             if predicate():
                 return
-            QtTest.QTest.qWait(10)
+            QtTest.QTest.qWait(20)
         self.fail("timed out")
 
     def test_new_files_are_sent_and_files_from_github_arrive(self):

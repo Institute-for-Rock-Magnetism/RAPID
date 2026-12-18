@@ -426,6 +426,32 @@ fails, the reason stays on the screen, and RAPID emails it when notifications ar
 VB6 also set the ARM bias to zero and discharged the IRM at this point. RAPID doesn't
 touch the IRM or ARM when it starts. Homing at startup has run on simulated hardware only.
 
+## Align the XY tray by hand
+
+**Diagnostics → XY Tray Alignment…** is VB6's XY cup-position grid (Settings, XY tab). Use it to
+centre the pickup tube over cups that aren't centred.
+
+1. With the glass tube empty, its vacuum off and nothing in the way, open the window. RAPID asks
+   you to confirm that before the first move. The lift must be at the top; **Raise the lift**
+   does that.
+2. Select a cup in the table or on the tray map, and click **Move To Cup** (or double-click the
+   cup on the map). The map marks the stage's position with a crosshair and changed cups in
+   amber. Open **Webcam** to watch the tube over the cup.
+3. Nudge the tray with **−X**, **+X**, **−Y** and **+Y**. **Counts** sets the step (25 counts is
+   about 0.3 mm). As in VB6, +X lowers the X count.
+4. When the tube is centred, click **Set Cup**. It copies the X and Y readings into that cup's
+   row. You can also type a value: double-click X or Y. To move the rest of the row, or every
+   cup, by the same amount, tick the box before you change the cup.
+5. **Test All Cups** visits the cups you list and waits at each one. **Stop After This Cup**
+   and **Stop Now** stop it.
+6. **Save** shows every change and asks before saving. **Revert** drops unsaved changes.
+
+The column **Survey ΔX, ΔY** shows where the tray stopped at each cup in the latest tray survey,
+compared with its saved position. Moves stay within the saved tray, plus about 1.3 mm at the
+edges. Each save is kept in `calibration/xy_alignment/<YYYY-MM>/` under the data folder, with
+every cup's position before and after. In No-Comm the window runs on a simulated tray and saves
+under `SIMULATED`.
+
 ## Send the data folder to GitHub
 
 **File → Data Sync…** keeps the data folder in step with its GitHub repository. Tick
@@ -443,7 +469,9 @@ GitHub. The schedule is stored in that repository on this PC. Everything in the 
 sent, so list anything that should stay on the PC in its `.gitignore`.
 
 At the IRM station the folder is `C:\Users\Berkeley_QDM\RAPID_data` and the private
-repository is `Institute-for-Rock-Magnetism/RAPID_data`. Tray surveys go in `tray_surveys`.
+repository is `Institute-for-Rock-Magnetism/RAPID_data`. Tray surveys go in
+`calibration/tray_survey/<YYYY-MM>/tray-survey-<YYYYMMDD-HHMMSS>/` under the data folder.
+No-Comm practice uses the same path under `SIMULATED`.
 
 ## Load samples and start the changer
 

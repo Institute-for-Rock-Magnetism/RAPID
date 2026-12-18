@@ -28,7 +28,7 @@ def _parser() -> argparse.ArgumentParser:
         "--tool", choices=HELPER_MODULES,
         help="launch a bundled instrument or review tool in its own process",
     )
-    parser.add_argument("--open", choices=("tray_survey",), help="open this tool after sign-in")
+    parser.add_argument("--open", choices=("tray_survey", "xy_alignment"), help="open this tool after sign-in")
     parser.add_argument(
         "--check-startup",
         action="store_true",

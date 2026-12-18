@@ -53,8 +53,9 @@ simulated hardware only.
 **Raise Lift to Top** next. The first cup is measured again at the end; a difference there is drift in
 the lift's zero, not the tray. The calibration isn't changed.
 
-Each survey saves its own folder under `tray_surveys` in the data folder, written cup by cup so a
-stopped survey keeps what it measured:
+Each survey saves its results in
+`calibration/tray_survey/<YYYY-MM>/tray-survey-<YYYYMMDD-HHMMSS>/` under the data folder.
+RAPID saves each cup as it goes, so a stopped survey keeps what it measured.
 
 | File | Contents |
 |---|---|

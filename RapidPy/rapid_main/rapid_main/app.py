@@ -100,6 +100,7 @@ from .dialogs import (
     VacuumDialog,
     WebcamDialog,
 )
+from .dialogs.xy_alignment import XYAlignmentDialog
 from .panels import (
     DashboardPanel,
     CalibrationCenterPanel,
@@ -3059,6 +3060,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._diagnostics_menu = dm
         dm.addAction("DC &Motors",    self._launch_dc_motors)
         dm.addAction("&Tray Survey…", self._launch_tray_survey)
+        dm.addAction("XY Tray Alignment…", self._launch_xy_alignment)
         dm.addAction("&SQUID Comm",   self._launch_squid)
         dm.addAction("&Vacuum",       self._launch_vacuum)
         self._usb234_test_action = dm.addAction("USB-234 Output Test…", self._launch_usb234_test)
@@ -3449,6 +3451,23 @@ class MainWindow(QtWidgets.QMainWindow):
             "tray_survey_panel",
             lambda owner: TraySurveyDialog(owner, backend=self._dc_motor_backend, config=self.config,
                                            blocked=self._calibration_admission_reason()),
+            modal=False,
+        )
+
+    def _launch_xy_alignment(self) -> None:
+        if self._has_active_automation():
+            self.set_status("Wait for the active run to finish before aligning the tray.")
+            return
+        if not self.config.general.nocomm and getattr(self, "_signed_in_operator", None) != self.config.general.operator:
+            self.set_status("Sign in before aligning the tray.")
+            return
+        self._run_owned_dialog(
+            "changer",
+            "xy_alignment_panel",
+            lambda owner: XYAlignmentDialog(owner, backend=self._dc_motor_backend, config=self.config,
+                                            blocked=self._calibration_admission_reason(),
+                                            busy=self._has_active_automation, webcam=self._launch_webcam,
+                                            presenter=self._instrument_panel.presenter),
             modal=False,
         )
 
@@ -4769,6 +4788,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._nocomm_btn.setChecked(bool(dialog.nocomm))
             self._nocomm_btn.blockSignals(False)
             self._on_nocomm_toggled(bool(dialog.nocomm))
+        self._signed_in_operator = dialog.operator_name
         self.set_status(f"Operator changed to {dialog.operator_name}.")
         self.log_event(f"Operator session changed to {dialog.operator_name}.")
         return True
@@ -5164,6 +5184,7 @@ class MainWindow(QtWidgets.QMainWindow):
         launchers = {
             "dc_motors": self._launch_dc_motors,
             "tray_survey": self._launch_tray_survey,
+            "xy_alignment": lambda: self._launch_xy_alignment(),
             "vacuum": self._launch_vacuum,
             "squid": self._launch_squid,
             "irm": self._launch_irm,

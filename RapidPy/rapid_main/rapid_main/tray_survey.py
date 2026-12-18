@@ -9,11 +9,16 @@ import csv
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
+import logging
 import math
 import os
 from pathlib import Path
 import random
-from statistics import median
+from statistics import median, pstdev
+
+from rapid_main import calibration_archive
+
+logger = logging.getLogger(__name__)
 
 RETREAT = 600          # Counts raised between touches, enough travel to read the free torque again.
 LIMIT_TOLERANCE = 150  # RAPID's lift tolerance: a lift this close to its target has arrived.
@@ -236,9 +241,7 @@ class SurveyFiles:
     def __init__(self, folder, details):
         started = datetime.now(timezone.utc)
         self.details = dict(schema='rapidpy.tray_survey.v1', started_at=started.isoformat(), **details)
-        name = 'tray-survey-' + started.astimezone().strftime('%Y%m%d-%H%M%S')
-        self.folder = Path(folder) / 'tray_surveys' / name
-        self.folder.mkdir(parents=True)
+        self.folder = calibration_archive.new_run_folder(folder, 'tray_survey', started)
         self._append('cups.csv', ['cup', 'x_counts', 'y_counts', 'x_readback', 'y_readback', 'floor_counts',
                                   'floor_mm_below_top', 'repeat_counts', 'contact', 'lift_top_counts'])
         self._append('touches.csv', ['measured_at', 'cup', 'touch', 'floor_counts', 'contact',
@@ -247,6 +250,8 @@ class SurveyFiles:
                                         'position_error', 'velocity_register', 'torque_register'])
         self._measured = []
         self._write('running', None, '')
+        logger.info('Tray survey started: operator=%s cups=%s folder=%s simulated=%s',
+                    details.get('operator', ''), details.get('cups'), self.folder, details.get('simulated', False))
 
     def _append(self, name, *rows):
         with (self.folder / name).open('a', encoding='utf-8', newline='') as handle:
@@ -264,15 +269,17 @@ class SurveyFiles:
 
     def add(self, reading, xy, counts_per_cm):
         counts = reading.counts
+        depth = '' if counts is None else f'{-counts / counts_per_cm * 10:.3f}'
+        contact = '/'.join(touch.contact for touch in reading.touches)
         self._append('touches.csv', *([touch.time, reading.cup, number, touch.position, touch.contact,
                                        '' if touch.torque is None else touch.torque,
                                        '' if touch.free_torque is None else f'{touch.free_torque:.0f}']
                                       for number, touch in enumerate(reading.touches, 1)))
         self._append('cups.csv', [reading.cup, *xy, *(reading.xy or ('', '')), '' if counts is None else f'{counts:.1f}',
-                                  '' if counts is None else f'{-counts / counts_per_cm * 10:.3f}',
-                                  '' if counts is None else reading.repeat,
-                                  '/'.join(touch.contact for touch in reading.touches),
+                                  depth, '' if counts is None else reading.repeat, contact,
                                   '' if reading.top_counts is None else reading.top_counts])
+        logger.info('Tray survey cup %s: floor=%s mm below top repeat=%s counts contact=%s',
+                    reading.cup, depth or 'not found', reading.repeat, contact)
 
     def trace(self, cup, traces):
         self._measured.append(cup)
@@ -283,7 +290,141 @@ class SurveyFiles:
             self._append('lift_trace.csv', *rows)
 
     def finish(self, status, summary, error=''):
-        self._write(status, summary, error)
+        if error:
+            logger.warning('Tray survey: %s', error)
+        try:
+            self._write(status, summary, error)
+        except OSError as exc:
+            logger.warning('Could not save the tray survey summary: %s', exc)
+            raise
+        logger.info('Tray survey ended: status=%s summary=%s folder=%s', status, summary, self.folder)
+
+
+@dataclass(frozen=True)
+class CupFloor:
+    """The first pass over a cup, in the units shown on the map and plot."""
+    cup: int
+    depth: float | None
+    repeat: int | None
+    contact: str
+    dx: int | None
+    dy: int | None
+    touches: tuple[int, ...]
+
+    @classmethod
+    def from_reading(cls, reading, target, mm):
+        x, y = reading.xy or (None, None)
+        return cls(reading.cup, -reading.counts * mm if reading.found else None, reading.repeat,
+                   '/'.join(t.contact for t in reading.touches),
+                   None if x is None else x - target[0], None if y is None else y - target[1],
+                   tuple(t.position for t in reading.touches))
+
+
+def _number(value):
+    try:
+        number = float(value)
+        if math.isfinite(number) and abs(number) < 1e12:
+            return number
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _integer(value):
+    number = _number(value)
+    return int(number) if number is not None and number.is_integer() else None
+
+
+def _survey_rows(path):
+    """Keep complete rows even if the station stopped halfway through a write."""
+    try:
+        with path.open(encoding='utf-8-sig', errors='replace', newline='') as handle:
+            for row in csv.DictReader(handle):
+                cup = _integer(row.get('cup'))
+                if cup in range(1, 101) and cup != 46 and None not in row.values():
+                    yield cup, row
+    except (OSError, csv.Error) as exc:
+        logger.warning('Could not read %s: %s', path, exc)
+
+
+def _offset(row, axis):
+    target = _integer(row.get(axis + '_counts'))
+    actual = _integer(row.get(axis + '_readback'))
+    if target is not None and actual is not None:
+        return actual - target
+    return None
+
+
+def saved_floors(folder, *, include_touches=True):
+    touches = {}
+    if include_touches:
+        for cup, row in _survey_rows(folder / 'touches.csv'):
+            number = _integer(row.get('touch'))
+            if number == 1 and cup in touches:
+                break  # The final pass checks drift. It isn't part of the first cup's floor.
+            values = touches.setdefault(cup, [])
+            counts = _integer(row.get('floor_counts'))
+            if number == len(values) + 1 and counts is not None:
+                values.append(counts)
+    floors = {}
+    for cup, row in _survey_rows(folder / 'cups.csv'):
+        if cup not in floors:
+            floors[cup] = CupFloor(cup, _number(row.get('floor_mm_below_top')),
+                                   _integer(row.get('repeat_counts')), row.get('contact', ''),
+                                   _offset(row, 'x'), _offset(row, 'y'), tuple(touches.get(cup, ())))
+    return floors
+
+
+@dataclass(frozen=True)
+class SavedSurvey:
+    folder: Path
+    date: str
+    operator: str
+    practice: bool
+    found: int | None
+    asked: int | None
+    median_mm: float | None
+    sd_mm: float | None
+    status: str
+
+
+def read_survey(folder, practice=False):
+    """Read the summary first. Only unfinished or damaged summaries need the cup file."""
+    try:
+        data = json.loads((folder / 'survey.json').read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError, RecursionError) as exc:
+        logger.warning('Could not read survey in %s: %s', folder, exc)
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    date = folder.name.removeprefix('tray-survey-')
+    try:
+        date = datetime.strptime(date[:15], '%Y%m%d-%H%M%S').strftime('%Y-%m-%d %H:%M:%S')
+    except ValueError:
+        pass
+    summary = data.get('summary')
+    if not isinstance(summary, dict):
+        summary = {}
+    found = _integer(summary.get('count'))
+    middle = _number(summary.get('median_counts'))
+    sd = _number(summary.get('sd_counts'))
+    scale = _number(data.get('counts_per_cm'))
+    middle = -middle * 10 / scale if scale and scale >= 1 and middle is not None else None
+    sd = sd * 10 / scale if scale and scale >= 1 and sd is not None else None
+    if middle is None or sd is None or found is None:
+        floors = saved_floors(folder, include_touches=False)
+        depths = [floor.depth for floor in floors.values() if floor.depth is not None]
+        if found is None and (floors or (folder / 'cups.csv').is_file()):
+            found = len(depths)
+        if depths and middle is None:
+            middle = median(depths)
+        if depths and sd is None:
+            sd = pstdev(depths)
+    cups = data.get('cups')
+    status = data.get('status')
+    return SavedSurvey(folder, date, str(data.get('operator') or ''), practice or data.get('simulated') is True,
+                       found, len(cups) if isinstance(cups, list) else None, middle, sd,
+                       status if status in ('complete', 'stopped', 'failed', 'running') else 'unknown')
 
 
 class SimulatedTray:

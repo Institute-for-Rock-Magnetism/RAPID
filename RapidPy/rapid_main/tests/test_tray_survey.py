@@ -350,9 +350,15 @@ class SurveyWindowTests(unittest.TestCase):
             self.wait(lambda: dialog._thread is None)
         ask.assert_not_called()
         self.assertEqual(len(dialog.map.heights), 99)
+        self.assertNotIn(46, dialog.plot.heights)
         self.assertEqual(dialog.table.rowCount(), 100)
         self.assertTrue(dialog.status.text().startswith('Simulated'))
         self.assertTrue(dialog.summary.text().startswith('Simulated'))
+        self.assertEqual(dialog.history.rowCount(), 1)
+        self.assertEqual(dialog.history.item(0, 2).text(), '99 / 99')
+        self.assertEqual(dialog.history.item(0, 5).text(), 'complete')
+        self.assertIn('Practice', dialog.history.item(0, 1).text())
+        self.assertTrue(dialog._files.folder.is_relative_to(Path(self.config.general.data_dir) / 'SIMULATED'))
         dialog.grab()
 
     def test_closing_mid_survey_stops_first_and_offers_nothing_unsafe(self):

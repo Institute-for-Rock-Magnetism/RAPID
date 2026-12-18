@@ -1712,13 +1712,25 @@ class DCMotorBackend(Protocol):
     def goto_hole(self, *, hole: float) -> float:
         ...
 
+    def read_xy_position(self) -> tuple[int, int]:
+        ...
+
+    def move_xy_to(self, x: int, y: int) -> tuple[int, int]:
+        ...
+
+    def jog_xy(self, dx: int, dy: int, *, speed: int | None = None) -> tuple[int, int]:
+        ...
+
+    def reload_xy_positions(self, geometry) -> None:
+        ...
+
     def read_hole(self, axis: str) -> float:
         ...
 
     def home_to_top(self) -> None:
         ...
 
-    def home_xy_to_center(self) -> tuple[int, int]:
+    def home_xy_to_center(self, *, empty_rod_confirmed: bool = False) -> tuple[int, int]:
         ...
 
     def move_xy_to_corner(self) -> tuple[int, int]:
@@ -1741,6 +1753,22 @@ class DCMotorBackend(Protocol):
         ...
 
 
+XY_JOG_MAX = 5000  # VB6 MoveCounts
+
+
+def check_xy_target(geometry, controller, x, y):
+    """Bound alignment to the saved tray and home, allowing one landing tolerance at the edges."""
+    if not geometry.use_xy_table or not geometry.xy_positions:
+        raise HardwareError('Load the XY tray positions first.')
+    margin = int(geometry.xy_reach())
+    for index, (name, value) in enumerate(zip('XY', (x, y))):
+        counts = [p[index + 1] for p in geometry.xy_positions] + [geometry.xy_home[index]]
+        low = max(min(counts) - margin, controller.xy_neg_homing_distance, -2**31)
+        high = min(max(counts) + margin, controller.xy_pos_homing_distance, 2**31 - 1)
+        if type(value) is not int or not low <= value <= high:
+            raise HardwareError(f'{name} must be a whole number from {low} to {high} counts.')
+
+
 @dataclass
 class _DCMotorSimulationState:
     port: str = ""
@@ -1761,6 +1789,8 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
     def __init__(self, *, port: str = "COM3", baud: int = 9600) -> None:
         super().__init__(simulated=True)
         self._state = _DCMotorSimulationState(port=port, baud=int(baud))
+        self._slot_geometry = None
+        self._controller = MotorControllerConfig()
         self._state.target_positions = {
             "Changer (X)": 0,
             "Turning": 0,
@@ -1831,6 +1861,9 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
         return (int(self._state.turning_pos), final, True)
 
     def goto_hole(self, *, hole: float) -> float:
+        if self._slot_geometry is not None:
+            self.move_xy_to(*self._slot_geometry.xy_target(hole))
+            return float(hole)
         try:
             hole_value = float(hole)
         except (TypeError, ValueError) as exc:
@@ -1843,6 +1876,8 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
         self._require_axis(axis)
         if axis != "Changer (X)":
             raise ValueError(f"Reading hole is only supported on Changer (X), got '{axis}'.")
+        if self._slot_geometry is not None:
+            return float(self._slot_geometry.slot_from_xy_counts(*self.read_xy_position()))
         return convert_position_to_hole(
             int(self._state.x_pos),
             slot_min=1,
@@ -1854,7 +1889,40 @@ class DCMotorNoCommBackend(_BaseBackend, DCMotorBackend):
         self._state.updown_pos = 0.0
         self._state.last_status = "Homed to top (sim)"
 
-    def home_xy_to_center(self) -> tuple[int, int]:
+    def connect_for_survey(self):
+        self.connect(self._state.port, self._state.baud)
+
+    def finish_tray_survey(self):
+        self.disconnect()
+
+    def reload_xy_positions(self, geometry, controller=None):
+        self._slot_geometry = geometry
+        if controller is not None:
+            self._controller = controller
+
+    def read_xy_position(self):
+        if self._state.updown_pos != 0:
+            raise HardwareError('Raise the lift to the top before moving the tray.')
+        return int(self._state.x_pos), int(self._state.y_pos)
+
+    def move_xy_to(self, x, y, *, speed=None):
+        self.read_xy_position()
+        if self._slot_geometry is not None:
+            check_xy_target(self._slot_geometry, self._controller, x, y)
+        speed = min(speed or self._controller.changer_speed, self._controller.changer_speed)
+        for axis, target in (('Changer (X)', x), ('Changer (Y)', y)):
+            self.move_motor(axis, target=target, speed=speed)
+        return self.read_xy_position()
+
+    def jog_xy(self, dx, dy, *, speed=None):
+        if any(type(v) is not int or abs(v) > XY_JOG_MAX for v in (dx, dy)):
+            raise HardwareError(f'Jog by at most {XY_JOG_MAX} counts.')
+        x, y = self.read_xy_position()
+        return self.move_xy_to(x + dx, y + dy, speed=speed)
+
+    def home_xy_to_center(self, *, empty_rod_confirmed=False) -> tuple[int, int]:
+        if self._slot_geometry is not None:
+            return self.move_xy_to(*self._slot_geometry.xy_home)
         self._state.x_pos = 0.0
         self._state.y_pos = 0.0
         return (int(self._state.x_pos), int(self._state.y_pos))
@@ -2496,6 +2564,80 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
             return tuple(stopped[name] for name in names[:2])
 
         return self._run_changer_motion('move_xy_to_corner', {}, move)
+
+    def reload_xy_positions(self, geometry):
+        self._slot_geometry = geometry
+
+    def read_xy_position(self):
+        """Read both stopped axes and prove clearance, including before alignment homing."""
+        self._require_connected()
+        if not self._require_slot_geometry().use_xy_table:
+            raise HardwareError('Alignment needs the XY table.')
+        with self._state_lock:
+            if self._operation_active:
+                raise HardwareError('Wait for the motors to stop.')
+            labels = self._changer_labels()
+            # _observe_stopped sends stop commands. This is a read-only check.
+            positions = {}
+            for name in (*labels, 'Up/Down'):
+                positions[name], velocity = self._client.read_registers(self._axes[name], (1, 7))
+                if velocity != 0:
+                    raise HardwareError('Wait for the motors to stop.')
+            self._require_lift_clearance(positions)
+            return tuple(positions[name] for name in labels)
+
+    def move_xy_to(self, x, y):
+        return self._move_xy(x, y, relative=False, speed=self._client.config.changer_speed)
+
+    def jog_xy(self, dx, dy, *, speed=None):
+        if any(type(v) is not int or abs(v) > XY_JOG_MAX for v in (dx, dy)):
+            raise HardwareError(f'Jog by at most {XY_JOG_MAX} counts.')
+        if speed is None:
+            speed = self._client.config.changer_speed
+        return self._move_xy(dx, dy, relative=True, speed=speed)
+
+    def _move_xy(self, x, y, *, relative, speed):
+        self._require_slot_reference()
+        geometry, controller = self._slot_geometry, self._client.config
+        if not geometry.use_xy_table or any(type(v) is not int for v in (x, y, speed)) or speed <= 0:
+            raise HardwareError('Check the XY table, counts and speed.')
+        speed = min(speed, controller.changer_speed)
+        if not relative:
+            check_xy_target(geometry, controller, x, y)
+        labels = self._changer_labels()
+        names = (*labels, 'Up/Down')
+        sent = []
+
+        def move(observations):
+            self._require_slot_reference()
+            initial = self._observe_stopped(names, observations, 'before_move')
+            self._require_lift_clearance(initial)
+            targets = {name: initial[name] + value if relative else value
+                       for name, value in zip(labels, (x, y))}
+            check_xy_target(geometry, controller, *targets.values())
+            self._observe_xy_limits(observations, 'before_move_limits')
+            observations.append(dict(phase='command_targets', counts=targets))
+            moving = [name for name in labels if targets[name] != initial[name]]
+            sent.append(True)
+            for name in moving:
+                result = self._client.move_motor(self._axes[name], targets[name], speed, wait_for_stop=False)
+                self._require_move_success(f'move {name}', result)
+            for name in moving:
+                self._client.wait_for_motor_stop(self._axes[name])
+            final = self._observe_stopped(names, observations, 'after_move')
+            self._require_lift_clearance(final)
+            self._observe_xy_limits(observations, 'after_move_limits')
+            if any(abs(final[name] - targets[name]) > geometry.xy_reach() for name in labels):
+                raise HardwareError('The tray stopped too far from the requested position.')
+            return tuple(final[name] for name in labels)
+
+        try:
+            return self._run_changer_motion('jog_xy' if relative else 'move_xy_to',
+                                            dict(x=x, y=y, speed=speed), move)
+        except Exception:
+            if sent:  # A refused target moved nothing, so the reference still holds.
+                self._reference_connection_id = None
+            raise
 
     def _run_sample_lift(self, action, parameters, command, *, pickup=False):
         if self._station_baud is None:

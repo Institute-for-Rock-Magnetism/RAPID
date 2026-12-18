@@ -2,18 +2,25 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import logging
 from pathlib import Path
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from rapid_main.calibration_archive import run_folders
 from rapid_main.diagnostic_services import DCMotorBackendAdapter
 from rapid_main.dialogs.dc_motors import MotorCommandWorker
 from rapid_main.glass_theme import TOKENS
 from rapid_main.tray_survey import (
-    SimulatedTray, SurveyFiles, SurveySettings, TraySurvey, format_cups, parse_cups, summarize, trial_cups,
+    CupFloor, SimulatedTray, SurveyFiles, SurveySettings, TraySurvey, format_cups, parse_cups,
+    read_survey, saved_floors, summarize, trial_cups,
 )
+from rapidpy_common.glass import style_glass_plot
+from rapidpy_common.plots import pg
 from rapidpy_common.sample_tray import tray_logical_position
+
+logger = logging.getLogger(__name__)
 
 LOW, LEVEL, HIGH = QtGui.QColor('#257de0'), QtGui.QColor('#efefef'), QtGui.QColor('#d93a3a')
 
@@ -25,38 +32,61 @@ def blend(value):
                           zip(LEVEL.getRgb()[:3], end.getRgb()[:3])))
 
 
-class HeightView(QtWidgets.QWidget):
-    """Shared data and hover text for the tray map and the cup-by-cup plot."""
+def cup_note(floor, middle):
+    lines = [f'Cup {floor.cup}']
+    if floor.depth is None:
+        lines.append('Floor not found.' if 'limit' in floor.contact else 'No floor reading.')
+    else:
+        lines.append(f'{floor.depth:.3f} mm below top')
+        if middle is not None:
+            difference = round(middle - floor.depth, 3)
+            lines.append(f'{difference:+.3f} mm from median (+ higher)' if difference else 'At the median')
+    if floor.touches:
+        lines.append('Touches (counts)  ' + ', '.join(map(str, floor.touches)))
+    if floor.repeat is not None:
+        lines.append(f'Spread between touches  {floor.repeat} count{"s" if floor.repeat != 1 else ""}')
+    if floor.contact:
+        lines.append(f'Contact  {floor.contact}')
+    offsets = [f'{axis} {value:+d}' for axis, value in (('X', floor.dx), ('Y', floor.dy)) if value is not None]
+    if offsets:
+        lines.append('From target (counts)  ' + ', '.join(offsets))
+    return '\n'.join(lines)
 
-    def __init__(self, parent=None):
+
+class TrayMap(QtWidgets.QWidget):
+    """The tray in the layout XYZ Control uses, each cup coloured by its floor height."""
+    selected = QtCore.Signal(int)
+
+    def __init__(self, cups, parent=None):
         super().__init__(parent)
+        self.cups = cups
         self.heights, self.notes, self.scale_mm, self.current = {}, {}, .2, None
         self.setMouseTracking(True)
+        self.setMinimumSize(400, 400)
+        self.setAccessibleName('Tray map of cup floor heights')
 
     def show_heights(self, heights, notes, scale_mm, current=None):
         self.heights, self.notes, self.scale_mm, self.current = heights, notes, scale_mm, current
         self.update()
 
-    def points(self):
-        return {}
+    def _cup_at(self, pos):
+        points, step = self._layout()
+        for cup, point in points.items():
+            if cup in self.notes and QtCore.QLineF(point, pos).length() <= step * .45:
+                return cup
+        return None
 
     def mouseMoveEvent(self, event):
-        near = min(self.points().items(), default=None,
-                   key=lambda item: QtCore.QLineF(item[1], event.position()).length())
-        if near and near[0] in self.notes and QtCore.QLineF(near[1], event.position()).length() < 22:
-            QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), self.notes[near[0]], self)
+        cup = self._cup_at(event.position())
+        if cup is not None:
+            QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), self.notes[cup], self)
         else:
             QtWidgets.QToolTip.hideText()
 
-
-class TrayMap(HeightView):
-    """The tray in the layout XYZ Control uses, each cup coloured by its floor height."""
-
-    def __init__(self, cups, parent=None):
-        super().__init__(parent)
-        self.cups = cups
-        self.setMinimumSize(400, 400)
-        self.setAccessibleName('Tray map of cup floor heights')
+    def mousePressEvent(self, event):
+        cup = self._cup_at(event.position())
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and cup is not None:
+            self.selected.emit(cup)
 
     def _layout(self):
         width, height = self.width() - 12, self.height() - 52
@@ -88,7 +118,7 @@ class TrayMap(HeightView):
                 painter.drawEllipse(point, radius, radius)
                 dark = measured and colour.lightness() < 150
                 painter.setPen(QtGui.QColor('#ffffff' if dark else TOKENS.ink if measured else TOKENS.muted))
-                text = str(cup) if cup in self.cups else 'hole' if cup == 46 else '–'
+                text = str(cup) if cup in self.cups or measured else 'hole' if cup == 46 else '–'
                 if cup in self.notes and not measured:
                     text = f'{cup}?'
                 painter.drawText(QtCore.QRectF(point.x() - radius, point.y() - radius, 2 * radius, 2 * radius),
@@ -109,48 +139,97 @@ class TrayMap(HeightView):
                                  QtCore.Qt.AlignmentFlag.AlignCenter, text)
 
 
-class CupPlot(HeightView):
-    """Floor height against cup number."""
+class _CupViewBox(pg.ViewBox):
+    def mouseDragEvent(self, event, axis=None):
+        if event.button() != QtCore.Qt.MouseButton.RightButton or axis is not None:
+            return super().mouseDragEvent(event, axis)
+        event.accept()
+        start = event.buttonDownPos()
+        if event.isFinish():
+            self.rbScaleBox.hide()
+            rect = QtCore.QRectF(start, event.pos()).normalized()
+            if rect.width() > 2 and rect.height() > 2:
+                self.showAxRect(self.childGroup.mapRectFromParent(rect), padding=0)
+        else:
+            self.updateScaleBox(start, event.pos())
+
+
+class CupPlot(pg.PlotWidget):
+    """Show depth increasing downwards, or height above the median increasing upwards."""
+    selected = QtCore.Signal(int)
 
     def __init__(self, parent=None):
-        super().__init__(parent)
+        item = pg.PlotItem(viewBox=_CupViewBox())
+        line = pg.InfiniteLine(angle=0, pen=pg.mkPen(TOKENS.muted, width=1))
+        spots = pg.ScatterPlotItem(size=9, hoverable=True, hoverSize=14,
+                                   hoverPen=pg.mkPen(TOKENS.maroon, width=2),
+                                   tip=lambda x, y, data: self.notes[data])
+        item.addItem(line)
+        item.addItem(spots)
+        super().__init__(parent, plotItem=item)
+        self.line, self.spots = line, spots
         self.setMinimumHeight(170)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName('Cup floor height by cup number')
+        self.viewport().setAccessibleName(self.accessibleName())
+        self.setAccessibleDescription('Use left and right arrows to select a cup. Press Home to fit.')
+        self.setMenuEnabled(False)
+        self.getViewBox().setMouseMode(pg.ViewBox.PanMode)
+        self.getViewBox().sigRangeChangedManually.connect(self._manual)
+        self.spots.sigClicked.connect(self._clicked)
+        self.heights, self.notes, self.scale_mm, self.current = {}, {}, .2, None
+        self.middle = None
+        self.set_difference(False)
 
-    def _frame(self):
-        return QtCore.QRectF(52, 24, max(10, self.width() - 64), max(10, self.height() - 60))
+    def _clicked(self, _item, points, _event):
+        self.selected.emit(points[0].data())
 
-    def points(self):
-        frame = self._frame()
-        return {cup: QtCore.QPointF(frame.left() + cup / 101 * frame.width(),
-                                    frame.center().y() - height / (1.15 * self.scale_mm) * frame.height() / 2)
-                for cup, height in self.heights.items()}
+    def keyPressEvent(self, event):
+        key = QtCore.Qt.Key
+        if event.key() == key.Key_Home:
+            self.fit()
+        elif event.key() in (key.Key_Left, key.Key_Right) and self.heights:
+            cups = sorted(self.heights, reverse=event.key() == key.Key_Left)
+            index = cups.index(self.current) + 1 if self.current in cups else 0
+            cup = cups[index % len(cups)]
+            self.selected.emit(cup)
+            QtWidgets.QToolTip.showText(self.mapToGlobal(self.rect().center()), self.notes[cup], self)
+        else:
+            super().keyPressEvent(event)
 
-    def paintEvent(self, _event):
-        frame = self._frame()
-        with QtGui.QPainter(self) as painter:
-            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            font = painter.font()
-            font.setPixelSize(11)
-            painter.setFont(font)
-            align = QtCore.Qt.AlignmentFlag
-            painter.setPen(QtGui.QColor(TOKENS.muted))
-            painter.drawText(QtCore.QRectF(0, 0, self.width(), 18), align.AlignLeft, 'Height from the median, mm')
-            painter.drawText(QtCore.QRectF(frame.left(), frame.bottom() + 18, frame.width(), 16), align.AlignCenter, 'Cup')
-            for value in (-self.scale_mm, 0, self.scale_mm):
-                y = frame.center().y() - value / (1.15 * self.scale_mm) * frame.height() / 2
-                painter.setPen(QtGui.QPen(QtGui.QColor('#b8adb0' if value == 0 else '#e2dcde'), 1))
-                painter.drawLine(QtCore.QPointF(frame.left(), y), QtCore.QPointF(frame.right(), y))
-                painter.setPen(QtGui.QColor(TOKENS.muted))
-                painter.drawText(QtCore.QRectF(0, y - 8, frame.left() - 6, 16),
-                                 align.AlignRight | align.AlignVCenter, f'{value:+.2f}' if value else '0')
-            for cup in (1, 20, 40, 60, 80, 100):
-                x = frame.left() + cup / 101 * frame.width()
-                painter.drawText(QtCore.QRectF(x - 20, frame.bottom() + 3, 40, 15), align.AlignCenter, str(cup))
-            painter.setPen(QtGui.QPen(QtGui.QColor('#ffffff'), 1))
-            for cup, point in self.points().items():
-                painter.setBrush(QtGui.QColor(TOKENS.maroon))
-                painter.drawEllipse(point, 4, 4)
+    def _manual(self):
+        self.auto_fit = False
+
+    def fit(self):
+        self.auto_fit = True
+        center = 0 if self.difference else self.middle or 0
+        radius = self.scale_mm * 1.15
+        self.setRange(xRange=(-1, 102), yRange=(center - radius, center + radius), padding=0)
+
+    def set_difference(self, difference):
+        self.difference = difference
+        self.getViewBox().invertY(not difference)
+        label = 'Height from median (mm)' if difference else 'Floor (mm below top)'
+        style_glass_plot(self, x_label='Cup', y_label=label)
+        self.auto_fit = True
+        self.show_heights(self.heights, self.notes, self.scale_mm, self.current, self.middle)
+
+    def show_heights(self, heights, notes, scale_mm, current, middle):
+        self.heights, self.notes, self.scale_mm, self.current = heights, notes, scale_mm, current
+        self.middle = middle
+        self.line.setVisible(middle is not None)
+        self.line.setValue(0 if self.difference else middle or 0)
+        self.spots.setData([dict(pos=(cup, height if self.difference else middle - height),
+                                 brush=blend(height / scale_mm), data=cup)
+                            for cup, height in heights.items()])
+        self.select(current)
+        if self.auto_fit:
+            self.fit()
+
+    def select(self, cup):
+        self.current = cup
+        normal, selected = pg.mkPen(TOKENS.muted), pg.mkPen(TOKENS.ink, width=3)
+        self.spots.setPen([selected if number == cup else normal for number in self.heights])
 
 
 class TraySurveyDialog(QtWidgets.QDialog):
@@ -161,6 +240,8 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.setWindowTitle('Tray Survey')
         self.resize(1080, 720)
         self._backend, self._config = backend, config
+        self._root = Path(config.general.data_dir or Path.home() / 'RAPID_data').expanduser()
+        self._selected = self._viewing = None
         self._survey = self._worker = self._thread = self._files = None
         self._close_when_done = False
         self._hardware = isinstance(backend, DCMotorBackendAdapter)
@@ -181,6 +262,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.measured.connect(self._add_reading)
         self._readings, self._started = [], 0.
         self._set_running(False)
+        self._refresh_history()
         self._say(self._problem or ('No-Comm mode: results are simulated and nothing moves.' if not self._hardware
                                     else 'Start with five cups, then survey the whole tray.'))
 
@@ -198,6 +280,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.trial_button = QtWidgets.QPushButton('Try Five Cups')
         self.all_button = QtWidgets.QPushButton('All Cups')
         self.depth_spin = QtWidgets.QDoubleSpinBox()
+        self.depth_spin.setAccessibleName('Search below pickup height')
         self.depth_spin.setRange(2., min(10., 10000 / self._counts_per_cm))
         self.depth_spin.setSingleStep(.5)
         self.depth_spin.setValue(5.)
@@ -219,7 +302,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.stop_button = QtWidgets.QPushButton('Stop Now')
         self.stop_button.setToolTip('Stops the motors where they are. Use Raise Lift to Top afterwards.')
         self.raise_button = QtWidgets.QPushButton('Raise Lift to Top')
-        self.folder_button = QtWidgets.QPushButton('Open Results Folder')
+        self.folder_button = QtWidgets.QPushButton('Open folder')
         for button, action in ((self.start_button, self._start), (self.after_button, self._stop_after),
                                (self.stop_button, self._stop), (self.raise_button, self._raise_lift),
                                (self.folder_button, self._open_folder)):
@@ -230,6 +313,10 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.viewing = QtWidgets.QLabel()
+        self.viewing.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.viewing.hide()
+        layout.addWidget(self.viewing)
 
         body = QtWidgets.QHBoxLayout()
         layout.addLayout(body, 1)
@@ -242,28 +329,138 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.summary.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         side.addWidget(self.summary)
         self.plot = CupPlot()
+        self.map.selected.connect(self._select)
+        self.plot.selected.connect(self._select)
+        tools = QtWidgets.QHBoxLayout()
+        self.difference = QtWidgets.QCheckBox('Difference from median (mm)')
+        self.difference.setAccessibleName('Show difference from median in millimetres')
+        self.difference.toggled.connect(self.plot.set_difference)
+        self.fit_button = QtWidgets.QPushButton('Fit')
+        self.fit_button.setAccessibleName('Fit all cups in the chart')
+        self.fit_button.setAutoDefault(False)
+        self.fit_button.clicked.connect(self.plot.fit)
+        tools.addWidget(self.difference)
+        tools.addStretch(1)
+        tools.addWidget(self.fit_button)
+        side.addLayout(tools)
         side.addWidget(self.plot, 2)
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setAccessibleName('Tray survey results')
         self.table = QtWidgets.QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(['Cup', 'Floor, counts', 'From median, mm', 'Repeat, counts', 'Found by'])
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-        side.addWidget(self.table, 3)
+        self.tabs.addTab(self.table, 'Current survey')
+        self.history = QtWidgets.QTableWidget(0, 6)
+        self.history.setAccessibleName('Saved tray surveys')
+        self.history.setHorizontalHeaderLabels(['Date and time', 'Operator', 'Found / asked',
+                                                'Median (mm)', 'SD (mm)', 'Status'])
+        self.history.horizontalHeaderItem(3).setToolTip('Median floor in mm below top')
+        self.history.verticalHeader().hide()
+        self.history.verticalHeader().setDefaultSectionSize(48)
+        self.history.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        self.history.horizontalHeader().setStretchLastSection(True)
+        self.history.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.history.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+        self.history.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tabs.addTab(self.history, 'History')
+        self.tabs.currentChanged.connect(self._change_view)
+        self.history.currentCellChanged.connect(self._show_history)
+        self._history_timer = QtCore.QTimer(self)
+        self._history_timer.timeout.connect(self._load_history)
+        side.addWidget(self.tabs, 3)
+
+    def _refresh_history(self):
+        self._history_timer.stop()
+        self.history.setRowCount(0)
+        self._saved = []
+        runs = [(folder, practice) for practice, root in ((False, self._root), (True, self._root / 'SIMULATED'))
+                for folder in run_folders(root, 'tray_survey')]
+        self._pending = sorted(runs, key=lambda run: run[0].name)
+        self._load_history()
+
+    def _load_history(self):
+        # Yield to the event loop between small batches, including on a slow data drive.
+        for _ in range(min(4, len(self._pending))):
+            survey = read_survey(*self._pending.pop())
+            self._saved.append(survey)
+            row = self.history.rowCount()
+            self.history.insertRow(row)
+            values = [survey.date.replace(' ', '\n'), (survey.operator or '–') + ('\nPractice' if survey.practice else ''),
+                      f'{survey.found if survey.found is not None else "–"} / {survey.asked or "–"}',
+                      f'{survey.median_mm:.3f}' if survey.median_mm is not None else '–',
+                      f'{survey.sd_mm:.3f}' if survey.sd_mm is not None else '–', survey.status]
+            for column, value in enumerate(values):
+                item = QtWidgets.QTableWidgetItem(value)
+                item.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+                self.history.setItem(row, column, item)
+        if self._pending:
+            self._history_timer.start(1)
+        else:
+            self._history_timer.stop()
+
+    def _change_view(self, index):
+        self.status.setVisible(not index)
+        self.viewing.setVisible(bool(index))
+        self._selected = None
+        self.plot.auto_fit = True
+        if index:
+            if self.history.currentRow() < 0 and self._saved:
+                self.history.setCurrentCell(0, 0)
+            else:
+                self._show_history()
+        else:
+            self._viewing = None
+            self._redraw()
+        self._set_running(False)
+
+    def _show_history(self):
+        if not self.tabs.currentIndex():
+            return
+        row = self.history.currentRow()
+        self._selected = None
+        self.plot.auto_fit = True
+        if row < 0:
+            self._viewing = None
+            self.viewing.setText('No saved surveys.')
+            self.summary.clear()
+            self._show_floors({}, None)
+            return
+        self._viewing = survey = self._saved[row]
+        self.viewing.setText(f'Viewing {survey.date}{" · Practice" if survey.practice else ""} · Read only')
+        floors = saved_floors(survey.folder)
+        self._show_floors(floors, survey.median_mm)
+        lines = []
+        if survey.median_mm is not None:
+            spread = f' SD {survey.sd_mm:.3f} mm.' if survey.sd_mm is not None else ''
+            lines.append(f'Median floor {survey.median_mm:.3f} mm below top.{spread}')
+        else:
+            lines.append('No floor depths saved.')
+        if not floors or (survey.found is not None and len(self.plot.heights) < survey.found):
+            lines.append('Some cup readings are missing.')
+        for kind, label in (('limit', 'Tray not found'), ('stall', 'Stopped without a clear torque rise')):
+            cups = [cup for cup, floor in floors.items() if kind in floor.contact]
+            if cups:
+                lines.append(f'{label}: {format_cups(sorted(cups))}.')
+        self.summary.setText('\n'.join(lines))
+        self.folder_button.setEnabled(True)
 
     def _say(self, text):
         self.status.setText(text)
 
     def _set_running(self, running):
-        ready = not running and not self._problem
+        self.tabs.setTabEnabled(1, not running)
+        ready = not running and not self._problem and self.tabs.currentIndex() == 0
         for widget in (self.start_button, self.cups_edit, self.trial_button, self.all_button, self.depth_spin):
             widget.setEnabled(ready)
         self.after_button.setEnabled(running and self._survey is not None)
         self.stop_button.setEnabled(running)
         self.raise_button.setEnabled(ready and self._hardware)
-        self.folder_button.setEnabled(self._files is not None)
+        self.folder_button.setEnabled(self._viewing is not None if self.tabs.currentIndex() else self._files is not None)
 
     def _start(self):
-        if self._thread is not None:
+        if self._thread is not None or self.tabs.currentIndex():
             return
         try:
             cups = parse_cups(self.cups_edit.text(), self._positions)
@@ -288,7 +485,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
         station = _Station(self._backend) if self._hardware else SimulatedTray(
             self._positions, self._config.motion.sample_bottom or -5000)
         motion = self._config.motion
-        folder = Path(self._config.general.data_dir or Path.home() / 'RAPID_data').expanduser()
+        folder = self._root
         if not self._hardware:
             folder /= 'SIMULATED'  # practice stays out of the survey archive
         try:
@@ -296,12 +493,15 @@ class TraySurveyDialog(QtWidgets.QDialog):
                 settings=asdict(settings), counts_per_cm=self._counts_per_cm,
                 sample_bottom=motion.sample_bottom, sample_top=motion.sample_top))
         except OSError as exc:
+            logger.warning('Could not create the tray survey folder: %s', exc)
             self._say(f'The results folder could not be created. {exc}')
             return
         self._readings, self._cups, self._started = [], cups, time.monotonic()
         self._survey = survey = TraySurvey(station, self._positions, cups, settings, self._files,
             counts_per_cm=self._counts_per_cm, pause=None if self._hardware else lambda: time.sleep(.02))
         self.table.setRowCount(0)
+        self._selected = None
+        self.plot.auto_fit = True
         self._redraw()
 
         def run():
@@ -326,7 +526,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
         return worker
 
     def _raise_lift(self):
-        if self._thread is not None:
+        if self._thread is not None or self.tabs.currentIndex():
             return
         self._survey = None
         station = _Station(self._backend)
@@ -360,15 +560,9 @@ class TraySurveyDialog(QtWidgets.QDialog):
             first.setdefault(reading.cup, reading)
         mm = 10 / self._counts_per_cm
         middle = summary.median_counts if summary else 0
-        heights = {cup: (reading.counts - middle) * mm for cup, reading in first.items() if reading.found}
-        notes = {}
-        for cup, reading in first.items():
-            notes[cup] = (f'Cup {cup}: {reading.counts:,.0f} counts, {heights[cup]:+.2f} mm\nTouches agree within '
-                          f'{reading.repeat} counts' if reading.found else f'Cup {cup}: the tray was not found')
-        scale = max([.2] + [abs(value) for value in heights.values()])
+        floors = {cup: CupFloor.from_reading(reading, self._positions[cup], mm) for cup, reading in first.items()}
         current = self._readings[-1].cup if self._readings and self._thread is not None else None
-        self.map.show_heights(heights, notes, scale, current)
-        self.plot.show_heights(heights, notes, scale, current)
+        self._show_floors(floors, -middle * mm if summary else None, current)
         for row in range(self.table.rowCount(), len(self._readings)):
             self.table.insertRow(row)
         found_by = {'torque': 'torque', 'stall': 'stopped, no torque rise', 'limit': 'not found'}
@@ -385,6 +579,20 @@ class TraySurveyDialog(QtWidgets.QDialog):
         if self._readings:
             self.table.scrollToBottom()
         self.summary.setText(self._describe(summary, mm) if self._readings else 'No cups measured yet.')
+
+    def _show_floors(self, floors, middle, current=None):
+        heights = {cup: middle - floor.depth for cup, floor in floors.items()
+                   if floor.depth is not None and middle is not None}
+        notes = {cup: cup_note(floor, middle) for cup, floor in floors.items()}
+        scale = max([.2] + [abs(value) for value in heights.values()])
+        current = self._selected or current
+        self.map.show_heights(heights, notes, scale, current)
+        self.plot.show_heights(heights, notes, scale, current, middle)
+
+    def _select(self, cup):
+        self._selected = self.map.current = cup
+        self.map.update()
+        self.plot.select(cup)
 
     def _describe(self, summary, mm):
         prefix = '' if self._hardware else 'Simulated. '
@@ -434,12 +642,15 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self._thread = self._worker = None
         self._set_running(False)
         self._redraw()
+        if self._survey is not None:
+            self._refresh_history()
         if self._close_when_done:
             self.close()
 
     def _open_folder(self):
-        if self._files is not None:
-            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(self._files.folder)))
+        result = self._viewing if self.tabs.currentIndex() else self._files
+        if result is not None:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(result.folder)))
 
     def closeEvent(self, event):
         if self._thread is not None:

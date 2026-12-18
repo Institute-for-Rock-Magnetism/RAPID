@@ -157,6 +157,7 @@ def import_vb6_ini(config: AppConfig, path: str | Path) -> LegacyIniImportReport
 
     # SteppingMotor section: lift positions used by the measurement block.
     motor_section = "SteppingMotor"
+    previous_bottom = config.motion.sample_bottom
     for key, field_name in (
         ("ZeroPos", "zero_pos"),
         ("MeasPos", "meas_pos"),
@@ -177,6 +178,11 @@ def import_vb6_ini(config: AppConfig, path: str | Path) -> LegacyIniImportReport
                 ),
             )
             mark_mapped(motor_section, key, f"motion.{field_name}")
+
+    if config.motion.sample_bottom_source and config.motion.sample_bottom != previous_bottom:
+        warnings.insert(0, f"SampleBottom changed from the tray survey value of {previous_bottom} counts "
+                           f"to {config.motion.sample_bottom} counts from the INI.")
+        config.motion.sample_bottom_source = {}
 
     raw = _value(parser, motor_section, "SCoilPos")
     if raw is not None:

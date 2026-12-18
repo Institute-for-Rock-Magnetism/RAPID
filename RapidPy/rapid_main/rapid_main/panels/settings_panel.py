@@ -545,6 +545,10 @@ class SettingsPanel(QtWidgets.QWidget):
         self._motor_station_summary = QtWidgets.QLabel()
         self._motor_station_summary.setWordWrap(True)
         fl.addRow("Station calibration:", self._motor_station_summary)
+        self._lift_positions = QtWidgets.QLabel()
+        self._lift_positions.setWordWrap(True)
+        self._lift_positions.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        fl.addRow("Lift positions:", self._lift_positions)
 
         fl.addRow(_sec_hdr("Stage Speeds"))
 
@@ -848,6 +852,19 @@ class SettingsPanel(QtWidgets.QWidget):
             self._motor_station_summary.setText("\n".join(summary))
         else:
             self._motor_station_summary.setText("No native station calibration imported.")
+        motion = cfg.motion
+        positions = f"SampleTop {motion.sample_top} counts · SampleBottom {motion.sample_bottom} counts"
+        source = motion.sample_bottom_source
+        if isinstance(source, dict) and source and source.get("counts", motion.sample_bottom) == motion.sample_bottom:
+            stamp = str(source.get("survey", "")).removeprefix("tray-survey-")[:8]
+            try:
+                day = date.fromisoformat(stamp).isoformat()
+            except ValueError:
+                day = str(source.get("set_at", ""))[:10]
+            method = str(source.get("method", "")).replace(" sigma", "σ")
+            cups = len(source.get("cups_used", []))
+            positions += f"\nfrom tray survey {day}, {method}, {cups} cup{'s' if cups != 1 else ''}"
+        self._lift_positions.setText(positions)
         self._ch_home_x.setValue(ch.home_x)
         self._ch_home_y.setValue(ch.home_y)
         self._ch_home_z.setValue(ch.home_z)

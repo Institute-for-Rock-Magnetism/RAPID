@@ -51,6 +51,33 @@ class ConfigBackupTests(unittest.TestCase):
         self.assertEqual(restored.motion.zero_pos, -1200)
         self.assertEqual(restored.susceptibility.port, "COM7")
 
+    def test_changer_shows_survey_until_ini_changes_the_bottom(self):
+        panel = SettingsPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.config = AppConfig()
+        motion = panel.config.motion
+        motion.sample_top, motion.sample_bottom = -2000, -4950
+        motion.sample_bottom_source = dict(counts=-4950, survey="tray-survey-20261218-094252",
+                                           method="2 sigma", cups_used=list(range(1, 98)))
+        panel.load_from_config(panel.config)
+        self.assertIn("SampleTop -2000 counts · SampleBottom -4950 counts", panel._lift_positions.text())
+        self.assertIn("from tray survey 2026-12-18, 2σ, 97 cups", panel._lift_positions.text())
+        with tempfile.TemporaryDirectory() as temporary:
+            ini = Path(temporary) / "station.ini"
+            with (patch.dict(os.environ, RAPID_CONFIG=str(ini.with_suffix(".json"))),
+                  patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(ini), "")),
+                  patch.object(QtWidgets.QMessageBox, "information") as summary):
+                ini.write_text("[SteppingMotor]\nSampleBottom=-4950\n", encoding="utf-8")
+                panel._import_vb6_ini()
+                self.assertEqual(panel.config.motion.sample_bottom_source, motion.sample_bottom_source)
+                self.assertNotIn("SampleBottom changed", summary.call_args.args[2])
+                ini.write_text("[SteppingMotor]\nSampleBottom=-5000\n", encoding="utf-8")
+                panel._import_vb6_ini()
+                self.assertIn("SampleBottom changed from the tray survey value of -4950 counts to -5000 counts",
+                              summary.call_args.args[2])
+                self.assertEqual(AppConfig.load().motion.sample_bottom_source, {})
+                self.assertNotIn("from tray survey", panel._lift_positions.text())
+
     def test_holder_combo_round_trips_without_resetting_thresholds(self):
         config = AppConfig()
         config.squid.holder_drift_factor = 1.25

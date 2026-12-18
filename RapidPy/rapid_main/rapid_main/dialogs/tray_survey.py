@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import datetime, timezone
+import json
 import logging
 from pathlib import Path
+from statistics import median
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -14,7 +17,7 @@ from rapid_main.dialogs.dc_motors import MotorCommandWorker
 from rapid_main.glass_theme import TOKENS
 from rapid_main.tray_survey import (
     CupFloor, SimulatedTray, SurveyFiles, SurveySettings, TraySurvey, format_cups, parse_cups,
-    read_survey, saved_floors, summarize, trial_cups,
+    read_survey, saved_floors, summarize, tray_bottom, trial_cups,
 )
 from rapidpy_common.glass import style_glass_plot
 from rapidpy_common.plots import pg
@@ -60,12 +63,14 @@ class TrayMap(QtWidgets.QWidget):
     def __init__(self, cups, parent=None):
         super().__init__(parent)
         self.cups = cups
+        self.excluded = ()
         self.heights, self.notes, self.scale_mm, self.current = {}, {}, .2, None
         self.setMouseTracking(True)
         self.setMinimumSize(400, 400)
         self.setAccessibleName('Tray map of cup floor heights')
 
-    def show_heights(self, heights, notes, scale_mm, current=None):
+    def show_heights(self, heights, notes, scale_mm, current=None, excluded=()):
+        self.excluded = excluded
         self.heights, self.notes, self.scale_mm, self.current = heights, notes, scale_mm, current
         self.update()
 
@@ -109,7 +114,7 @@ class TrayMap(QtWidgets.QWidget):
             radius = step * .42
             for cup, point in points.items():
                 height = self.heights.get(cup)
-                measured = height is not None
+                measured = height is not None and cup not in self.excluded
                 colour = blend(height / self.scale_mm) if measured else QtGui.QColor(0, 0, 0, 0)
                 painter.setBrush(colour)
                 dash = QtCore.Qt.PenStyle.SolidLine if cup in self.cups else QtCore.Qt.PenStyle.DotLine
@@ -119,7 +124,7 @@ class TrayMap(QtWidgets.QWidget):
                 dark = measured and colour.lightness() < 150
                 painter.setPen(QtGui.QColor('#ffffff' if dark else TOKENS.ink if measured else TOKENS.muted))
                 text = str(cup) if cup in self.cups or measured else 'hole' if cup == 46 else '–'
-                if cup in self.notes and not measured:
+                if cup in self.notes and height is None:
                     text = f'{cup}?'
                 painter.drawText(QtCore.QRectF(point.x() - radius, point.y() - radius, 2 * radius, 2 * radius),
                                  QtCore.Qt.AlignmentFlag.AlignCenter, text)
@@ -157,14 +162,21 @@ class _CupViewBox(pg.ViewBox):
 class CupPlot(pg.PlotWidget):
     """Show depth increasing downwards, or height above the median increasing upwards."""
     selected = QtCore.Signal(int)
+    toggled = QtCore.Signal(int)
 
     def __init__(self, parent=None):
         item = pg.PlotItem(viewBox=_CupViewBox())
         line = pg.InfiniteLine(angle=0, pen=pg.mkPen(TOKENS.muted, width=1))
+        self.mean_line = pg.InfiniteLine(angle=0, pen=pg.mkPen(TOKENS.maroon, width=2))
+        self.band = pg.LinearRegionItem(orientation='horizontal', movable=False,
+                                        brush=(37, 125, 224, 26), pen=(37, 125, 224, 110))
+        self.band.setZValue(-1)
         spots = pg.ScatterPlotItem(size=9, hoverable=True, hoverSize=14,
                                    hoverPen=pg.mkPen(TOKENS.maroon, width=2),
                                    tip=lambda x, y, data: self.notes[data])
+        item.addItem(self.band)
         item.addItem(line)
+        item.addItem(self.mean_line)
         item.addItem(spots)
         super().__init__(parent, plotItem=item)
         self.line, self.spots = line, spots
@@ -179,10 +191,12 @@ class CupPlot(pg.PlotWidget):
         self.spots.sigClicked.connect(self._clicked)
         self.heights, self.notes, self.scale_mm, self.current = {}, {}, .2, None
         self.middle = None
+        self.bottom, self.mm = tray_bottom({}), 1.
         self.set_difference(False)
 
-    def _clicked(self, _item, points, _event):
-        self.selected.emit(points[0].data())
+    def _clicked(self, _item, points, event):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self.toggled.emit(points[0].data())
 
     def keyPressEvent(self, event):
         key = QtCore.Qt.Key
@@ -212,15 +226,27 @@ class CupPlot(pg.PlotWidget):
         label = 'Height from median (mm)' if difference else 'Floor (mm below top)'
         style_glass_plot(self, x_label='Cup', y_label=label)
         self.auto_fit = True
-        self.show_heights(self.heights, self.notes, self.scale_mm, self.current, self.middle)
+        self.show_heights(self.heights, self.notes, self.scale_mm, self.current, self.middle, self.bottom, self.mm)
 
-    def show_heights(self, heights, notes, scale_mm, current, middle):
+    def show_heights(self, heights, notes, scale_mm, current, middle, bottom, mm):
         self.heights, self.notes, self.scale_mm, self.current = heights, notes, scale_mm, current
+        self.bottom, self.mm = bottom, mm
         self.middle = middle
         self.line.setVisible(middle is not None)
         self.line.setValue(0 if self.difference else middle or 0)
+
+        def ordinate(counts):
+            return middle + counts * mm if self.difference else -counts * mm
+
+        self.mean_line.setVisible(middle is not None and bottom.mean_counts is not None)
+        self.band.setVisible(middle is not None and bottom.band_counts is not None)
+        if middle is not None and bottom.mean_counts is not None:
+            self.mean_line.setValue(ordinate(bottom.mean_counts))
+        if middle is not None and bottom.band_counts is not None:
+            self.band.setRegion(sorted(map(ordinate, bottom.band_counts)))
         self.spots.setData([dict(pos=(cup, height if self.difference else middle - height),
-                                 brush=blend(height / scale_mm), data=cup)
+                                 brush=pg.mkBrush(None) if cup in bottom.cups_excluded else blend(height / scale_mm),
+                                 data=cup)
                             for cup, height in heights.items()])
         self.select(current)
         if self.auto_fit:
@@ -240,6 +266,11 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.setWindowTitle('Tray Survey')
         self.resize(1080, 720)
         self._backend, self._config = backend, config
+        self._owner = parent
+        self._busy = getattr(parent, '_instrument_busy', None)
+        self._toggled = set()
+        self._floors, self._middle, self._current = {}, None, None
+        self._bottom = tray_bottom({})
         self._root = Path(config.general.data_dir or Path.home() / 'RAPID_data').expanduser()
         self._selected = self._viewing = None
         self._survey = self._worker = self._thread = self._files = None
@@ -262,6 +293,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.measured.connect(self._add_reading)
         self._readings, self._started = [], 0.
         self._set_running(False)
+        self._reset_bottom()
         self._refresh_history()
         self._say(self._problem or ('No-Comm mode: results are simulated and nothing moves.' if not self._hardware
                                     else 'Start with five cups, then survey the whole tray.'))
@@ -330,7 +362,8 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.summary.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         side.addWidget(self.summary)
         self.plot = CupPlot()
-        self.map.selected.connect(self._select)
+        self.map.selected.connect(self._toggle_cup)
+        self.plot.toggled.connect(self._toggle_cup)
         self.plot.selected.connect(self._select)
         tools = QtWidgets.QHBoxLayout()
         self.difference = QtWidgets.QCheckBox('Difference from median (mm)')
@@ -345,6 +378,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
         tools.addWidget(self.fit_button)
         side.addLayout(tools)
         side.addWidget(self.plot, 2)
+        self._build_bottom(side)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setAccessibleName('Tray survey results')
         self.table = QtWidgets.QTableWidget(0, 5)
@@ -373,6 +407,38 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self._history_timer = QtCore.QTimer(self)
         self._history_timer.timeout.connect(self._load_history)
         side.addWidget(self.tabs, 3)
+
+    def _build_bottom(self, side):
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel('Tray bottom'))
+        self.sigma = QtWidgets.QDoubleSpinBox()
+        self.sigma.setAccessibleName('Tray bottom filter')
+        self.sigma.setRange(.5, 5.)
+        self.sigma.setDecimals(1)
+        self.sigma.setSingleStep(.1)
+        self.sigma.setSuffix(' σ')
+        self.sigma.setValue(2.)
+        self.sigma.setToolTip('The blue band uses all found cups. The dark red line is the mean of the kept cups.')
+        self.sigma.valueChanged.connect(self._reset_bottom)
+        self.reset_bottom = QtWidgets.QPushButton('Reset')
+        self.reset_bottom.setAutoDefault(False)
+        self.reset_bottom.clicked.connect(self._reset_bottom)
+        self.set_bottom_button = QtWidgets.QPushButton('Set as tray bottom…')
+        self.set_bottom_button.setAutoDefault(False)
+        self.set_bottom_button.clicked.connect(self._set_bottom)
+        for widget in (self.sigma, self.reset_bottom, self.set_bottom_button):
+            widget.setMinimumWidth(widget.sizeHint().width())
+        row.addWidget(self.sigma)
+        row.addWidget(self.reset_bottom)
+        row.addStretch(1)
+        side.addLayout(row)
+        self.bottom_summary = QtWidgets.QLabel()
+        self.bottom_summary.setWordWrap(True)
+        side.addWidget(self.bottom_summary)
+        side.addWidget(self.set_bottom_button)  # its own line, so it is never squeezed
+        self._bottom_timer = QtCore.QTimer(self)
+        self._bottom_timer.timeout.connect(self._check_bottom)
+        self._bottom_timer.start(500)
 
     def _refresh_history(self):
         self._history_timer.stop()
@@ -404,6 +470,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
             self._history_timer.stop()
 
     def _change_view(self, index):
+        self._toggled.clear()
         self.status.setVisible(not index)
         self.viewing.setVisible(bool(index))
         self._selected = None
@@ -416,11 +483,12 @@ class TraySurveyDialog(QtWidgets.QDialog):
         else:
             self._viewing = None
             self._redraw()
-        self._set_running(False)
+        self._set_running(self._running)
 
     def _show_history(self):
         if not self.tabs.currentIndex():
             return
+        self._toggled.clear()
         row = self.history.currentRow()
         self._selected = None
         self.plot.auto_fit = True
@@ -431,8 +499,8 @@ class TraySurveyDialog(QtWidgets.QDialog):
             self._show_floors({}, None)
             return
         self._viewing = survey = self._saved[row]
-        self.viewing.setText(f'Viewing {survey.date}{" · Practice" if survey.practice else ""} · Read only')
-        floors = saved_floors(survey.folder)
+        self.viewing.setText(f'Viewing {survey.date}{" · Practice" if survey.practice else ""}')
+        floors = saved_floors(survey.folder, counts_per_cm=survey.counts_per_cm or self._counts_per_cm)
         self._show_floors(floors, survey.median_mm)
         lines = []
         if survey.median_mm is not None:
@@ -453,6 +521,8 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.status.setText(text)
 
     def _set_running(self, running):
+        self._running = running
+        self._check_bottom()
         self.tabs.setTabEnabled(1, not running)
         ready = not running and not self._problem and self.tabs.currentIndex() == 0
         for widget in (self.start_button, self.cups_edit, self.trial_button, self.all_button, self.depth_spin):
@@ -500,6 +570,7 @@ class TraySurveyDialog(QtWidgets.QDialog):
             self._say(f'The results folder could not be created. {exc}')
             return
         self._readings, self._cups, self._started = [], cups, time.monotonic()
+        self._toggled.clear()
         self._survey = survey = TraySurvey(station, self._positions, cups, settings, self._files,
             counts_per_cm=self._counts_per_cm, pause=None if self._hardware else lambda: time.sleep(.02))
         self.table.setRowCount(0)
@@ -584,13 +655,141 @@ class TraySurveyDialog(QtWidgets.QDialog):
         self.summary.setText(self._describe(summary, mm) if self._readings else 'No cups measured yet.')
 
     def _show_floors(self, floors, middle, current=None):
+        if middle is None:
+            depths = [floor.depth for floor in floors.values() if floor.depth is not None]
+            middle = median(depths) if depths else None
+        self._floors, self._middle, self._current = floors, middle, current
+        self._refresh_bottom()
+
+    def _toggle_cup(self, cup):
+        self._select(cup)
+        if cup in self._bottom.cups_used or cup in self._bottom.cups_excluded:
+            self._toggled.symmetric_difference_update({cup})
+            self._refresh_bottom()
+
+    def _reset_bottom(self):
+        self._toggled.clear()
+        self._refresh_bottom()
+
+    def _refresh_bottom(self):
+        floors, middle = self._floors, self._middle
+        self._bottom = bottom = tray_bottom(floors, self.sigma.value(), self._toggled)
+        self._scale = (self._viewing and self._viewing.counts_per_cm) or self._counts_per_cm
+        mm = 10 / self._scale
         heights = {cup: middle - floor.depth for cup, floor in floors.items()
                    if floor.depth is not None and middle is not None}
         notes = {cup: cup_note(floor, middle) for cup, floor in floors.items()}
+        for cup in bottom.cups_excluded:
+            notes[cup] += '\nTray bottom: excluded'
         scale = max([.2] + [abs(value) for value in heights.values()])
-        current = self._selected or current
-        self.map.show_heights(heights, notes, scale, current)
-        self.plot.show_heights(heights, notes, scale, current, middle)
+        current = self._selected or self._current
+        self.map.show_heights(heights, notes, scale, current, bottom.cups_excluded)
+        self.plot.show_heights(heights, notes, scale, current, middle, bottom, mm)
+        self.reset_bottom.setEnabled(bool(self._toggled))
+        old = self._config.motion.sample_bottom
+        summary = f'{len(bottom.cups_used)} kept of {bottom.n_found}'
+        change = f'Now {old} counts, {-old * mm:.2f} mm'
+        if bottom.counts is not None:
+            summary += (f' · mean {bottom.mean_counts:.1f} counts ({-bottom.mean_counts * mm:.2f} mm)'
+                        f' · SD {bottom.sd_counts:.1f} counts')
+            delta = (bottom.counts - old) * mm
+            direction = f'{abs(delta):.2f} mm {"higher" if delta > 0 else "lower"}' if delta else 'no change'
+            change += f' → {bottom.counts} counts, {direction}'
+        hint = 'By hand · ' if self._toggled else ''
+        if bottom.cups_excluded:
+            hint += 'Excluded cups ' + format_cups(bottom.cups_excluded) + '. '
+        self.bottom_summary.setText(f'{summary}\n{change}\n{hint}Click a cup to include or exclude it.')
+        self._check_bottom()
+
+    def _bottom_blocker(self):
+        if self._running or self._thread is not None:
+            return 'Wait for the motors to stop.'
+        if (self._config.general.nocomm or not self._hardware or self._backend.simulated is True
+                or (self._viewing and self._viewing.practice)):
+            return "Practice surveys can't set the station's tray bottom."
+        if self._problem:
+            return self._problem
+        if self._busy and self._busy():
+            return 'Wait for the active run to finish.'
+        if self._backend.is_connected():
+            return 'Wait for the motors to stop and disconnect.'
+        operator = str(self._config.general.operator or '').strip()
+        if not operator or getattr(self._owner, '_signed_in_operator', operator) != operator:
+            return 'Sign in before setting the tray bottom.'
+        if self._bottom.counts is None or not (self._viewing or self._files):
+            return 'Keep at least one cup with a floor reading.'
+        if self._bottom.counts >= min(0, self._config.motion.sample_top):
+            return 'The tray bottom must be below SampleTop.'
+        return ''
+
+    def _check_bottom(self):
+        reason = self._bottom_blocker()
+        self.set_bottom_button.setEnabled(not reason)
+        self.set_bottom_button.setToolTip(reason)
+        return not reason
+
+    def _set_bottom(self):
+        if not self._check_bottom():
+            return
+        folder = (self._viewing or self._files).folder
+        survey = read_survey(folder)
+        title = 'Set tray bottom'
+        target = folder / 'tray_bottom.json'
+        resolved = folder.resolve()
+        if (survey.practice or 'SIMULATED' in (part.upper() for part in resolved.parts)
+                or not resolved.is_relative_to(self._root.resolve()) or target.is_symlink()
+                or folder not in run_folders(self._root, 'tray_survey')):
+            QtWidgets.QMessageBox.warning(self, title, 'Choose a station survey in the data folder.')
+            return
+        bottom = self._bottom
+        buttons = QtWidgets.QMessageBox.StandardButton
+        if (survey.status != 'complete' or bottom.n_found < (survey.asked or 0)
+                or bottom.n_found < (survey.found or 0)):
+            answer = QtWidgets.QMessageBox.question(self, title,
+                f'This survey is incomplete. Only {bottom.n_found} cup floors were found. Continue?',
+                buttons.Yes | buttons.No, buttons.No)
+            if answer != buttons.Yes:
+                return
+        motion = self._config.motion
+        old, new = motion.sample_bottom, bottom.counts
+        mm = 10 / self._scale
+        answer = QtWidgets.QMessageBox.question(self, title,
+            f'{old} counts ({-old * mm:.2f} mm below top) → {new} counts ({-new * mm:.2f} mm below top)\n\n'
+            'Sample heights, the survey depth and pickup limits use this value.\n\nSet the tray bottom?',
+            buttons.Yes | buttons.No, buttons.No)
+        if answer != buttons.Yes or not self._check_bottom() or self._bottom is not bottom:
+            return
+        k = self.sigma.value()
+        source = dict(counts=new, mm_below_top=round(-new * mm, 2),
+                      method='by hand' if self._toggled else f'{k:g} sigma', k=k,
+                      cups_used=list(bottom.cups_used), cups_excluded=list(bottom.cups_excluded),
+                      n_found=bottom.n_found, mean_counts=round(bottom.mean_counts, 2),
+                      sd_counts=round(bottom.sd_counts, 2), counts_per_cm=self._scale,
+                      survey=folder.name, set_at=datetime.now(timezone.utc).isoformat(),
+                      operator=self._config.general.operator.strip(), previous_counts=old)
+        record = QtCore.QSaveFile(str(target))
+        previous = motion.sample_bottom_source
+        try:
+            payload = json.dumps(source, indent=2, allow_nan=False).encode('utf-8')
+            if (not record.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+                    or record.write(payload) != len(payload) or not record.flush()):
+                raise OSError(record.errorString())
+            motion.sample_bottom, motion.sample_bottom_source = new, source
+            self._config.save()
+        except (OSError, ValueError, TypeError) as exc:
+            motion.sample_bottom, motion.sample_bottom_source = old, previous
+            if record.isOpen():
+                record.cancelWriting()
+                record.commit()  # Close and discard the cancelled temporary file now.
+            QtWidgets.QMessageBox.warning(self, title, f'Could not save the tray bottom. {exc}')
+            return
+        logger.info('Tray bottom set: %s', source)
+        message = 'Saved. Restart RAPID Main so every motor routine uses the new tray bottom.'
+        if not record.commit():
+            logger.warning('Could not save tray_bottom.json in %s: %s', folder, record.errorString())
+            message += f'\nThe survey copy could not be saved. {record.errorString()}'
+        self._refresh_bottom()
+        QtWidgets.QMessageBox.information(self, title, message)
 
     def _select(self, cup):
         self._selected = self.map.current = cup

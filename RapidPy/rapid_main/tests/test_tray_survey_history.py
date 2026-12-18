@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -13,7 +13,7 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from rapid_main.calibration_archive import new_run_folder, run_folders
 from rapid_main.config import AppConfig
-from rapid_main.diagnostic_services import DCMotorNoCommBackend
+from rapid_main.diagnostic_services import DCMotorBackendAdapter, DCMotorNoCommBackend
 from rapid_main.dialogs.tray_survey import TraySurveyDialog, blend
 from rapid_main.tray_survey import CupReading, SimulatedTray, SurveyFiles, SurveySettings, Touch, TraySurvey
 
@@ -78,8 +78,18 @@ class TrayHistoryTests(unittest.TestCase):
         self.config = AppConfig()
         self.config.general.data_dir = str(self.root)
 
-    def window(self):
-        dialog = TraySurveyDialog(backend=DCMotorNoCommBackend(), config=self.config)
+    def window(self, *, station=False, parent=None):
+        backend = DCMotorNoCommBackend()
+        if station:
+            backend = Mock(spec=DCMotorBackendAdapter, simulated=False)
+            backend.is_connected.return_value = False
+            backend.check_tray_survey.return_value = {1: (0, 0), 3: (1, 1), 100: (2, 2)}
+            self.config.general.operator = 'Test'
+            self.config.motion.sample_bottom = -5000
+            self.config.motion.sample_top = -2000
+            self.settings = self.root / 'config.json'
+            self.enterContext(patch.dict(os.environ, RAPID_CONFIG=str(self.settings)))
+        dialog = TraySurveyDialog(parent, backend=backend, config=self.config)
         self.addCleanup(dialog.deleteLater)
         dialog.show()
         self.app.processEvents()
@@ -94,6 +104,122 @@ class TrayHistoryTests(unittest.TestCase):
         (folder / 'cups.csv').write_text(CUPS, encoding='utf-8')
         (folder / 'touches.csv').write_text(TOUCHES, encoding='utf-8')
         return folder
+
+    def test_history_saves_survey_scale_record_and_settings(self):
+        folder = new_run_folder(self.root, 'tray_survey', datetime(2026, 12, 18, 9, 42, 52))
+        fixture = Path(__file__).parent / 'fixtures' / folder.name
+        for name in ('survey.json', 'cups.csv'):
+            (folder / name).write_bytes((fixture / name).read_bytes())
+        (folder / 'touches.csv').write_text(TOUCHES.splitlines()[0], encoding='utf-8')
+        self.config.motor_station.lift_counts_per_cm = 1000
+        dialog = self.window(station=True)
+        dialog.tabs.setCurrentIndex(1)
+        self.assertTrue(dialog.set_bottom_button.isEnabled())
+        self.assertIn('97 kept of 99 · mean -4950.4 counts (51.51 mm) · SD 2.6 counts', dialog.bottom_summary.text())
+        self.assertIn('Now -5000 counts, 52.03 mm → -4950 counts, 0.52 mm higher', dialog.bottom_summary.text())
+        self.assertIn('Excluded cups 1, 10', dialog.bottom_summary.text())
+        box = QtWidgets.QMessageBox
+        with (patch.object(box, 'question', return_value=box.StandardButton.Yes) as ask,
+              patch.object(box, 'information') as info, self.assertLogs('rapid_main.dialogs.tray_survey', 'INFO')):
+            dialog.set_bottom_button.click()
+        ask.assert_called_once()
+        self.assertIn('-5000 counts (52.03 mm below top) → -4950 counts (51.51 mm below top)', ask.call_args.args[2])
+        self.assertIn('Restart RAPID Main', info.call_args.args[2])
+        restored = AppConfig.load(self.settings)
+        self.assertEqual(restored.motion.sample_bottom, -4950)
+        self.assertIs(type(restored.motion.sample_bottom), int)
+        record = json.loads((folder / 'tray_bottom.json').read_text(encoding='utf-8'))
+        self.assertEqual(record, restored.motion.sample_bottom_source)
+        self.assertEqual(record, self.config.motion.sample_bottom_source)
+        self.assertIsNotNone(datetime.fromisoformat(record.pop('set_at')).tzinfo)
+        kept = [cup for cup in range(1, 101) if cup not in (1, 10, 46)]
+        self.assertEqual(record, dict(counts=-4950, mm_below_top=51.51, method='2 sigma', k=2.,
+                         cups_used=kept, cups_excluded=[1, 10], n_found=99, mean_counts=-4950.42,
+                         sd_counts=2.63, counts_per_cm=961, survey=folder.name, operator='Test',
+                         previous_counts=-5000))
+
+    def test_current_incomplete_survey_needs_both_confirmations(self):
+        dialog = self.window(station=True)
+        dialog._files = SurveyFiles(self.root, dict(cups=[1, 3, 100], simulated=False))
+        dialog._files.finish('stopped', None)
+        dialog._readings = [CupReading(cup, (Touch('torque', count, -4000, -900),))
+                            for cup, count in [(1, -4950), (3, -4910), (1, -5010)]]
+        dialog._redraw()
+        dialog.map.selected.emit(3)
+        self.assertIn('1 kept of 2', dialog.bottom_summary.text())
+        self.assertIn('0.52 mm higher', dialog.bottom_summary.text())
+        path = dialog._files.folder / 'tray_bottom.json'
+        box = QtWidgets.QMessageBox
+        yes, no = box.StandardButton.Yes, box.StandardButton.No
+        for answers in ([no], [yes, no]):
+            with patch.object(box, 'question', side_effect=answers) as ask:
+                dialog.set_bottom_button.click()
+            self.assertIn('incomplete', ask.call_args_list[0].args[2])
+            self.assertFalse(path.exists())
+            self.assertFalse(self.settings.exists())
+            self.assertEqual(self.config.motion.sample_bottom, -5000)
+            self.assertEqual(self.config.motion.sample_bottom_source, {})
+        with patch.object(box, 'question', side_effect=[yes, yes]), patch.object(box, 'information'):
+            dialog.set_bottom_button.click()
+        record = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual((record['method'], record['counts'], record['cups_excluded']), ('by hand', -4950, [3]))
+
+    def test_station_rechecks_busy_and_mode_after_confirmation(self):
+        folder = self.save()
+        owner = QtWidgets.QWidget()
+        self.addCleanup(owner.deleteLater)
+        owner._instrument_busy = Mock(return_value=False)
+        dialog = self.window(station=True, parent=owner)
+        dialog.tabs.setCurrentIndex(1)
+        dialog._set_running(True)
+        self.assertFalse(dialog.set_bottom_button.isEnabled())
+        dialog._set_running(False)
+        dialog.tabs.setCurrentIndex(1)
+        dialog._backend.is_connected.return_value = True
+        dialog._check_bottom()
+        self.assertFalse(dialog.set_bottom_button.isEnabled())
+        dialog._backend.is_connected.return_value = False
+        dialog._check_bottom()
+        self.assertTrue(dialog.set_bottom_button.isEnabled())
+
+        def start_run(*args):
+            owner._instrument_busy.return_value = True
+            return QtWidgets.QMessageBox.StandardButton.Yes
+        with patch.object(QtWidgets.QMessageBox, 'question', side_effect=start_run):
+            dialog.set_bottom_button.click()
+        self.assertFalse(dialog.set_bottom_button.isEnabled())
+        owner._instrument_busy.return_value = False
+        self.config.general.nocomm = True
+        dialog._check_bottom()
+        self.assertFalse(dialog.set_bottom_button.isEnabled())
+        self.assertIn("Practice surveys can't", dialog.set_bottom_button.toolTip())
+        self.assertFalse(self.settings.exists())
+        self.assertFalse((folder / 'tray_bottom.json').exists())
+
+    def test_practice_archive_cannot_set_bottom_even_with_station_backend(self):
+        folder = new_run_folder(self.root / 'SIMULATED', 'tray_survey', datetime.now())
+        (folder / 'cups.csv').write_text(CUPS, encoding='utf-8')
+        (folder / 'survey.json').write_text('{"simulated":false}', encoding='utf-8')
+        (folder / 'touches.csv').write_text(TOUCHES, encoding='utf-8')
+        dialog = self.window(station=True)
+        dialog.tabs.setCurrentIndex(1)
+        self.assertFalse(dialog.set_bottom_button.isEnabled())
+        self.assertFalse((folder / 'tray_bottom.json').exists())
+
+    def test_failed_save_preserves_previous_setting_and_survey_copy(self):
+        folder = self.save()
+        path = folder / 'tray_bottom.json'
+        path.write_text('{}', encoding='utf-8')
+        dialog = self.window(station=True)
+        dialog.tabs.setCurrentIndex(1)
+        box = QtWidgets.QMessageBox
+        with (patch.object(box, 'question', return_value=box.StandardButton.Yes),
+              patch.object(box, 'warning') as warning, patch.object(self.config, 'save', side_effect=OSError('full'))):
+            dialog.set_bottom_button.click()
+        warning.assert_called_once()
+        self.assertEqual(self.config.motion.sample_bottom, -5000)
+        self.assertEqual(self.config.motion.sample_bottom_source, {})
+        self.assertEqual(path.read_text(encoding='utf-8'), '{}')
 
     def test_history_combines_practice_legacy_and_partial_runs(self):
         real = self.save()
@@ -215,18 +341,33 @@ class TrayHistoryTests(unittest.TestCase):
         dialog.tabs.setCurrentIndex(1)
         plot = dialog.plot
         self.app.processEvents()
+        self.assertFalse(dialog.set_bottom_button.isEnabled())
+        self.assertAlmostEqual(plot.mean_line.value(), 4934.5 * 10 / 961)
+        band = plot.band.getRegion()
         point = plot.getViewBox().mapViewToScene(QtCore.QPointF(100, 51.488))
         left = QtCore.Qt.MouseButton.LeftButton
         QtTest.QTest.mouseClick(plot.viewport(), left, pos=plot.mapFromScene(point))
         self.assertEqual(dialog.map.current, 100)
+        self.assertIn('excluded', dialog.map.notes[100])
         QtTest.QTest.mouseClick(dialog.map, left, pos=dialog.map.points()[1].toPoint())
         self.assertEqual(plot.current, 1)
-        self.assertEqual(plot.spots.points()[0].brush().color(), blend(1))
+        self.assertEqual(plot.spots.points()[0].brush().style(), QtCore.Qt.BrushStyle.NoBrush)
+        self.assertIn('excluded', plot.notes[1])
+        self.assertEqual(plot.bottom.cups_used, (3,))
         dialog.difference.click()
         self.assertAlmostEqual(plot.spots.getData()[1][0], dialog.map.heights[1])
         self.assertEqual(plot.line.value(), 0)
+        self.assertAlmostEqual(plot.mean_line.value(), 0)
+        self.assertAlmostEqual(plot.band.getRegion()[0], plot.middle - band[1])
         QtTest.QTest.keyClick(plot, QtCore.Qt.Key.Key_Right)
         self.assertEqual(dialog.map.current, 3)
+        self.assertEqual(plot.bottom.cups_used, (3,))
+        dialog.reset_bottom.click()
+        self.assertEqual(plot.spots.points()[0].brush().color(), blend(1))
+        self.assertEqual(plot.bottom.cups_excluded, ())
+        dialog.map.selected.emit(3)
+        dialog.sigma.setValue(1.)
+        self.assertEqual(plot.bottom.cups_excluded, (1,))
 
     def test_wheel_zoom_survives_live_reading_until_fit(self):
         dialog = self.window()

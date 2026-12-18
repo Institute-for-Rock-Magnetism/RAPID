@@ -15,8 +15,8 @@ from rapid_main.diagnostic_services import DCMotorBackendAdapter, DCMotorNoCommB
 from rapid_main.dialogs import tray_survey as dialog_module
 from rapid_main.legacy_ini import import_vb6_ini
 from rapid_main.tray_survey import (
-    ContactDetector, CupReading, LiftSample, SurveyFiles, SurveySettings, Touch, TraySurvey,
-    format_cups, parse_cups, summarize, trial_cups,
+    ContactDetector, CupFloor, CupReading, LiftSample, SurveyFiles, SurveySettings, Touch, TraySurvey,
+    format_cups, parse_cups, read_survey, saved_floors, summarize, tray_bottom, trial_cups,
 )
 from rapidpy_common.hardware import HardwareError
 from rapidpy_common.hardware_safety import HardwareSafetyStore
@@ -279,6 +279,38 @@ class SurveyLogicTests(unittest.TestCase):
 
     def reading(self, cup, counts, contact='torque'):
         return CupReading(cup, (Touch(contact, counts, -4000, -900.),))
+
+    def test_morning_survey_uses_counts_and_ignores_the_drift_check(self):
+        folder = Path(__file__).parent / 'fixtures' / 'tray-survey-20261218-094252'
+        survey = read_survey(folder)
+        floors = saved_floors(folder, include_touches=False)
+        result = tray_bottom(floors)
+        self.assertEqual((len(result.cups_used), result.n_found), (97, 99))
+        self.assertEqual(result.cups_excluded, (1, 10))
+        self.assertEqual([floors[c].counts for c in result.cups_excluded], [-4911, -4935.5])
+        self.assertEqual(round(result.mean_counts, 2), -4950.42)
+        self.assertEqual(round(result.sd_counts, 2), 2.63)
+        self.assertEqual(result.counts, -4950)
+        self.assertEqual(round(-result.counts * 10 / survey.counts_per_cm, 2), 51.51)
+        manual = tray_bottom(floors, toggled={1, 3})
+        self.assertEqual(manual.cups_excluded, (3, 10))
+        self.assertEqual(manual.band_counts, result.band_counts)
+
+    def test_selection_boundaries_rounding_and_empty_results(self):
+        readings = [self.reading(1, -4950), self.reading(2, -4951), self.reading(3, -5500, 'limit')]
+        floors = {r.cup: CupFloor.from_reading(r, (0, 0), .01) for r in readings}
+        result = tray_bottom(floors, 1)
+        self.assertEqual(result.cups_used, (1, 2))
+        self.assertEqual((result.mean_counts, result.sd_counts, result.counts), (-4950.5, .5, -4950))
+        self.assertIsNone(tray_bottom(floors, .5).counts)
+        self.assertIsNone(tray_bottom({}).mean_counts)
+        manual = tray_bottom(floors, .5, {2, 3})
+        self.assertEqual((manual.cups_used, manual.cups_excluded, manual.sd_counts), ((2,), (1,), 0))
+        floors[2] = CupFloor.from_reading(self.reading(2, -4950), (0, 0), .01)
+        self.assertEqual(tray_bottom(floors, 5).cups_used, (1, 2))
+        for k in (.49, 5.1):
+            with self.assertRaises(ValueError):
+                tray_bottom(floors, k)
 
     def test_detector_needs_both_a_stop_and_a_torque_change(self):
         detector = ContactDetector(-5500, 961, 8960)

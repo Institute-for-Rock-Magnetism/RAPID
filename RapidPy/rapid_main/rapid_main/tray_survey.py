@@ -14,7 +14,7 @@ import math
 import os
 from pathlib import Path
 import random
-from statistics import median, pstdev
+from statistics import mean, median, pstdev
 
 from rapid_main import calibration_archive
 
@@ -310,6 +310,7 @@ class CupFloor:
     dx: int | None
     dy: int | None
     touches: tuple[int, ...]
+    counts: float | None = None
 
     @classmethod
     def from_reading(cls, reading, target, mm):
@@ -317,7 +318,41 @@ class CupFloor:
         return cls(reading.cup, -reading.counts * mm if reading.found else None, reading.repeat,
                    '/'.join(t.contact for t in reading.touches),
                    None if x is None else x - target[0], None if y is None else y - target[1],
-                   tuple(t.position for t in reading.touches))
+                   tuple(t.position for t in reading.touches), reading.counts)
+
+
+@dataclass(frozen=True)
+class TrayBottom:
+    cups_used: tuple[int, ...]
+    cups_excluded: tuple[int, ...]
+    mean_counts: float | None
+    sd_counts: float | None
+    band_counts: tuple[float, float] | None
+
+    @property
+    def n_found(self):
+        return len(self.cups_used) + len(self.cups_excluded)
+
+    @property
+    def counts(self):
+        return round(self.mean_counts) if self.mean_counts is not None else None
+
+
+def tray_bottom(floors, k=2., toggled=()):
+    """Filter first passes once. Hand edits flip individual decisions without moving the band."""
+    if not .5 <= k <= 5:
+        raise ValueError('Choose a filter from 0.5 to 5.')
+    found = {cup: floor.counts for cup, floor in floors.items()
+             if floor.counts is not None and 'limit' not in floor.contact}
+    if not found:
+        return TrayBottom((), (), None, None, None)
+    centre, radius = mean(found.values()), k * pstdev(found.values())
+    kept = {cup for cup, value in found.items() if abs(value - centre) <= radius}
+    kept.symmetric_difference_update(set(found).intersection(toggled))
+    values = [found[cup] for cup in kept]
+    return TrayBottom(tuple(sorted(kept)), tuple(sorted(found.keys() - kept)),
+                      mean(values) if values else None, pstdev(values) if values else None,
+                      (centre - radius, centre + radius))
 
 
 def _number(value):
@@ -355,7 +390,7 @@ def _offset(row, axis):
     return None
 
 
-def saved_floors(folder, *, include_touches=True):
+def saved_floors(folder, *, include_touches=True, counts_per_cm=None):
     touches = {}
     if include_touches:
         for cup, row in _survey_rows(folder / 'touches.csv'):
@@ -369,9 +404,13 @@ def saved_floors(folder, *, include_touches=True):
     floors = {}
     for cup, row in _survey_rows(folder / 'cups.csv'):
         if cup not in floors:
-            floors[cup] = CupFloor(cup, _number(row.get('floor_mm_below_top')),
+            counts = _number(row.get('floor_counts'))
+            depth = _number(row.get('floor_mm_below_top'))
+            if depth is None and counts is not None and counts_per_cm:
+                depth = -counts * 10 / counts_per_cm
+            floors[cup] = CupFloor(cup, depth,
                                    _integer(row.get('repeat_counts')), row.get('contact', ''),
-                                   _offset(row, 'x'), _offset(row, 'y'), tuple(touches.get(cup, ())))
+                                   _offset(row, 'x'), _offset(row, 'y'), tuple(touches.get(cup, ())), counts)
     return floors
 
 
@@ -386,6 +425,7 @@ class SavedSurvey:
     median_mm: float | None
     sd_mm: float | None
     status: str
+    counts_per_cm: float | None = None
 
 
 def read_survey(folder, practice=False):
@@ -424,7 +464,8 @@ def read_survey(folder, practice=False):
     status = data.get('status')
     return SavedSurvey(folder, date, str(data.get('operator') or ''), practice or data.get('simulated') is True,
                        found, len(cups) if isinstance(cups, list) else None, middle, sd,
-                       status if status in ('complete', 'stopped', 'failed', 'running') else 'unknown')
+                       status if status in ('complete', 'stopped', 'failed', 'running') else 'unknown',
+                       scale if scale and scale >= 1 else None)
 
 
 class SimulatedTray:

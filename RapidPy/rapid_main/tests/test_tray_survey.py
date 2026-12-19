@@ -42,6 +42,7 @@ class Bench:
         self.ports = {}
         self.deepest_press = 0
         self.lift_start = 0.
+        self.short = 0           # counts a descent settles above its target
         self.after_write = lambda port, command: None
 
     def serial(self, **kwargs):
@@ -83,7 +84,8 @@ class Lift(PositionSerial):
         elapsed, self.since = now - (self.since if self.since is not None else now), now
         before = self.exact
         step = self.speed * elapsed
-        self.exact += max(-step, min(step, self.target - self.exact))
+        goal = self.target + self.bench.short if self.target < self.exact else self.target
+        self.exact += max(-step, min(step, goal - self.exact))
         x, y = (self.bench.ports[port].position if port in self.bench.ports else 0 for port in ('COM3', 'COM4'))
         floor = self.bench.floor(x, y)
         self.pressing = self.exact <= floor and self.target < floor

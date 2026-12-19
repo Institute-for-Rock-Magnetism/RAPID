@@ -14,7 +14,8 @@ from rapid_main.diagnostic_services import (
     build_dcmotor_backend,
 )
 from rapid_main.glass_theme import set_semantic_status
-from rapidpy_common.hardware import MotorTelemetry
+from rapidpy_common.hardware import MotorControllerConfig, MotorTelemetry
+from rapidpy_common.widgets import ContentComboBox
 
 try:
     from rapidpy_common.plots import pg
@@ -345,6 +346,8 @@ class DCMotorDialog(QtWidgets.QDialog):
         self.disconnect_btn.clicked.connect(self._disconnect)
         self.axis_combo.currentIndexChanged.connect(self._axis_changed)
         self.pos_spin.valueChanged.connect(self._update_depth)
+        self.speed_spin.valueChanged.connect(self._remember_speed)
+        self._show_speed()
         self.move_btn.clicked.connect(self._move_axis)
         self.spin_btn.clicked.connect(self._spin_turning)
         self.goto_hole_btn.clicked.connect(self._goto_hole)
@@ -528,7 +531,7 @@ class DCMotorDialog(QtWidgets.QDialog):
             return scroll
 
         self.port_edit = QtWidgets.QLineEdit(self._default_port, conn_card)
-        self.baud_combo = QtWidgets.QComboBox(conn_card)
+        self.baud_combo = ContentComboBox(conn_card)
         self.baud_combo.addItems(["9600", "19200", "38400", "57600", "115200"])
         self.baud_combo.setCurrentText(str(self._default_baud))
         if self._fixed_wiring:
@@ -550,8 +553,7 @@ class DCMotorDialog(QtWidgets.QDialog):
         conn_row.addWidget(self.disconnect_btn)
         conn_layout.addLayout(conn_row)
 
-        self.axis_combo = QtWidgets.QComboBox()
-        self.axis_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.axis_combo = ContentComboBox()
         self._populate_axes()
         conn_layout.addWidget(self.axis_combo)
         self.home_top_btn = QtWidgets.QPushButton("Home Z to Top")
@@ -562,16 +564,19 @@ class DCMotorDialog(QtWidgets.QDialog):
         target = QtWidgets.QHBoxLayout()
         target.addWidget(self.pos_spin, 1)
         target.addWidget(self.depth_label)
-        self.speed_spin = QtWidgets.QSpinBox()
-        self.speed_spin.setRange(50, 500_000_000)
-        self.speed_spin.setValue(1200)
+        # Speeds are shown in cm/s, counts/s or rotations/s and sent as the drive's raw velocity.
+        self.speed_spin = QtWidgets.QDoubleSpinBox()
+        self.speed_note = QtWidgets.QLabel()
+        self.speed_note.setWordWrap(True)
+        self._speeds = {}
         self.move_btn = QtWidgets.QPushButton("Move Axis")
         self.move_btn.setObjectName("accent")
 
         form = QtWidgets.QFormLayout()
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.addRow("Target (counts)", target)
-        form.addRow("Velocity", self.speed_spin)
+        form.addRow("Speed", self.speed_spin)
+        form.addRow("", self.speed_note)
         conn_layout.addLayout(form)
         conn_layout.addWidget(self.move_btn)
 
@@ -638,7 +643,7 @@ class DCMotorDialog(QtWidgets.QDialog):
         trace_controls = QtWidgets.QHBoxLayout()
         trace_controls.addStretch(1)
         self.pause_plot = QtWidgets.QCheckBox("Pause traces")
-        self.history_combo = QtWidgets.QComboBox()
+        self.history_combo = ContentComboBox()
         self.history_combo.addItems(["30 s", "60 s", "120 s", "240 s"])
         self.history_combo.setCurrentText("60 s")
         self.clear_plot_btn = QtWidgets.QPushButton("Clear")
@@ -931,6 +936,7 @@ class DCMotorDialog(QtWidgets.QDialog):
             self._select_axis(selected)
 
     def _axis_changed(self) -> None:
+        self._show_speed()
         self._telemetry_thread.set_axis(self._selected_axis())
         self._clear_traces()
         self._console.appendPlainText(f"Selected {self.axis_combo.currentText()}")
@@ -1108,8 +1114,46 @@ class DCMotorDialog(QtWidgets.QDialog):
             depth = -self.pos_spin.value() * 10 / self._lift_counts_per_cm
             self.depth_label.setText(f"{depth:.2f} mm below top")
 
+    def _motor_config(self):
+        client = getattr(self._backend, '_client', None)
+        config = getattr(client, 'config', None) or getattr(self._backend, '_controller', None)
+        return config if isinstance(config, MotorControllerConfig) else MotorControllerConfig()
+
+    def _speed_scale(self, axis):
+        """Unit, raw velocity per unit, decimals, VB6 default and maximum in units."""
+        config = self._motor_config()
+        rotation, one_rps = abs(config.turning_motor_full_rotation), abs(config.turning_motor_1rps)
+        per_count = one_rps / rotation if rotation and one_rps else 2000.  # raw velocity per count/s
+        if axis == 'Turning':
+            return 'rotations/s', one_rps or 1, 2, config.turner_speed, max(config.turner_speed, 20 * one_rps)
+        if axis == 'Up/Down':
+            return ('cm/s', per_count * self._lift_counts_per_cm, 1, config.lift_speed_slow,
+                    max(config.lift_speed_slow, config.lift_speed_fast))
+        return 'counts/s', per_count, 0, config.changer_speed, config.changer_speed
+
+    def _show_speed(self) -> None:
+        axis = self._selected_axis()
+        unit, scale, decimals, default, maximum = self._speed_scale(axis)
+        with QtCore.QSignalBlocker(self.speed_spin):
+            self.speed_spin.setDecimals(decimals)
+            self.speed_spin.setSuffix(' ' + unit)
+            self.speed_spin.setRange(10 ** -decimals, maximum / scale)
+            self.speed_spin.setValue(self._speeds.get(axis, default) / scale)
+        self.speed_note.setText(f'VB6 speed {default / scale:,.{decimals}f} {unit}, '
+                                f'up to {maximum / scale:,.{decimals}f}.')
+
+    def _remember_speed(self, value) -> None:
+        # Kept as the drive's own value, so an untouched speed is exactly VB6's.
+        axis = self._selected_axis()
+        self._speeds[axis] = round(value * self._speed_scale(axis)[1])
+
+    def _raw_speed(self) -> int:
+        axis = self._selected_axis()
+        _unit, _scale, _decimals, default, maximum = self._speed_scale(axis)
+        return max(1, min(int(maximum), int(self._speeds.get(axis, default))))
+
     def _move_axis(self) -> None:
-        axis, target, speed = self._selected_axis(), self.pos_spin.value(), self.speed_spin.value()
+        axis, target, speed = self._selected_axis(), self.pos_spin.value(), self._raw_speed()
         self._start_command(self.move_btn.text(), lambda: self._backend.move_motor(
             axis, target=target, speed=speed, wait_for_stop=True))
 

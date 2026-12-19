@@ -283,6 +283,35 @@ class DCMotorDialogTelemetryTest(_TestAppMixin, unittest.TestCase):
         backend._station_baud = 57600
         return backend
 
+    def test_speed_is_shown_in_units_and_starts_at_the_vb6_speed(self) -> None:
+        from rapidpy_common.hardware import MotorControllerConfig
+        backend = self._station_backend(xy=True)
+        backend._lift_counts_per_cm = 961
+        # The station's Paleomag_v3.INI values.
+        backend._controller = MotorControllerConfig(
+            changer_speed=10_000_000, turner_speed=3_000_000, turning_motor_full_rotation=-8000,
+            turning_motor_1rps=16_000_000, lift_speed_slow=25_000_000, lift_speed_normal=35_000_000,
+            lift_speed_fast=35_000_000)
+        dialog = DCMotorDialog(backend=backend)
+        try:
+            expected = {"Up/Down": (" cm/s", 13.0, 25_000_000), "Changer (X)": (" counts/s", 5000, 10_000_000),
+                        "Changer (Y)": (" counts/s", 5000, 10_000_000), "Turning": (" rotations/s", .19, 3_000_000)}
+            for axis, (suffix, value, raw) in expected.items():
+                dialog._select_axis(axis)
+                self.assertEqual((dialog.speed_spin.suffix(), dialog.speed_spin.value()), (suffix, value))
+                self.assertEqual(dialog._raw_speed(), raw)  # exactly VB6's speed until edited
+            dialog._select_axis("Up/Down")
+            self.assertAlmostEqual(dialog.speed_spin.maximum(), 18.2, places=1)
+            dialog.speed_spin.setValue(18.2)
+            self.assertLessEqual(dialog._raw_speed(), 35_000_000)
+            dialog._select_axis("Changer (X)")
+            dialog._select_axis("Up/Down")
+            self.assertEqual(dialog.speed_spin.value(), 18.2)  # each motor keeps its own speed
+            self.assertIn("VB6 speed 13.0 cm/s", dialog.speed_note.text())
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
     def test_chain_connect_preserves_lift_and_moves_in_counts(self) -> None:
         backend = self._station_backend(xy=False)
         backend._lift_counts_per_cm = 1200
@@ -304,7 +333,7 @@ class DCMotorDialogTelemetryTest(_TestAppMixin, unittest.TestCase):
             self.assertEqual(dialog.depth_label.text(), "3.00 mm below top")
             with patch.object(backend, "move_motor") as move:
                 dialog.move_btn.click()
-                move.assert_called_once_with("Up/Down", target=-360, speed=1200, wait_for_stop=True)
+                move.assert_called_once_with("Up/Down", target=-360, speed=backend._controller.lift_speed_slow, wait_for_stop=True)
             with patch.object(backend, "home_to_top") as home:
                 dialog.home_top_btn.click()
                 home.assert_called_once_with()

@@ -438,11 +438,14 @@ centre the pickup tube over cups that aren't centred.
    cup on the map). The map marks the stage's position with a crosshair and changed cups in
    amber. Open **Webcam** to watch the tube over the cup.
 3. Set **View height** in mm below the top and click **Lower to view**. RAPID remembers the height.
-   The tube won't come down between cups or over hole 46. If it touches something, click
-   **Raise to top** and check the cup.
+   To change the height, set a new one and click **Lower to view** again: the tube goes deeper or
+   rises from where it is. The tube won't come down between cups or over hole 46. If it touches
+   something, click **Raise to top** and check the cup.
 4. Nudge the tray with **−X**, **+X**, **−Y** and **+Y**. **Counts** sets the step (25 counts is
-   about 0.3 mm). As in VB6, +X lowers the X count. If the tube is down, RAPID raises it before
-   moving and lowers it again over a cup. Clear **Lower again after each move** to leave it up.
+   about 0.3 mm). As in VB6, +X lowers the X count. Jogs and **Move To Cup** keep the tube where
+   it is, so you can watch the cup while X and Y move. RAPID refuses, with a warning, if the tube
+   is at or below the tray bottom (SampleBottom). **Move Home** and **Test All Cups** raise the
+   tube first; **Lower again after Move Home and at each tested cup** brings it back down.
 5. When the tube is centred, click **Set Cup**. It copies the X and Y readings into that cup's
    row. To type a value, double-click X or Y. To move the rest of the row, or every
    cup, by the same amount, tick the box before you change the cup.

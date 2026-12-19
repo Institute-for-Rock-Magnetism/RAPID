@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import asdict
 
-from PySide6 import QtWidgets
+from PySide6 import QtTest, QtWidgets
 from rapid_main.treatment_labels import parse_field_treatment
 from rapid_main.data_model import RockmagStep
 from rapid_main.hardware_contracts import HardwareError
@@ -120,10 +120,16 @@ class TreatmentLabelTests(unittest.TestCase):
 
     def test_sequence_controls_remain_reachable_in_short_window(self):
         from PySide6 import QtCore
+        # An earlier test can leave the app's window guard installed. It would refit this
+        # panel on a timer while the test scrolls. Only the panel's own scrolling is tested here.
+        guard = getattr(self.app, "_rapidpy_window_guard", None)
+        if guard is not None:
+            self.app.removeEventFilter(guard)
+            self.addCleanup(self.app.installEventFilter, guard)
         panel = SequencePanel()
         panel.resize(1100, 700)
         panel.show()
-        self.app.processEvents()
+        QtTest.QTest.qWait(50)
         self.assertEqual(panel.height(), 700)
         self.assertGreater(panel._steps_scroll.verticalScrollBar().maximum(), 0)
         panel._steps_scroll.ensureWidgetVisible(panel._chk_susc)

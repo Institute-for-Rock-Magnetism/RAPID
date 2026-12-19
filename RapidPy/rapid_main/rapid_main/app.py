@@ -69,7 +69,7 @@ from .twin.model import (
     VacuumReading, ValueKind, WorkflowReading,
 )
 from rapidpy_common.hardware import HardwareError
-from rapidpy_common.layout_store import keep_frame_inside
+from rapidpy_common.layout_store import allow_maximize, keep_frame_inside
 from .panels.instrument_monitor import InstrumentMonitorPanel
 from .panels.sample_loading import LoadedFile, LoadingHost
 from rapidpy_common.notify import (
@@ -1033,14 +1033,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _clamp_window_to_work_area(self, available: QtCore.QRect | None = None) -> tuple[int, int]:
         work_area = available or self._resolved_work_area()
         fitted_w, fitted_h = _clamp_main_window_size(work_area, (self.width(), self.height()))
-        maximum_w, maximum_h = _clamp_main_window_size(
-            work_area,
-            (_MAIN_MAX_WIDTH, _MAIN_MAX_HEIGHT),
-        )
-        # Bound the resizable workspace to the current monitor without locking
-        # it to the restored/current size.
-        self.setMaximumWidth(maximum_w)
-        self.setMaximumHeight(maximum_h)
+        # Only the restored size is compact. A maximum size would remove the
+        # Maximize button on Windows.
+        allow_maximize(self)
         self.setMinimumSize(min(_MAIN_MIN_WIDTH, fitted_w), min(_MAIN_MIN_HEIGHT, fitted_h))
         self.resize(min(self.width(), fitted_w), min(self.height(), fitted_h))
         return fitted_w, fitted_h
@@ -1068,7 +1063,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     min(minimum_size.width(), fitted_w),
                     min(minimum_size.height(), fitted_h),
                 )
-            self.setMaximumSize(fitted_w, fitted_h)
+            allow_maximize(self)
             self.resize(min(self.width(), fitted_w), min(self.height(), fitted_h))
         keep_frame_inside(self, available)
         if hasattr(self, "_main_splitter") and hasattr(self, "_sidebar") and self.width() > 0:
@@ -5798,11 +5793,7 @@ def main(*, open_after_login: str | None = None) -> int:
             screen.availableGeometry(),
             (window.width(), window.height()),
         )
-        maximum_w, maximum_h = _clamp_main_window_size(
-            screen.availableGeometry(),
-            (_MAIN_MAX_WIDTH, _MAIN_MAX_HEIGHT),
-        )
-        window.setMaximumSize(maximum_w, maximum_h)
+        allow_maximize(window)
         window.resize(min(window.width(), compact_w), min(window.height(), compact_h))
         window._fit_window_to_current_screen()
         window._defer_window_callback(75, window._fit_window_to_current_screen)
@@ -5832,11 +5823,7 @@ def main(*, open_after_login: str | None = None) -> int:
             active.availableGeometry(),
             (window.width(), window.height()),
         )
-        maximum_w, maximum_h = _clamp_main_window_size(
-            active.availableGeometry(),
-            (_MAIN_MAX_WIDTH, _MAIN_MAX_HEIGHT),
-        )
-        window.setMaximumSize(maximum_w, maximum_h)
+        allow_maximize(window)
         window.resize(min(window.width(), compact_w), min(window.height(), compact_h))
         window._fit_window_to_current_screen()
 

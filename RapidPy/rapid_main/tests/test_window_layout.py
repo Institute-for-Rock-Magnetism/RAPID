@@ -23,6 +23,7 @@ from rapid_main.app import (
     _clamp_main_window_size,
 )
 from rapid_main.config import AppConfig
+from rapidpy_common.layout_store import NO_MAXIMUM
 from rapidpy_common.glass import fit_workspace_window
 from rapidpy_common.ui import (
     MIN_WINDOW_WIDTH,
@@ -514,9 +515,9 @@ class TestWindowLayoutHelpers(unittest.TestCase):
             with patch("rapidpy_common.ui._screen_area_for_widget", return_value=available):
                 _fit_window_to_screen(window)
             # The requested size is honoured instead of a 35% compact cap, and
-            # the maximum is the work area so the window can be maximised/tiled.
+            # there is no maximum: on Windows any maximum removes the Maximize button.
             self.assertEqual((window.width(), window.height()), (1440, 900))
-            self.assertEqual((window.maximumWidth(), window.maximumHeight()), (1920, 1040))
+            self.assertEqual((window.maximumWidth(), window.maximumHeight()), (NO_MAXIMUM, NO_MAXIMUM))
         finally:
             window.deleteLater()
 
@@ -613,8 +614,7 @@ class TestWindowLayoutHelpers(unittest.TestCase):
 
             self.assertLessEqual(window.minimumWidth(), fitted_w)
             self.assertLessEqual(window.minimumHeight(), fitted_h)
-            self.assertLessEqual(window.maximumWidth(), fitted_w)
-            self.assertLessEqual(window.maximumHeight(), fitted_h)
+            self.assertEqual((window.maximumWidth(), window.maximumHeight()), (NO_MAXIMUM, NO_MAXIMUM))
             self.assertLessEqual(window.width(), fitted_w)
             self.assertLessEqual(window.height(), fitted_h)
             geometry = window.geometry()

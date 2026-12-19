@@ -190,6 +190,15 @@ class AlignmentTests(unittest.TestCase):
         self.assertIn('home X and Y', self.ask.call_args.args[2])
         self.assertEqual(self.backend.calls, [('raise',), ('home', True), ('cup', 1), ('lower', -3037)])
 
+    def test_refused_lower_is_shown_in_a_box(self):
+        self.backend.can_address_slots = False
+        d = self.window()
+        d.lower_button.click()
+        self.assertTrue(d._notice.isVisible())
+        self.assertIn('Use Move Home or Move To Cup first.', d._notice.text())
+        self.assertEqual(d.status.text(), d._notice.text())
+        self.assertEqual(self.backend.calls, [])
+
     def test_view_height_and_raise_to_top(self):
         d = self.window()
         self.assertEqual(d.view_height.decimals(), 1)
@@ -205,21 +214,30 @@ class AlignmentTests(unittest.TestCase):
         d.close()
         self.assertEqual(self.window().view_height.value(), 31.)
 
-    def test_jog_raises_first_then_lowers_and_set_cup_reads_while_down(self):
+    def test_jog_keeps_the_tube_down_and_set_cup_reads_while_down(self):
         d = self.window()
         self.click(d, d.move_button)
         self.click(d, d.lower_button)
         plus_x = next(b for b in d.findChildren(QtWidgets.QPushButton) if b.text() == '+X')
         self.click(d, plus_x)
-        self.assertEqual(self.backend.calls, [('cup', 1), ('lower', -3037), ('raise',),
-                                              ('xy', 9565, -11916), ('lower', -3037)])
+        self.assertEqual(self.backend.calls, [('cup', 1), ('lower', -3037), ('xy', 9565, -11916)])
         self.click(d, d.set_button)
         self.assertEqual(d._positions[1], (9565, -11916))
         self.assertEqual(d.tube.text(), 'Tube: 31.6 mm below top')
-        d.lower_again.setChecked(False)
         self.click(d, plus_x)
-        self.assertEqual(self.backend.calls[-2:], [('raise',), ('xy', 9540, -11916)])
-        self.assertEqual(d.tube.text(), 'Tube: at top')
+        self.assertEqual(self.backend.calls[-1], ('xy', 9540, -11916))
+        self.assertEqual(d.tube.text(), 'Tube: 31.6 mm below top')
+
+    def test_tube_at_the_tray_bottom_refuses_xy_with_a_warning(self):
+        d = self.window()
+        self.click(d, d.move_button)
+        self.backend._state.updown_pos = self.backend._controller.sample_bottom
+        before = (self.backend._state.x_pos, self.backend._state.y_pos)
+        plus_x = next(b for b in d.findChildren(QtWidgets.QPushButton) if b.text() == '+X')
+        self.click(d, plus_x)
+        self.assertEqual((self.backend._state.x_pos, self.backend._state.y_pos), before)
+        self.assertTrue(d._notice.isVisible())
+        self.assertIn('at or below the tray bottom', d._notice.text())
 
     def test_map_and_test_lower_at_each_cup_but_skip_the_hole_and_between_cups(self):
         d = self.window()
@@ -233,7 +251,7 @@ class AlignmentTests(unittest.TestCase):
         d.return_home.setChecked(True)
         self.click(d, d.test_button)
         self.assertEqual(self.backend.calls, [
-            ('raise',), ('cup', 23), ('lower', -3037),
+            ('xy', *d._positions[23]),
             ('raise',), ('cup', 45), ('lower', -3037),
             ('raise',), ('home', True), ('cup', 46),
             ('home', True), ('cup', 47), ('lower', -3037)])
@@ -241,7 +259,7 @@ class AlignmentTests(unittest.TestCase):
         d._jog(-1, 0)
         self.wait(lambda: d._thread is None)
         self.assertIn('between cups', d.live.text())
-        self.assertEqual(d.tube.text(), 'Tube: at top')
+        self.assertEqual(d.tube.text(), 'Tube: 31.6 mm below top')
 
     def test_no_comm_refuses_unsafe_view_and_xy_while_lowered(self):
         self.config.general.nocomm = True
@@ -441,6 +459,15 @@ class AlignmentMotorTests(unittest.TestCase):
         with self.assertRaisesRegex(HardwareError, 'stop'):
             backend.read_xy_position()
 
+    def test_alignment_read_accepts_a_holding_drive_that_reports_velocity(self):
+        backend = self.connect(xy=True)
+        self.home_xy()
+        x = self.serial('COM3')
+        start = len(x.writes)
+        x.velocity = 100  # the position does not change, so the axis is stopped
+        self.assertEqual(backend.read_alignment_position()[:2], (0, 0))
+        self.assertTrue(all(b' 12 1 7' in write for write in x.writes[start:]))
+
     def test_reference_speed_and_limits(self):
         backend = self.connect(xy=True)
         with self.assertRaisesRegex(HardwareError, 'reference'):
@@ -532,7 +559,7 @@ class AlignmentBenchTests(unittest.TestCase):
         self.assertFalse(any(command.startswith('134 -') for command in self.lift_commands()))
         self.assertIsNone(self.store.pending())
 
-    def test_view_at_limit_is_journalled_and_jog_raises_then_lowers(self):
+    def test_view_at_limit_is_journalled_and_jog_keeps_the_tube_down(self):
         d = self.window()
         self.click(d, d.move_button)
         self.assertEqual(self.backend.lower_tube_to_view(-4000), -4000)
@@ -545,16 +572,14 @@ class AlignmentBenchTests(unittest.TestCase):
             if port in ('COM3', 'COM4') and command.startswith(('134 ', '135 ')):
                 heights.append(self.bench.ports['COM5'].position)
         self.bench.after_write = watch
-        d.view_height.setValue(31.)
-        self.bench.clock.perf_counter = self.bench.clock.monotonic  # Motor position observer timestamps.
-        readings = []
-        d.tube_read.connect(readings.append)
         d._jog(-1, 0)
         self.wait(lambda: d._thread is None)
-        self.assertEqual(heights, [0], d.status.text())
-        self.assertTrue(any(z is not None and -2979 < z < 0 for z in readings), readings)
-        self.assertEqual(self.bench.ports['COM5'].position, -2979)
-        self.assertEqual(d.tube.text(), 'Tube: 31.0 mm below top')
+        self.assertEqual(heights, [-4000], d.status.text())
+        self.assertEqual(self.bench.ports['COM5'].position, -4000)
+        self.assertEqual(d.tube.text(), 'Tube: 41.6 mm below top')
+        record = self.store.read()['record']
+        self.assertEqual(record['operation']['action'], 'jog_xy')
+        self.assertEqual(record['operation']['parameters']['tube_down'], True)
         self.click(d, d.set_button)
         self.assertEqual(d._positions[1][0], self.positions[1][0] - 25)
         self.click(d, d.raise_button)
@@ -579,7 +604,7 @@ class AlignmentBenchTests(unittest.TestCase):
         self.assertLessEqual(int(down.split()[3]), 9_610_000)
         self.assertIsNone(self.store.pending())
 
-    def test_shallow_view_still_homes_before_moving_with_top_switch_on(self):
+    def test_shallow_view_stays_down_for_move_to_cup(self):
         d = self.window()
         self.click(d, d.move_button)
         d.view_height.setValue(.1)
@@ -589,9 +614,27 @@ class AlignmentBenchTests(unittest.TestCase):
         before = len(self.lift_commands())
         d.table.setCurrentCell(1, 1)
         self.click(d, d.move_button)
-        self.assertIn('145', self.lift_commands()[before:])
+        self.assertNotIn('145', self.lift_commands()[before:])
+        self.assertEqual(lift.position, -10)
         self.assertEqual(d._position, self.positions[2])
         self.assertEqual(d.tube.text(), 'Tube: 0.1 mm below top')
+
+    def test_tube_below_the_tray_bottom_never_moves_xy(self):
+        from dataclasses import replace
+        self.backend.start_tray_survey(empty_rod_confirmed=True)
+        self.addCleanup(self.backend.finish_tray_survey)
+        self.backend.goto_hole(hole=23)
+        self.backend.lower_tube_to_view(-3000)
+        client = self.backend._client
+        client.config = replace(client.config, sample_bottom=-2900)
+        moved = []
+        self.bench.after_write = lambda port, command: moved.append(command) if port in ('COM3', 'COM4') and command.startswith('134 ') else None
+        with self.assertRaisesRegex(HardwareError, 'at or below the tray bottom'):
+            self.backend.jog_xy(100, 0, tube_down=True)
+        with self.assertRaisesRegex(HardwareError, 'lift clearance'):
+            self.backend.jog_xy(100, 0)
+        self.assertEqual(moved, [])
+        self.assertEqual(self.bench.ports['COM5'].position, -3000)
 
     def test_contact_close_to_view_height_still_stops_the_run(self):
         self.backend.start_tray_survey(empty_rod_confirmed=True)
@@ -602,6 +645,37 @@ class AlignmentBenchTests(unittest.TestCase):
             self.backend.lower_tube_to_view(-3700)
         self.assertEqual(self.bench.deepest_press, 8960)
         self.assertEqual(self.bench.ports['COM5'].limit, 12800)
+
+    def test_settling_just_short_of_the_view_height_is_arrival(self):
+        # 18 December: the lift stopped 23 counts short with its torque falling, and RAPID called it a touch.
+        self.backend.start_tray_survey(empty_rod_confirmed=True)
+        self.addCleanup(self.backend.finish_tray_survey)
+        self.backend.goto_hole(hole=1)
+        self.bench.short = 23
+        self.assertEqual(self.backend.lower_tube_to_view(-2402), -2379)
+        self.assertEqual(self.bench.deepest_press, 0)
+        self.assertEqual(self.bench.ports['COM5'].limit, 12800)
+
+    def test_lower_again_deeper_or_higher_from_a_view(self):
+        d = self.window()
+        d.map.cup_activated.emit(23)
+        self.wait(lambda: d._thread is None)
+        lift = self.bench.ports['COM5']
+        for mm, counts in ((20.0, -1922), (35.0, -3364), (15.0, -1442)):
+            d.view_height.setValue(mm)
+            self.click(d, d.lower_button)
+            self.assertEqual(d.status.text(), 'Done.')
+            self.assertEqual(lift.position, counts)
+            self.assertEqual(d.tube.text(), f'Tube: {mm:.1f} mm below top')
+        self.assertEqual(self.bench.deepest_press, 0)
+        self.assertEqual(lift.limit, 12800)
+        with self.assertRaisesRegex(HardwareError, 'Raise to top'):
+            self.backend.lower_tube_to_view(0)
+        self.click(d, d.raise_button)
+        self.assertEqual((lift.position, d.tube.text()), (0, 'Tube: at top'))
+        self.click(d, d.lower_button)
+        self.assertEqual(lift.position, -1442)
+        self.assertIsNone(self.store.pending())
 
     def test_no_torque_reading_keeps_tube_up(self):
         self.bench.reports_torque = False

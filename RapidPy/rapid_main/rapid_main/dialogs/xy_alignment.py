@@ -212,7 +212,9 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         self.raise_button = button(row, 'Raise to top', lambda: self._run('Raise to top'))
         self.tube = QtWidgets.QLabel('Tube: no reading yet')
         column.addWidget(self.tube)
-        self.lower_again = QtWidgets.QCheckBox('Lower again after each move')
+        self.lower_again = QtWidgets.QCheckBox('Lower again after Move Home and at each tested cup')
+        self.lower_again.setToolTip('Jog and Move To Cup keep a lowered tube where it is. '
+                                    'Move Home and Test All Cups raise it first.')
         self.lower_again.setChecked(True)
         column.addWidget(self.lower_again)
         if not maximum:
@@ -426,7 +428,8 @@ class XYAlignmentDialog(QtWidgets.QDialog):
             return
         needs_home = not getattr(backend, 'can_address_slots', True)
         if needs_home and (jog or set_cup is not None or label == 'Lower to view'):
-            self.status.setText('Use Move Home or Move To Cup first.')
+            self._notify(label, 'The motors were reconnected, or X and Y are not homed yet. '
+                         'Use Move Home or Move To Cup first.')
             return
         home = label == 'Move Home' or (bool(cups) and needs_home)
         if not self._simulated and (home or between or not self._confirmed):
@@ -496,7 +499,10 @@ class XYAlignmentDialog(QtWidgets.QDialog):
                 lower_tube()
                 return True
 
-            if z:
+            # Jog and Move To Cup keep a lowered tube where it is, above the tray bottom.
+            # Homing runs X and Y into their limit switches, so it raises the tube first.
+            stay = bool(z) and not home and not testing
+            if z and not stay:
                 raise_tube()
             if home:
                 xy = go_home()
@@ -506,9 +512,10 @@ class XYAlignmentDialog(QtWidgets.QDialog):
                 check_stop()
                 dx, dy, speed = jog
                 log.info('XY jog (%s, %s) at %s', dx, dy, speed)
-                xy = backend.jog_xy(dx, dy, speed=speed)
+                xy = backend.jog_xy(dx, dy, speed=speed, **({'tube_down': True} if stay else {}))
                 self.position_read.emit(None, xy)
-                view_again(xy)
+                if not stay:
+                    view_again(xy)
             down = False
             for index, cup in enumerate(cups):
                 if worker._stop_event.is_set() or (index and self._after.is_set()):
@@ -522,14 +529,16 @@ class XYAlignmentDialog(QtWidgets.QDialog):
                 check_stop()
                 target = self._positions[cup]
                 log.info('XY move to cup %s at %s', cup, target)
-                if target == self._saved[cup]:
+                if stay:
+                    xy = backend.move_xy_to(*target, tube_down=True)
+                elif target == self._saved[cup]:
                     backend.goto_hole(hole=cup)
                     xy = backend.read_xy_position()
                 else:
                     xy = backend.move_xy_to(*target)
                 log.info('XY cup %s stopped at %s', cup, xy)
                 self.position_read.emit(cup, xy)
-                down = view_again(xy)
+                down = False if stay else view_again(xy)
                 if worker._stop_event.wait(dwell) or self._after.is_set():
                     break
 
@@ -605,7 +614,18 @@ class XYAlignmentDialog(QtWidgets.QDialog):
         log.info('XY %s stopped: %s', label, message)
         if 'lift clearance' in message:
             message = 'The tube must be at the top. Use Raise to top.'
-        self.status.setText(f'{label} stopped. {message}')
+        elif 'between cups' in message:
+            message = 'The tray is not over a cup. Select a cup and press Move To Cup first.'
+        self._notify(label, f'{label} stopped. {message}')
+
+    def _notify(self, title, text):
+        """Show why nothing moved in the status line and in a box that can't be missed."""
+        self.status.setText(text)
+        if getattr(self, '_notice', None) is not None:
+            self._notice.close()
+        self._notice = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Warning, title, text,
+                                             QtWidgets.QMessageBox.StandardButton.Ok, self)
+        self._notice.open()  # not exec(): the motors' worker and timers keep running
 
     @QtCore.Slot()
     def _settled(self):

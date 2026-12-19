@@ -197,7 +197,7 @@ class SequenceLayoutSmokeTest(_TestAppMixin, unittest.TestCase):
             self.assertLess(fitted[0], _MAIN_MIN_WIDTH)
             self.assertLessEqual(fitted[0], int(tiny.width() * _MAIN_MAX_WIDTH_RATIO))
             self.assertLessEqual(mw.width(), fitted[0])
-            self.assertLessEqual(mw.maximumWidth(), fitted[0])
+            self.assertEqual(mw.maximumWidth(), 16777215)  # no maximum, so it can still be maximized
             self.assertLess(mw.width(), tiny.width())
             self.assertLessEqual(mw._sidebar.width(), _MAX_SIDEBAR_WIDTH)
             self.assertGreaterEqual(mw._sidebar.width(), _MIN_SIDEBAR_WIDTH)

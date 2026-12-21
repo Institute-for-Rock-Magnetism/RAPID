@@ -1045,6 +1045,10 @@ class SettingsPanel(QtWidgets.QWidget):
         mw = self.window()
         if not hasattr(mw, "config"):
             return
+        if self._vac_approved.isChecked() and not self._vac_approver.text().strip():
+            QtWidgets.QMessageBox.warning(self, "Settings", "Nothing was saved. “Allow queue runs with no pressure "
+                                          "reading” needs a name. Fill in Approved by on the Vacuum tab, or untick the box.")
+            return
         candidate = deepcopy(mw.config)
         self.save_to_config(candidate)
         if not self._apply_settings(candidate, "Settings"):

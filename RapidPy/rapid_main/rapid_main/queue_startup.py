@@ -38,6 +38,20 @@ class QueueEmptyRodStopProof:
 class QueueNativeStartup:
     """Original live startup only; an interrupted startup cannot replay its motion."""
     @classmethod
+    def check_station(cls, backend, vacuum):
+        """Raise for anything ``prepare`` would refuse, before asking the operator. It opens no port."""
+        confirmation = None
+        if getattr(backend, '_pulse_irm', None) is None:
+            af = getattr(backend._af_demag, '_controller', None)
+            if not isinstance(af, AdwinAFController):
+                raise HardwareSafetyError('Native AF cutoff is required.')
+            af.reload_confirmed_wiring(safety_path=backend._safety_store.path)
+            require_disabled_pulse(backend._config.pulse_irm, af.board.relay_wiring())
+            # Stands in for the answer ``prepare`` asks for. These bindings are discarded.
+            confirmation = dict(reason=NRM_REASON, supply_off_or_disconnected=None)
+        cls.station_bindings(backend, vacuum, confirmation=confirmation)
+
+    @classmethod
     def prepare(cls, backend, vacuum, plan, *, run_id, operator, empty_rod_confirmed=False, chain_slot=None,
                 operator_window=None):
         if (backend._config.general.nocomm is not False or empty_rod_confirmed is not True

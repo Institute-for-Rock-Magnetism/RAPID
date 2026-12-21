@@ -12,6 +12,8 @@ from PySide6 import QtCore, QtWidgets
 
 from rapid_main.app import MainWindow
 from rapid_main.config import AppConfig
+from rapid_main.hardware_contracts import config_fingerprint
+from rapid_main.panels.calibration import CalibrationCenterPanel
 from rapid_main.queue_field_outputs import require_nrm_plan
 from rapid_main.signal_zone import fit_peak
 from rapid_main.squid_height_survey import (
@@ -20,6 +22,9 @@ from rapid_main.squid_height_survey import (
 )
 from rapid_main.tray_rod import TrayRodScan
 from rapidpy_common.hardware_safety import HardwareSafetyError
+from rapidpy_common.adwin_af import AdwinBoardConfig
+from rapidpy_common.relay_wiring import RelayWiring
+from tests.test_queue_nrm_tray import NativeTrayFixture, offline_main_window
 from tests.test_queue_instruments import ScientificSerial
 from tests.test_queue_lift_transfer import LiftSerial
 from tests.test_queue_startup import QueueStartupFixture
@@ -331,7 +336,99 @@ class NativeTests(QueueStartupFixture, unittest.TestCase):
                                   commands=[dict(command_type='IRM')]))
 
 
+class NoPulseStationTests(NativeTrayFixture, unittest.TestCase):
+    """The start path in RAPID Main on a station with no pulse IRM and no pressure gauge."""
+
+    def setUp(self):
+        super().setUp()
+        self.window = offline_main_window()
+        self.addCleanup(self.window.deleteLater)
+        self.window.config = self.cfg
+        self.window._measurement_backend, self.window._vacuum_backend = self.backend, self.vacuum
+        self.backend._backend_errors = []
+        self.cfg.motor_station.lift_counts_per_cm, self.cfg.motor_station.lift_min_counts = 961., -120000
+        self.plan = plan_from_config(HeightSurveyRequest('Chip', 1), self.cfg)
+
+    def start(self):
+        return self.window._prepare_tray_rod_scan(self.plan, self.cfg, config_fingerprint(self.cfg), 'Operator')
+
+    def test_start_reaches_the_queue_owner_after_both_questions(self):
+        buttons = QtWidgets.QMessageBox.StandardButton
+        with (patch.object(QtWidgets.QMessageBox, 'question', return_value=buttons.Yes) as ask,
+              patch('rapid_main.queue_pulse_prompt.confirm_pulse_off', return_value=True) as pulse):
+            scan, reservation = self.start()
+        self.addCleanup(scan.startup.session.release)
+        self.assertEqual((ask.call_count, pulse.call_count), (1, 1))
+        self.assertIs(self.backend._queue_startup, scan.startup)
+        self.assertFalse(self.commands or self.writes)      # nothing moved or switched yet
+
+    def test_everything_missing_is_listed_before_any_question(self):
+        self.vacuum._cfg.output_only_approved = False
+        self.cfg.vacuum.output_only_approved = False
+        self.af.board = AdwinBoardConfig(wiring=RelayWiring())
+        with patch.object(QtWidgets.QMessageBox, 'question') as ask, self.assertRaises(ValueError) as refused:
+            self.start()
+        ask.assert_not_called()
+        self.assertIn('no pressure gauge', str(refused.exception))
+        self.assertIn('Relay Wiring Setup', str(refused.exception))
+        self.assertIsNone(self.store.pending())
+
+
+class NoPulseRunTests(NativeTrayFixture, unittest.TestCase):
+    """The whole survey with MCC vacuum outputs, no gauge and no pulse IRM."""
+    survey = NativeTests.survey
+
+    def setUp(self):
+        self.enterContext(patch('tests.test_queue_lift_transfer.LiftSerial', ChipLift))
+        super().setUp()
+        self.cfg.motor_station.lift_counts_per_cm, self.cfg.motor_station.lift_min_counts = 961., -120000
+        self.enterContext(patch('rapid_main.queue_pulse_prompt.confirm_pulse_off', return_value=True))
+
+    def test_picks_up_scans_and_returns_the_chip(self):
+        plan, result, targets = self.survey()
+        self.assertEqual(result.error, '')
+        self.assertFalse(result.recovery_required)
+        self.assertAlmostEqual(result.fit.peak.offset_mm, 4, delta=.2)
+        self.assertEqual(min(targets), plan.deepest_target)
+        self.assertIsNone(self.store.pending())
+
+
 class DesktopTests(unittest.TestCase):
+    def test_a_refused_start_pops_up(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+        def refuse(*_args):
+            raise ValueError('Reason to show')
+
+        panel = CalibrationCenterPanel(rod_scan_provider=refuse)
+        self.addCleanup(panel.deleteLater)
+        panel.set_procedure('squid_height')
+        panel._run_rod_scan()
+        box, = panel.findChildren(QtWidgets.QMessageBox)
+        self.assertEqual(box.text(), 'Reason to show')
+        box.close()
+        app.processEvents()
+
+    def test_gauge_free_approval_without_a_name_is_not_dropped_silently(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        config = AppConfig()
+        config.general.nocomm = True
+        with patch('rapid_main.app.AppConfig.load', return_value=config):
+            window = MainWindow()
+        self.addCleanup(window.deleteLater)
+        panel = window._settings_panel
+        panel._vac_approved.setChecked(True)
+        with (patch.object(QtWidgets.QMessageBox, 'warning') as warning,
+              patch.object(QtWidgets.QMessageBox, 'information'), patch.object(AppConfig, 'save') as save):
+            panel._save()
+            save.assert_not_called()
+            self.assertIn('needs a name', warning.call_args.args[2])
+            panel._vac_approver.setText('Operator')
+            panel._save()
+            save.assert_called()
+        self.assertTrue(window.config.vacuum.output_only_approved)
+        self.assertEqual(window.config.vacuum.output_only_approver, 'Operator')
+
     def test_practice_survey_runs_from_the_diagnostics_menu(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         with tempfile.TemporaryDirectory() as directory:

@@ -464,8 +464,17 @@ under `SIMULATED`.
 **Diagnostics → SQUID Height Survey…** tests whether the set measurement position (`MeasPos`)
 is where the SQUID signal is strongest. It uses a thin, magnetic rock chip.
 
-Before the first run, survey the tray. If the station has no pressure gauge, also tick **Allow
-queue runs with no pressure reading** in **Settings → Vacuum**, enter your name and save.
+Before the first run:
+
+- Survey the tray.
+- If the station has no pressure gauge, tick **Allow queue runs with no pressure reading** in
+  **Settings → Vacuum**, enter your name and save.
+- Confirm the AF relay wiring once on this PC. Turn the AF amplifier and any pulse supply off, open
+  **RapidPy ADwin Communications Tester** and use **Relays → Relay Wiring Setup**
+  ([steps](adwin-comms-user-manual.md#relay-wiring-setup)). RAPID uses it to check that the AF
+  coils are off before a sample moves.
+
+If anything is missing, **Start Survey** opens a message that lists it, and nothing moves.
 
 1. Lay the chip flat in a cup, 45 by default, and enter its thickness. Empty the glass tube.
 2. Check **Go past set position by**. The default is 10 mm. RAPID never allows more than 20 mm,

@@ -4100,11 +4100,26 @@ class MainWindow(QtWidgets.QMainWindow):
         backend, vacuum = self._measurement_backend, self._vacuum_backend
         if config_fingerprint(backend._config) != fingerprint:
             raise ValueError('Restore the accepted measurement and station settings before loading the standard.')
+        missing = []
         if (vacuum._cfg.mcc_outputs and not vacuum.pressure_telemetry_available and vacuum._cfg.warn_threshold > 0
                 and not vacuum._cfg.output_only_approval()):
-            raise ValueError('This station has no pressure gauge. In Settings → Vacuum, tick '
-                             '“Allow queue runs with no pressure reading”, enter your name and save.')
-        QueueNativeStartup.station_bindings(backend, vacuum)
+            missing.append('This station has no pressure gauge. In Settings → Vacuum, tick '
+                           '“Allow queue runs with no pressure reading”, enter your name and save.')
+        af = getattr(backend._af_demag, '_controller', None)
+        if af is not None and getattr(backend, '_pulse_irm', None) is None:
+            try:
+                confirmed = af.board.current_relay_wiring().confirmed
+            except ValueError as exc:
+                missing.append(str(exc))
+            else:
+                if not confirmed:
+                    missing.append('The AF relay wiring has not been confirmed on this PC. RAPID needs it to check that '
+                                   'the AF coils are off before a sample moves. Turn the AF amplifier and any '
+                                   'pulse supply off, open RapidPy ADwin Communications Tester from the Start menu, '
+                                   'then use Relays → Relay Wiring Setup.')
+        if missing:
+            raise ValueError('\n\n'.join(missing))
+        QueueNativeStartup.check_station(backend, vacuum)
         request = plan.request
         if isinstance(plan, HeightSurveyPlan):
             title, message = 'Survey the SQUID height', (

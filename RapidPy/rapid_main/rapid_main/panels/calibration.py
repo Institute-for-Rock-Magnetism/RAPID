@@ -716,6 +716,11 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             self._rod_run.setEnabled(True)
             self._rod_stop.setEnabled(False)
             self._status.setText(str(exc))
+            # The status line can be scrolled out of view, so a refused start also says so in front.
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Warning, "Scan did not start", str(exc),
+                                        QtWidgets.QMessageBox.StandardButton.Ok, self)
+            box.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+            box.open()
         finally:
             self._rod_configuring = False
 

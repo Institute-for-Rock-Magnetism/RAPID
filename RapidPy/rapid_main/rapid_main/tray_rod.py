@@ -9,6 +9,7 @@ from rapidpy_common.motor_diagnostic_safety import verify_stopped_in_place
 from .queue_acquisition import run_queue_acquisition
 from .queue_station import QueueStationGeometry
 from .rod_calibration import RodFit, RodFitError, RodReading, RodScanPlan, plan_rod_scan, scan_rod
+from .squid_height_survey import HeightSurveyFit, HeightSurveyPlan, creep_down, plan_from_config, scan_height_survey
 from .squid_rod_calibration import SquidRodFit, SquidRodPlan, coil_factors, plan_squid_rod, scan_squid_rod
 
 
@@ -23,6 +24,12 @@ def validate_tray_standard(config, plan):
         station.xy_target(slot)
         station.xy_target(station.nearest_empty(slot))
     scale = config.motor_station.lift_counts_per_cm
+    if isinstance(plan, HeightSurveyPlan):
+        if config.squid.range_label != '1×':
+            raise ValueError('Select the calibrated 1× SQUID range before the survey.')
+        if plan != plan_from_config(request, config, cup_floor=plan.cup_floor):
+            raise ValueError('The station settings changed. Start the survey again.')
+        return station
     if isinstance(plan, SquidRodPlan):
         regular = plan_squid_rod(request, zero_pos=config.motion.zero_pos, meas_pos=config.motion.meas_pos,
             counts_per_cm=scale, axis_factors_emu=coil_factors(config.calibration), settle_s=config.squid.settle_time)
@@ -43,7 +50,7 @@ def validate_tray_standard(config, plan):
 
 @dataclass(frozen=True)
 class _CalibrationEvidence:
-    fit: RodFit | SquidRodFit | None
+    fit: RodFit | SquidRodFit | HeightSurveyFit | None
     scientific_error: str
     readings: tuple
 
@@ -56,21 +63,30 @@ class TrayRodScan:
         self.operator = operator
         self.chain_slot = chain_slot
         self.startup = None
+        self.finish_requested = lambda: False
+        self._ran = False
         self.run_id = 'rod-calibration-' + uuid4().hex
 
+    def prepare(self, operator_window=None):
+        """Create the queue owner. Without pulse IRM hardware this asks the operator, on the GUI thread."""
+        self.startup = self.backend.prepare_queue_lifetime(self.vacuum,
+            dict(kind='tray_rod_calibration', calibration_plan=asdict(self.plan)), run_id=self.run_id,
+            empty_rod_confirmed=True, operator=self.operator, chain_slot=self.chain_slot,
+            **({'operator_window': operator_window} if operator_window is not None else {}))
+
     def __call__(self, plan, readings, evidence, *, cancelled):
-        if self.startup is not None or plan != self.plan:
+        if self._ran or plan != self.plan:
             raise HardwareSafetyError('Run the original tray calibration plan once under a new queue owner.')
         backend = self.backend
         validate_tray_standard(backend._config, plan)
         if cancelled():
             raise InterruptedError('Tray calibration was canceled before startup.')
+        self._ran = True
         original_sample = backend._sample_name
         original_run = backend._run_id
         original_cancel = backend._halt_check
-        self.startup = backend.prepare_queue_lifetime(self.vacuum,
-            dict(kind='tray_rod_calibration', calibration_plan=asdict(plan)), run_id=self.run_id,
-            empty_rod_confirmed=True, operator=self.operator, chain_slot=self.chain_slot)
+        if self.startup is None:
+            self.prepare()
         session = self.startup.session
         transfer = evidence['tray_transfer'] = dict(queue_token=session.token, run_id=self.run_id)
         evidence['mount_confirmed_by'] = self.operator
@@ -82,19 +98,26 @@ class TrayRodScan:
                 request = plan.request
                 loaded = backend.load_queue_specimen(request.tray_slot, request.standard, file_id=self.run_id)
                 transfer['loaded'] = loaded.to_dict()
-                certified_counts = request.height_cm * plan.counts_per_cm
-                transfer['certified_height_counts'] = certified_counts
-                tolerance = max(1., certified_counts * request.threshold_percent / 200)
-                if abs(loaded.sample_height - certified_counts) > tolerance:
-                    outcome = _CalibrationEvidence(None,
-                        'The measured tray standard height disagrees with its certified height.', ())
+                if isinstance(plan, HeightSurveyPlan):
+                    expected, tolerance = plan.loaded_height
+                    transfer['expected_height_counts'] = expected
+                    found = plan.thickness_counts(loaded.sample_height) / plan.counts_per_mm
+                    mismatch = (f'The lift measured {found:.1f} mm in cup {request.tray_slot}, not the '
+                                f'{request.thickness_mm:g} mm entered. Check the cup and the thickness.')
                 else:
-                    kind = 'squid' if isinstance(plan, SquidRodPlan) else 'susceptibility'
+                    expected = request.height_cm * plan.counts_per_cm
+                    transfer['certified_height_counts'] = expected
+                    tolerance = max(1., expected * request.threshold_percent / 200)
+                    mismatch = 'The measured tray standard height disagrees with its certified height.'
+                if abs(loaded.sample_height - expected) > tolerance:
+                    outcome = _CalibrationEvidence(None, mismatch, ())
+                else:
+                    kind = 'squid' if isinstance(plan, (SquidRodPlan, HeightSurveyPlan)) else 'susceptibility'
                     detector_label = 'squid' if kind == 'squid' else 'bridge'
                     coordinator._validate()
                     coordinator.fields.verify_off(session)
                     outcome = run_queue_acquisition(backend, kind,
-                        lambda: self._scan(coordinator, kind, readings, cancelled), rod_plan=plan)
+                        lambda: self._scan(coordinator, kind, readings, cancelled, loaded.sample_height), rod_plan=plan)
                     transfer['acquisition_record_id'] = backend._last_queue_acquisition.record_id
                     evidence[detector_label] = self.startup.instruments.profile[kind]
                 returned = backend.return_queue_specimen()
@@ -125,16 +148,17 @@ class TrayRodScan:
             raise RodFitError(outcome.scientific_error)
         return outcome.fit
 
-    def _scan(self, coordinator, kind, readings, cancelled):
+    def _scan(self, coordinator, kind, readings, cancelled, loaded_height):
         plan, backend = self.plan, self.backend
         table, session = coordinator.table, coordinator.session
         motor, axis = table.motor, table.axes['updown']
         instruments = self.startup.instruments
         is_squid = kind == 'squid'
+        is_survey = isinstance(plan, HeightSurveyPlan)
         sensor = instruments.squid if is_squid else instruments.bridge
         low = plan.deepest_target if is_squid else min(plan.positions)
         high = plan.baseline_position if is_squid else max(plan.positions)
-        point_budget = len(plan.positions) + (2 * plan.fine_half_count + 6 if is_squid else 2)
+        point_budget = plan.reading_budget if is_survey else len(plan.positions) + (2 * plan.fine_half_count + 6 if is_squid else 2)
         deadline = time.monotonic() + 360 + (30 + (plan.settle_s if is_squid else 0)) * point_budget
         before_cancel = motor._motion_cancel_check
 
@@ -157,16 +181,21 @@ class TrayRodScan:
                 raise HardwareSafetyError(error)
             table._clearance({'updown': samples})
 
-        def move(target):
+        def move(target, *, creep=False):
             verify_grip()
             if not low <= target <= high:
                 raise HardwareSafetyError('The calibration target lies outside its accepted scan envelope.')
-            outcome = motor.updown_move(axis, target, 0 if is_squid else 1)
+            if creep:
+                creep_down(motor, axis, target, counts_per_cm=plan.counts_per_cm, sleep=table.sleep)
+            else:
+                outcome = motor.updown_move(axis, target, 0 if is_squid else 1)
+                if outcome.success is not True:
+                    raise HardwareSafetyError('The loaded lift did not verify the calibration position.')
             samples, error = verify_stopped_in_place(motor, axis, sleep=table.sleep)
             if error:
                 raise HardwareSafetyError(error)
             position = samples[-1]['position_raw']
-            if (outcome.success is not True or abs(position - target) > plan.readback_tolerance
+            if (abs(position - target) > plan.readback_tolerance
                     or motor.check_internal_status(axis, 4) != 0):
                 raise HardwareSafetyError('The loaded lift did not verify the calibration position.')
             verify_grip()
@@ -177,14 +206,18 @@ class TrayRodScan:
             zero = sensor.zero()
             return RodReading(target, move(target), sensor.measure(), zero)
 
-        def sample_squid(target):
-            position = move(target)
+        def sample_squid(target, *, creep=False):
+            position = move(target, creep=creep)
             ready = time.monotonic() + plan.settle_s
             while (remaining := ready - time.monotonic()) > 0:
                 verify_grip()
                 table.sleep(min(.05, remaining))
             verify_grip()
             return position, sensor.read_raw_xyz()
+
+        def sample_height(phase, target):
+            # Every step below the first point may meet the end of the lift's travel.
+            return sample_squid(target, creep=phase == 'scan' and target < plan.positions[0])
 
         motor._motion_cancel_check = lambda: cancelled() or time.monotonic() >= deadline or (
             before_cancel is not None and before_cancel())
@@ -197,6 +230,11 @@ class TrayRodScan:
             else:
                 sensor.test_connection()
             instruments.validate()
+            if is_survey:
+                fit = scan_height_survey(plan, sample_height, readings, cancelled=cancelled,
+                                         thickness=plan.thickness_counts(loaded_height), finish=self.finish_requested)
+                home()
+                return _CalibrationEvidence(fit, '', tuple(readings))
             try:
                 fit = (scan_squid_rod(plan, sample_squid, readings, cancelled=cancelled) if is_squid else
                        scan_rod(plan, sample_bridge, readings, cancelled=cancelled))

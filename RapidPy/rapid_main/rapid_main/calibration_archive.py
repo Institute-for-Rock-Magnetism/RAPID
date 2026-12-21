@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 #: Kinds of calibration run and the name each run folder starts with.
-KINDS = {'tray_survey': 'tray-survey', 'xy_alignment': 'xy-alignment'}
+KINDS = {'tray_survey': 'tray-survey', 'xy_alignment': 'xy-alignment', 'squid_height': 'squid-height'}
 
 #: Where 4.1.3 and earlier saved tray surveys, still read for the history.
 LEGACY_FOLDERS = {'tray_survey': 'tray_surveys'}
@@ -30,6 +30,9 @@ RAPID saves every calibration run here, one folder per run:
 - `xy_alignment`: Diagnostics → XY Tray Alignment. `session.json` says who changed
   which cups, `positions_before.csv` and `positions_after.csv` hold every cup's X and Y,
   and `changes.csv` lists each edit.
+- `squid_height`: Diagnostics → SQUID Height Survey. `survey.json` holds the plan, the
+  readings and the fitted peak, `readings.csv` every reading as it was taken, and
+  `profile.csv` the chip's signal by height.
 
 Times in folder names are the station's local time. Files are never changed after a run.
 """

@@ -30,6 +30,10 @@ def require_disabled_pulse(config, wiring):
 
 
 def require_nrm_plan(plan):
+    if (plan.get('kind') == 'tray_rod_calibration' and isinstance(plan.get('calibration_plan'), dict)
+            and not plan.get('commands') and not plan.get('samples')):
+        return  # A tray scan only lifts and reads. No step in it can apply a field.
+
     def nrm(row):
         labels = row.get('measurement_labels')
         if not isinstance(labels, (list, tuple)) or not labels or any(not isinstance(label, str) for label in labels):

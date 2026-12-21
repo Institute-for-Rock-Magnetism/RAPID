@@ -25,7 +25,10 @@ from rapid_main.calibration_registry import (
 from rapid_main.config import AppConfig
 from rapid_main.hardware_contracts import MeasurementBackend
 from rapid_main.panels.automated_calibration import AutomatedCalibrationPanel
+from rapid_main.panels.height_survey import HeightSurveyPanel
+from rapid_main.squid_height_survey import HeightSurveyRequest
 from rapid_main.rod_calibration import RodScanRequest, RodScanWorker
+from rapid_main.signal_zone import height_text, zone_lines
 from rapid_main.squid_rod_calibration import SquidRodFit, SquidRodRequest
 from rapid_main.uchannel import CoreGeometry, EprTubeGeometry, UChannelRequest, UChannelSummary
 from rapid_main.thermal import (
@@ -121,6 +124,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._procedure.addItem("Thermal Routine Planning", "thermal_routine")
         self._procedure.addItem("Susceptibility Rod Scan", "susceptibility_rod")
         self._procedure.addItem("SQUID Rod Scan", "squid_rod")
+        self._procedure.addItem("SQUID Height Survey", "squid_height")
         self._procedure.addItem("U-channel Scan", "uchannel")
         if self._autocal_service is not None:
             self._procedure.addItem("Automated calibration", "autocal")
@@ -330,6 +334,10 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._on_channel_kind_changed()
         fl.addRow(self._channel_box)
 
+        self._height_panel = HeightSurveyPanel()
+        self._height_panel.finish_button.clicked.connect(self._finish_height_survey)
+        fl.addRow(self._height_panel)
+
         fl.addRow("Artifact folder:", self._rod_artifact_dir)
         self._rod_run = QtWidgets.QPushButton("Run Rod Scan")
         self._rod_run.clicked.connect(self._run_rod_scan)
@@ -338,10 +346,12 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._rod_stop.clicked.connect(self.stop_rod_scan)
         rod_buttons = QtWidgets.QHBoxLayout()
         rod_buttons.addWidget(self._rod_run)
+        rod_buttons.addWidget(self._height_panel.finish_button)
         rod_buttons.addWidget(self._rod_stop)
         self._scan_buttons = QtWidgets.QWidget()
         self._scan_buttons.setLayout(rod_buttons)
         fl.addRow(self._scan_buttons)
+        fl.addRow(self._height_panel.plot)
 
         button_row = QtWidgets.QHBoxLayout()
         self._run_auto_btn = QtWidgets.QPushButton("Run Automated")
@@ -486,7 +496,8 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         is_squid_rod = key == "squid_rod"
         is_rod = is_squid_rod or key == "susceptibility_rod"
         is_channel = key == "uchannel"
-        is_scan = is_rod or is_channel
+        is_height = key == "squid_height"
+        is_scan = is_rod or is_channel or is_height
         is_baseline = not (is_autocal or is_irm or is_thermal or is_scan)
         if self._autocal_panel is not None:
             self._autocal_panel.setVisible(is_autocal)
@@ -499,10 +510,14 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._thermal_box.setVisible(is_thermal)
         self._rod_box.setVisible(is_rod)
         self._channel_box.setVisible(is_channel)
-        self._procedure_form.setRowVisible(self._rod_artifact_dir, is_scan)
+        for widget in (self._height_panel, self._height_panel.plot, self._height_panel.finish_button):
+            widget.setVisible(is_height)
+        self._procedure_form.setRowVisible(self._rod_artifact_dir, is_scan and not is_height)
         self._procedure_form.setRowVisible(self._scan_buttons, is_scan)
-        self._rod_run.setText("Run U-channel Scan" if is_channel else "Run Rod Scan")
-        self._rod_stop.setText("Stop Scan")
+        self._rod_run.setText("Run U-channel Scan" if is_channel else "Start Survey" if is_height else "Run Rod Scan")
+        self._rod_stop.setText("Stop Now" if is_height else "Stop Scan")
+        self._rod_stop.setToolTip("Stops the lift where it is, still holding the chip. Afterwards use "
+                                  "Diagnostics → Shut Down Interrupted Queue…" if is_height else "")
         if is_rod:
             self._rod_form.setRowVisible(self._rod_reference, not is_squid_rod)
             self._rod_form.setRowVisible(self._rod_drift_limit, is_squid_rod)
@@ -662,7 +677,9 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             if self._rod_scan_provider is None:
                 raise ValueError("A scan backend is unavailable.")
             is_channel = self._procedure.currentData() == "uchannel"
-            request = self._channel_request() if is_channel else self._rod_request()
+            is_height = self._procedure.currentData() == "squid_height"
+            request = (self._channel_request() if is_channel else self._height_panel.request() if is_height
+                       else self._rod_request())
             identity = request.specimen if is_channel else request.standard
             prepared = self._rod_scan_provider(request, folder)
             if prepared is None:
@@ -675,6 +692,12 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             if is_channel:
                 job.report_progress = self._rod_worker.readings_recorded.emit
                 self._rod_worker.readings_recorded.connect(self._on_uchannel_readings)
+            elif is_height:
+                job.report_progress = self._rod_worker.readings_recorded.emit
+                self._rod_worker.readings_recorded.connect(self._on_height_readings)
+                self._height_panel.clear()
+                self._height_panel.set_running(True)
+                self._result.clear()
             self._set_last_calibration_artifact(None)
             self._procedure.setEnabled(False)
             self._rod_run.setEnabled(False)
@@ -685,6 +708,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             if self._rod_worker is not None:
                 self._rod_worker.deleteLater()
                 self._rod_worker = None
+            self._height_panel.set_running(False)
             if lease is not None:
                 lease.release()
             self._rod_lease = None
@@ -702,6 +726,32 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             plan = worker.job.plan
             self._status.setText(f"Scanning {plan.request.specimen}. {count} of {plan.reading_budget} readings saved.")
 
+    @QtCore.Slot(int)
+    def _on_height_readings(self, count: int) -> None:
+        worker = self._rod_worker
+        if worker is not None and self.sender() is worker:
+            plan, readings = worker.job.plan, worker.job.readings[:count]
+            self._height_panel.show_readings(plan, readings)
+            if not worker.isInterruptionRequested() and self._height_panel.finish_button.isEnabled():
+                self._status.setText(f"Reading {count} of about {plan.reading_budget}. "
+                                     f"Lift at {readings[-1].position:,d} counts.")
+
+    def _finish_height_survey(self) -> None:
+        if self._rod_worker is not None:
+            self._rod_worker.job.finish_early()
+            self._height_panel.finish_button.setEnabled(False)
+            self._status.setText("Finishing after this reading, then returning the chip…")
+
+    def _show_height_result(self, job, result) -> None:
+        label = "Simulated survey" if result.simulated else "Survey"
+        if result.fit is None:
+            self._status.setText(f"{label} stopped. {result.error}")
+            lines = [result.error]
+        else:
+            lines = self._height_panel.show_fit(job.plan, job.readings, result.fit)
+            self._status.setText(f"{label} finished. {lines[0]}")
+        self._result.setPlainText("\n".join([*lines, f"Saved in {result.artifact.parent}"]))
+
     def _rod_scan_finished(self) -> None:
         worker = self._rod_worker
         if worker is None:
@@ -715,6 +765,10 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._procedure.setEnabled(True)
         self._rod_run.setEnabled(True)
         self._rod_stop.setEnabled(False)
+        self._height_panel.set_running(False)
+        is_height = isinstance(worker.job.plan.request, HeightSurveyRequest)
+        if is_height:
+            worker.job.report_progress = None
         is_channel = isinstance(worker.job.plan.request, UChannelRequest)
         if is_channel:
             worker.job.report_progress = None
@@ -722,6 +776,11 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         result = worker.result
         if result is None:
             self._status.setText(f"Scan evidence could not be saved. {worker.error}")
+            return
+        if is_height:
+            self._show_height_result(worker.job, result)
+            if result.recovery_required:
+                self.rod_scan_recovery_required.emit("Recover Verify Stopped in DC Motors before closing or resuming motion.")
             return
         if is_channel:
             label = "Simulated U-channel scan" if result.simulated else "U-channel scan"
@@ -745,6 +804,13 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
                          f"Proposed zero position   {fit.zero_position:,d} counts",
                          f"Independent center reading ({fit.selected_axis})   {fit.verification_emu:.9g} emu",
                          f"Maximum baseline drift   {drift:.9g} emu"]
+                if fit.peak:
+                    plan = worker.job.plan
+                    lines += [f"Fitted curve: strongest signal {height_text(fit.peak.offset_mm)} "
+                              f"(± {fit.peak.error_mm:.1f} mm).",
+                              *zone_lines(fit.peak, plan.meas_pos, plan.counts_per_cm / 10)]
+                else:
+                    lines.append("The curve fit found no optimal zone in the fine scan.")
             else:
                 lines = [f"Proposed coil position   {fit.coil:,d} counts",
                          f"Proposed moment factor   {fit.moment_factor_cgs:.9g}",

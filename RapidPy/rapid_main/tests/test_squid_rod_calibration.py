@@ -53,6 +53,17 @@ class SquidRodTests(unittest.TestCase):
         self.assertEqual([reading.phase for reading in readings[-2:]], ['verify_center', 'verify_baseline'])
         self.assertGreater(min(reading.target for reading in readings), plan.meas_pos)
 
+    def test_curve_fit_reports_the_optimal_zone_beside_the_proposal(self):
+        plan, readings = plan_for(), []
+        fit = scan_squid_rod(plan, lambda position: (position, response_at(position)), readings,
+                             cancelled=lambda: False)
+        center = (-96160 - plan.standard_center_offset - plan.meas_pos) / 96.1
+        half = 360 / 96.1 * math.sqrt(2 * math.log(1 / .99))
+        self.assertAlmostEqual(fit.peak.offset_mm, center, delta=.05)
+        self.assertAlmostEqual(fit.peak.zone_high_mm - fit.peak.zone_low_mm, 2 * half, delta=.05)
+        self.assertAlmostEqual(plan.meas_pos + fit.peak.offset_mm * 96.1, fit.measurement_position,
+                               delta=plan.fine_interval / 2)
+
     def test_unbracketed_signal_and_bad_plane_are_blocked(self):
         with self.assertRaisesRegex(ValueError, 'accepted negative'):
             plan_for(zero_pos=-100000)

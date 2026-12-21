@@ -180,12 +180,15 @@ class RodScanJob:
         self.config_hash = config_hash
         self.scan = scan
 
+    def new_readings(self):
+        return []
+
     def run(self, *, cancelled):
         started = datetime.now(timezone.utc).isoformat()
         simulated = self.scan is None
-        readings = []
-        fit, error, station_evidence = None, '', {}
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        readings = self.new_readings()
+        fit, error, station_evidence = None, '', {}
         if self.path.exists():
             raise FileExistsError(f'The rod scan evidence already exists at {self.path}.')
         temporary = self.path.with_name(f'.{self.path.name}.{uuid4().hex}.tmp')

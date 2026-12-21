@@ -81,6 +81,10 @@ from rapidpy_common.notify import (
 )
 from .data_sync import DataSync
 from .dialogs.data_sync import DataSyncDialog
+from .dialogs.help_search import (
+    GuideSection, HelpSearchDialog, MenuSearchField, SearchEntry, guide_entries, menu_entries, panel_entries,
+    vb6_entries,
+)
 from .dialogs.notifications import NotificationsDialog
 from .dialogs.startup_homing import StartupHomingDialog, ask_to_home
 from .dialogs import (
@@ -3053,7 +3057,7 @@ class MainWindow(QtWidgets.QMainWindow):
         dm.addAction("DC &Motors",    self._launch_dc_motors)
         dm.addAction("&Tray Survey…", self._launch_tray_survey)
         dm.addAction("XY Tray Alignment…", self._launch_xy_alignment)
-        dm.addAction("&SQUID Comm",   self._launch_squid)
+        self._squid_comm_action = dm.addAction("&SQUID Comm", self._launch_squid)
         dm.addAction("&Vacuum",       self._launch_vacuum)
         self._usb234_test_action = dm.addAction("USB-234 Output Test…", self._launch_usb234_test)
         self._usb234_test_action.setEnabled(not self.config.general.nocomm)
@@ -3100,8 +3104,14 @@ class MainWindow(QtWidgets.QMainWindow):
         dm.addAction("&VRM Data Collection", self._launch_vrm)
         dm.addAction("Calibrate &Rod", self._launch_calibrate_rod)
         dm.addAction("U-channel Scan", self._launch_uchannel_scan)
+        dm.insertAction(self._squid_comm_action, dm.addAction("SQUID &Height Survey…", self._launch_squid_height_survey))
 
         hm = mb.addMenu("&Help")
+        self._help_field = MenuSearchField(hm, self._open_help_search)
+        hm.addAction(self._help_field)
+        self._help_search_action = hm.addAction("&Search RAPID…", self._open_help_search)
+        self._help_search_action.setShortcuts([QtGui.QKeySequence("F1"), QtGui.QKeySequence("Ctrl+K")])
+        hm.addSeparator()
         hm.addAction("Open &Error Log Folder", self._open_error_log_folder)
         hm.addAction("&Quick Start", self._launch_startup_guide)
         hm.addAction("Where did this &VB6 control go?", self._launch_transition_help)
@@ -3947,6 +3957,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._calibration_panel.set_procedure("susceptibility_rod")
         self.set_status("Opened Susceptibility Rod Scan in Calibration Center.")
 
+    def _launch_squid_height_survey(self) -> None:
+        self._nav_select(5)
+        self._calibration_panel.set_procedure("squid_height")
+        self.set_status("Opened SQUID Height Survey in Calibration Center.")
+
     def _launch_uchannel_scan(self) -> None:
         self._nav_select(5)
         self._calibration_panel.set_procedure("uchannel")
@@ -3965,6 +3980,8 @@ class MainWindow(QtWidgets.QMainWindow):
         from .hardware_contracts import _build_motor_controller_config
         from .rod_calibration import RodScanJob, plan_rod_scan
         from .squid_rod_calibration import SquidRodRequest, SquidRodScanJob, coil_factors, plan_squid_rod
+        from .calibration_archive import new_run_folder
+        from .squid_height_survey import HeightSurveyJob, HeightSurveyRequest, plan_from_config, surveyed_cup_floor
         from .uchannel import UChannelJob, UChannelRequest, plan_uchannel, plan_uchannel_from_config
 
         if self._shutdown_cleanup_requested or self._has_active_automation():
@@ -3978,7 +3995,14 @@ class MainWindow(QtWidgets.QMainWindow):
         meas_pos = config.motion.meas_pos or (-97500 if simulator else 0)
         is_squid = isinstance(request, SquidRodRequest)
         is_channel = isinstance(request, UChannelRequest)
-        if is_channel:
+        is_height = isinstance(request, HeightSurveyRequest)
+        if is_height:
+            data_root = Path(config.general.data_dir or Path.home() / 'RAPID_data').expanduser()
+            floor = None if simulator else surveyed_cup_floor(data_root, request.tray_slot)
+            plan = plan_from_config(request, config, cup_floor=floor, simulated=simulator)
+            resource, sensor_class, sensor_settings = 'squid', SquidBackendAdapter, config.squid
+            job_class, artifact_prefix = HeightSurveyJob, 'squid-height'
+        elif is_channel:
             if simulator:
                 plan = plan_uchannel(request, meas_pos=meas_pos, counts_per_cm=counts_per_cm,
                     carriage_limit=config.motor_station.lift_min_counts or -120000,
@@ -4003,12 +4027,19 @@ class MainWindow(QtWidgets.QMainWindow):
             resource, sensor_class, sensor_settings = 'susceptibility', SusceptibilityBackendAdapter, susceptibility
             job_class, artifact_prefix = RodScanJob, 'susceptibility-rod'
         suffix = '' if is_channel else '.json'
-        path = Path(folder).expanduser() / f'{artifact_prefix}-{uuid.uuid4().hex}{suffix}'
+        # The survey's folder comes first: nothing may fail between claiming the station and starting.
+        path = (new_run_folder(data_root / 'SIMULATED' if simulator else data_root, 'squid_height',
+                               datetime.now(timezone.utc)) / 'survey.json') if is_height else Path(folder).expanduser() / f'{artifact_prefix}-{uuid.uuid4().hex}{suffix}'
         fingerprint = config_fingerprint(config)
         scan = None
         lease = None
         if not simulator and not is_channel and request.tray_slot is not None:
-            prepared = self._prepare_tray_rod_scan(plan, config, fingerprint, operator)
+            prepared = None
+            try:
+                prepared = self._prepare_tray_rod_scan(plan, config, fingerprint, operator)
+            finally:
+                if prepared is None and is_height:
+                    path.parent.rmdir()
             if prepared is None:
                 return None
             scan, lease = prepared
@@ -4060,6 +4091,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _prepare_tray_rod_scan(self, plan, config, fingerprint, operator):
         from .queue_startup import QueueNativeStartup
+        from .squid_height_survey import HeightSurveyPlan
         from .tray_rod import TrayRodReservation, TrayRodScan, validate_tray_standard
 
         if not self._uses_native_queue():
@@ -4068,12 +4100,27 @@ class MainWindow(QtWidgets.QMainWindow):
         backend, vacuum = self._measurement_backend, self._vacuum_backend
         if config_fingerprint(backend._config) != fingerprint:
             raise ValueError('Restore the accepted measurement and station settings before loading the standard.')
+        if (vacuum._cfg.mcc_outputs and not vacuum.pressure_telemetry_available and vacuum._cfg.warn_threshold > 0
+                and not vacuum._cfg.output_only_approval()):
+            raise ValueError('This station has no pressure gauge. In Settings → Vacuum, tick '
+                             '“Allow queue runs with no pressure reading”, enter your name and save.')
         QueueNativeStartup.station_bindings(backend, vacuum)
         request = plan.request
-        if QtWidgets.QMessageBox.question(self, 'Confirm empty rod and tray standard',
+        if isinstance(plan, HeightSurveyPlan):
+            title, message = 'Survey the SQUID height', (
+                f'RAPID will home the motors, pick up {request.standard} from cup {request.tray_slot} and lower it through '
+                f'hole {station.nearest_empty(request.tray_slot)}.\n\n'
+                f'Lowest point: {plan.deepest_target:,d} counts, with the chip {request.past_mm:g} mm past the set '
+                f'measurement position ({plan.meas_pos:,d}).\n\nConfirm that:\n'
+                f'• the lift can travel to {plan.deepest_target:,d} counts\n'
+                f'• the chip lies flat in cup {request.tray_slot} and is the only sample on the tray path\n'
+                '• the glass tube is empty\n• you can reach the emergency stop\n\nStart?')
+        else:
+            title, message = 'Confirm empty rod and tray standard', (
                 f'Confirm that the control rod is empty, the work area is clear, and {request.standard} '
                 f'is seated in tray slot {request.tray_slot}. Confirm that slot '
-                f'{station.nearest_empty(request.tray_slot)} is empty for the scan.',
+                f'{station.nearest_empty(request.tray_slot)} is empty for the scan.')
+        if QtWidgets.QMessageBox.question(self, title, message,
                 QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
                 QtWidgets.QMessageBox.StandardButton.No) != QtWidgets.QMessageBox.StandardButton.Yes:
             return None
@@ -4091,6 +4138,13 @@ class MainWindow(QtWidgets.QMainWindow):
         scan = TrayRodScan(backend, vacuum, plan, operator=operator, chain_slot=chain_slot)
         lease = self.acquire_devices(('measurement', 'changer', 'af_demag', 'vacuum', 'squid', 'susceptibility'),
                                      'queue_workflow', allow_reentrant=False)
+        if getattr(backend, '_pulse_irm', None) is None:
+            # Only the operator can confirm the pulse supply is off, so ask here on the GUI thread.
+            try:
+                scan.prepare(self)
+            except Exception:
+                lease.release()
+                raise
         return scan, TrayRodReservation(scan, lease, self._settle_tray_rod_scan)
 
     def _settle_tray_rod_scan(self, scan, lease):
@@ -5151,6 +5205,29 @@ class MainWindow(QtWidgets.QMainWindow):
             self._webcam_dlg = WebcamDialog(self)
         self._present_tool(self._webcam_dlg, "tool:webcam", "Webcam Monitor", icon="📷")
 
+    def _help_entries(self) -> list:
+        """Everything Help can find, read from the live menus and panels so it is never out of date."""
+        entries = [entry for entry in menu_entries(self.menuBar()) if entry.title != "Search RAPID…"]
+        calibration = self._calibration_panel
+
+        def open_procedure(key):
+            self._nav_select(5)
+            calibration.set_procedure(key)
+
+        box = calibration._procedure
+        for index in range(box.count()):
+            entries.append(SearchEntry(box.itemText(index), "Calibration", "Calibration Center",
+                                       lambda key=box.itemData(index): open_procedure(key)))
+        for index, name in enumerate(("Dashboard", "Sample Queue", "Sequence", "Live Measurement", "Settings",
+                                      "Calibration Center")):
+            entries += panel_entries(self._stack.widget(index), name, lambda i=index: self._nav_select(i),
+                                     kind="Setting" if name == "Settings" else "Panel")
+        return entries + vb6_entries(self._open_transition_destination) + guide_entries(
+            lambda title, body: GuideSection(title, body, self).show())
+
+    def _open_help_search(self, text: str = "") -> None:
+        HelpSearchDialog(self, self._help_entries(), text if isinstance(text, str) else "").open()
+
     def _launch_transition_help(self) -> None:
         if not hasattr(self, "_transition_help_dlg"):
             self._transition_help_dlg = TransitionHelpDialog(self)
@@ -5176,6 +5253,7 @@ class MainWindow(QtWidgets.QMainWindow):
         launchers = {
             "dc_motors": self._launch_dc_motors,
             "tray_survey": self._launch_tray_survey,
+            "squid_height": lambda: self._launch_squid_height_survey(),
             "xy_alignment": lambda: self._launch_xy_alignment(),
             "vacuum": self._launch_vacuum,
             "squid": self._launch_squid,

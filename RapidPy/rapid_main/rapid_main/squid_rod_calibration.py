@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import math
 
 from .rod_calibration import RodFitError, RodScanJob
+from .signal_zone import Peak, fit_peak
 
 
 SQUID_ROD_PROCEDURE = 'calibration/squid-rod'
@@ -104,6 +105,16 @@ class SquidRodFit:
     fitted_peak_emu: float
     verification_emu: float
     baseline_drift_emu: tuple[float, float, float]
+    peak: Peak | None = None    # fitted curve and optimal zone, for comparison with the proposal
+
+
+def fit_zone(plan, readings, axis):
+    """The shared curve fit on the fine scan. It never changes or blocks the proposal."""
+    fine = [reading for reading in readings if reading.phase == 'fine']
+    sign = math.copysign(1, max((reading.corrected_emu[axis] for reading in fine), key=abs, default=1.))
+    mm = plan.counts_per_cm / 10
+    return fit_peak([(reading.position - plan.standard_center_offset - plan.meas_pos) / mm for reading in fine],
+                    [sign * reading.corrected_emu[axis] for reading in fine])[0]
 
 
 def _primary_peak(readings):
@@ -175,7 +186,8 @@ def scan_squid_rod(plan, sample, readings, *, cancelled):
         zero = round(measurement + 15 * plan.counts_per_cm)
     if not -(2**30) < measurement < zero < 0:
         raise RodFitError('The proposed measurement or zero position is outside the negative lift coordinate system.')
-    return SquidRodFit(measurement, zero, AXES[axis], fitted_target, fine_peak, verification, drift)
+    return SquidRodFit(measurement, zero, AXES[axis], fitted_target, fine_peak, verification, drift,
+                       fit_zone(plan, readings, axis))
 
 
 def simulate_squid_rod(plan, readings, *, cancelled):

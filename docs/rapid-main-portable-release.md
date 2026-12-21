@@ -459,6 +459,45 @@ edges. Each save is kept in `calibration/xy_alignment/<YYYY-MM>/` under the data
 every cup's position before and after. In No-Comm the window runs on a simulated tray and saves
 under `SIMULATED`.
 
+## Check the SQUID measurement height
+
+**Diagnostics → SQUID Height Survey…** tests whether the set measurement position (`MeasPos`)
+is where the SQUID signal is strongest. It uses a thin, magnetic rock chip.
+
+Before the first run, survey the tray. If the station has no pressure gauge, also tick **Allow
+queue runs with no pressure reading** in **Settings → Vacuum**, enter your name and save.
+
+1. Lay the chip flat in a cup, 45 by default, and enter its thickness. Empty the glass tube.
+2. Check **Go past set position by**. The default is 10 mm. RAPID never allows more than 20 mm,
+   nor anything beyond the station's `MinUpDownPos`.
+3. Press **Start Survey**, read the lowest point in the message and confirm it.
+
+RAPID homes the motors, picks the chip up and compares its height with the thickness you
+entered. An empty cup or a wrong sample ends the survey there. It then reads the SQUID from
+60 mm above the set position to the distance past it, in 2 mm steps, and returns the chip.
+
+Below the first point the lift creeps at the pickup's reduced torque. If it meets resistance it
+stops, does not try again, raises the chip and returns it.
+
+**Finish and Return Chip** ends the scan after the current reading. **Stop Now** stops the
+lift where it is, still holding the chip. Then use **Diagnostics → Shut Down Interrupted Queue…**.
+
+The result gives the peak's distance from the set position and the signal there as a percentage
+of the peak. Within 1 % the position is good.
+RAPID fits a Gaussian curve to the readings above 80 % of the peak and draws it on the plot. The
+shaded **optimal zone** is where that curve stays within 1 % of the peak. It is given in mm and
+as the `MeasPos` values it covers, and never extends past the heights that were measured. **SQUID
+Rod Scan** reports the same zone beside its proposed position. If the signal was still rising at the lowest
+point, RAPID says so and suggests nothing. It never changes `MeasPos` itself. Each survey is
+kept in `calibration/squid_height/<YYYY-MM>/` under the data folder.
+
+## Search for anything
+
+Press **F1** or **Ctrl+K**, or type in the box at the top of the **Help** menu. The search finds
+menu commands, calibrations, settings, panel buttons, old VB6 form names and sections of this
+guide. Commands open as they would from their menu. Settings and buttons are shown and outlined,
+never pressed.
+
 ## Send the data folder to GitHub
 
 **File → Data Sync…** keeps the data folder in step with its GitHub repository. Tick

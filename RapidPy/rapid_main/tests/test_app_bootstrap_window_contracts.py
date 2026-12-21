@@ -108,6 +108,33 @@ class TestWindowBootstrapContracts(unittest.TestCase):
                 return True
         return False
 
+    @staticmethod
+    def _installs_gui_thread_gc_after_qapplication(main_def: ast.FunctionDef) -> bool:
+        created = installed = None
+        for node in ast.walk(main_def):
+            if (isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "app" for t in node.targets)
+                    and "QApplication(" in ast.unparse(node.value)):
+                created = node.lineno if created is None else min(created, node.lineno)
+            if (isinstance(node, ast.Call) and ast.unparse(node.func) in ("gui_gc.install", "install_gui_thread_gc")
+                    and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id == "app"):
+                installed = node.lineno if installed is None else min(installed, node.lineno)
+        return created is not None and installed is not None and installed > created
+
+    def test_all_app_entrypoints_collect_garbage_only_on_the_gui_thread(self) -> None:
+        # Cyclic GC on a worker thread destroys Qt objects off the GUI thread
+        # and crashes the app (see rapidpy_common.gui_gc).
+        repo_root = Path(__file__).resolve().parents[2]
+        paths = [*self._app_py_files(), repo_root / "usb234_output_test" / "app.py"]
+        missing = []
+        for path in paths:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+            creators = [stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)
+                        and "QApplication(" in ast.unparse(stmt)]
+            if not creators or not all(self._installs_gui_thread_gc_after_qapplication(stmt) for stmt in creators):
+                missing.append(str(path))
+        self.assertEqual(len(paths), self._EXPECTED_APP_ENTRYPOINTS + 1)
+        self.assertEqual(missing, [], msg=f"App bootstrap must call gui_gc.install(app) after creating it: {missing}")
+
     def test_all_app_entrypoints_use_window_bounds_guard(self) -> None:
         missing_import: list[str] = []
         missing_call: list[str] = []

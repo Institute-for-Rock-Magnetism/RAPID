@@ -49,6 +49,7 @@ class FakeMapperWindow(MapperWindow):
     def _build_ui(self):
         self._safety_banner = SafetyBanner(self)
         self.status_label = QtWidgets.QLabel(self)
+        self.usb234_status_label = QtWidgets.QLabel(self)
         self._header = SimpleNamespace(status_chip=QtWidgets.QLabel(self))
         self.console = QtWidgets.QPlainTextEdit(self)
         self.table = Mock()
@@ -351,6 +352,7 @@ class BenchDeviceCloseTests(unittest.TestCase):
 
             with (patch("com_port_mapper.com_port_mapper.app.HardwareSafetyStore", return_value=store),
                   patch("com_port_mapper.com_port_mapper.app.sweep_ports", side_effect=sweep),
+                  patch("com_port_mapper.com_port_mapper.app.list_usb234", return_value=[]),
                   patch("com_port_mapper.com_port_mapper.app.ask_close_unverified", return_value="retry") as ask):
                 window = FakeMapperWindow()
                 self.addCleanup(delete_window, window)

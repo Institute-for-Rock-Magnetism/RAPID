@@ -284,10 +284,9 @@ def _verify_adwin_controller(controller: object, *, label: str) -> int:
     test_version = getattr(controller, "test_version", None)
     if not callable(test_version):
         raise HardwareUnavailableError(f"{label} controller has no readiness probe.")
-    version = int(test_version())
-    if version == 0:
-        raise HardwareUnavailableError(f"{label} ADwin board is unreachable or not booted.")
-    return version
+    # ADwin's Test_Version returns 0 for a booted, reachable board. The
+    # controller raises for a board that is unreachable or not booted.
+    return int(test_version())
 
 
 #: Marker stamped on every simulated payload, log line, UI label, and file so a

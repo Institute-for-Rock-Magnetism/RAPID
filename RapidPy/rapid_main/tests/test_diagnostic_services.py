@@ -185,11 +185,11 @@ class TestDiagnosticServices(unittest.TestCase):
     def test_adwin_readiness_probe_failure_blocks_live_adapters(self) -> None:
         class _Unreachable:
             def test_version(self) -> int:
-                return 0
+                raise RuntimeError("ADwin error 11: The device No. is not known.")
 
-        with self.assertRaisesRegex(HardwareUnavailableError, "unreachable"):
+        with self.assertRaisesRegex(HardwareUnavailableError, "device No. is not known"):
             AfDemagBackendAdapter(AfDemagConfig(), controller=_Unreachable())
-        with self.assertRaisesRegex(HardwareUnavailableError, "unreachable"):
+        with self.assertRaisesRegex(HardwareUnavailableError, "device No. is not known"):
             IrmArmBackendAdapter(IrmArmConfig(), controller=_Unreachable())
 
     def test_disconnected_vacuum_snapshot_fails_without_reading_fake_pressure(self) -> None:

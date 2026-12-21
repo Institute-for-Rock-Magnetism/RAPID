@@ -177,6 +177,15 @@ class AfTreatmentTests(unittest.TestCase):
         with self.assertRaisesRegex(AdwinError, "status read lost; process stop failed with code 9"):
             controller.run_ramp(self.request())
 
+    def test_adapter_accepts_a_booted_board_and_refuses_an_unbooted_one(self):
+        from rapid_main.diagnostic_services import AfDemagBackendAdapter, HardwareUnavailableError
+        controller = Mock()
+        controller.test_version.return_value = 0  # ADwin manual: 0 means OK
+        self.assertTrue(AfDemagBackendAdapter(configured_af(), controller=controller).is_connected())
+        controller.test_version.side_effect = AdwinError("ADwin error 2: not booted")
+        with self.assertRaisesRegex(HardwareUnavailableError, "not booted"):
+            AfDemagBackendAdapter(configured_af(), controller=controller)
+
     def test_adapter_rejects_changed_calibration_before_ramp(self):
         from rapid_main.diagnostic_services import AfDemagBackendAdapter
         cfg = configured_af()

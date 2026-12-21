@@ -677,7 +677,9 @@
         ],
         description: [
           "The normal launch enumerates visible COM ports and probes supported RAPID device protocols.",
-          "For a powered Bartington MS2 over RS-232, select its port and use Test MS2 on selected port to request a reading and confirm the serial settings. The MS2 test is a bench diagnostic."
+          "For a powered Bartington MS2 over RS-232, select its port and use Test MS2 on selected port to request a reading and confirm the serial settings. The MS2 test is a bench diagnostic.",
+          "Each sweep also looks for the MCC USB-234 and lists what each output controls, with its screw-terminal pin. It switches no outputs and needs MCC InstaCal.",
+          "Drag a panel's title to move it or the gap between panels to resize. The app remembers the arrangement, and Reset Layout restores the default."
         ],
         launch: "conda activate paleomag\npython RapidPy/com_port_mapper/main.py",
         notes: [

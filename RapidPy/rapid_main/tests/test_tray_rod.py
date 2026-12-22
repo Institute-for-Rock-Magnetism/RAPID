@@ -169,6 +169,14 @@ class TrayRodDesktopTests(unittest.TestCase):
         window.set_flow_state.assert_called_once_with('error')
         self.assertIn('Shutdown Interrupted Queue', window.set_status.call_args.args[0])
 
+    def test_scan_that_stopped_before_the_terminal_step_existed_still_reaches_recovery(self):
+        startup, lease = SimpleNamespace(session=object()), Mock()
+        scan = SimpleNamespace(startup=startup, backend=SimpleNamespace())
+        window = SimpleNamespace(_release_queue_lease=Mock(return_value=False), _shutdown_cleanup_requested=False,
+                                 set_flow_state=Mock(), set_status=Mock())
+        MainWindow._settle_tray_rod_scan(window, scan, lease)
+        self.assertIn('Shutdown Interrupted Queue', window.set_status.call_args.args[0])
+
     def test_no_comm_rod_form_records_the_selected_standard_slot(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         with tempfile.TemporaryDirectory() as directory:

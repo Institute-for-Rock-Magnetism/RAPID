@@ -12,7 +12,9 @@ from rapid_main import app as app_module
 from rapid_main.app import MainWindow
 from rapid_main.diagnostic_services import DCMotorBackendAdapter, DCMotorNoCommBackend
 from rapid_main.dialogs.startup_homing import StartupHomingDialog, ask_to_home
+from rapid_main.dialogs.homing_scene import HomingLayout, HomingScene, HomingState
 from rapidpy_common.hardware import HardwareError
+from rapidpy_common.sample_tray import tray_logical_position
 from tests import test_tray_survey
 
 Yes, No = QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
@@ -39,6 +41,46 @@ class HomingOnBenchTests(unittest.TestCase):
         self.assertGreater(min(table), -20)
         self.assertFalse(self.backend.is_connected())
         self.assertIsNone(self.store.pending())
+
+    def test_the_picture_gets_the_real_readings_in_order(self):
+        self.bench.lift_start = -3000.
+        state = HomingState(self.backend.homing_layout())
+        seen = []
+        def track(what, value):
+            state.track(what, value)
+            seen.append((what, value, state.stage))
+        self.backend.home_station(lambda _text: None, empty_rod_confirmed=True, track=track)
+        lift = [value for what, value, _stage in seen if what == 'lift']
+        self.assertGreater(len(lift), 3)
+        self.assertLess(lift[0], -2000)
+        self.assertGreater(lift[-1], -20)
+        self.assertEqual([stage for i, (*_r, stage) in enumerate(seen) if i == 0 or stage != seen[i - 1][2]],
+                         ['lift', 'corner'])
+        self.assertEqual(state.values, {'lift': 0, 'x': -1000, 'y': -1000})  # the bench table jumps to its switch
+        self.assertIsNone(self.backend._client._position_observer)
+
+    def test_a_failed_picture_reading_does_not_stop_homing(self):
+        client, read = self.backend._client, self.backend._client.read_position
+        def flaky(axis):
+            if client.sharing:
+                raise HardwareError('No reply.')
+            return read(axis)
+        share = type(client)._share_positions
+        def sharing(*axes):
+            client.sharing = True
+            share(client, *axes)
+            client.sharing = False
+        client.sharing = False
+        with patch.object(client, 'read_position', flaky), patch.object(client, '_share_positions', sharing):
+            self.backend.home_station(lambda _text: None, empty_rod_confirmed=True, track=lambda *_reading: None)
+        self.assertIsNone(self.store.pending())
+
+    def test_the_layout_puts_the_center_hole_under_the_tube_at_home(self):
+        layout = self.backend.homing_layout()
+        for slot in (1, 10, 46, 100):
+            counts = self.backend._slot_geometry.xy_home if slot == 46 else self.positions[slot]
+            for got, wanted in zip(layout.under_tube(*counts), tray_logical_position(slot)):
+                self.assertAlmostEqual(got, wanted, delta=.15)
 
     def test_nothing_moves_without_the_empty_tube_answer(self):
         with self.assertRaisesRegex(HardwareError, 'empty glass tube'):
@@ -83,13 +125,13 @@ class HomingWindowTests(unittest.TestCase):
         self.fail('timed out')
 
     def test_it_closes_itself_once_homed(self):
-        dialog, _backend = self.window(lambda report, empty_rod_confirmed: report('Homing XY table…'))
+        dialog, _backend = self.window(lambda report, empty_rod_confirmed, track: report('Homing XY table…'))
         self.assertEqual(dialog.exec(), QtWidgets.QDialog.DialogCode.Accepted)
         self.assertTrue(dialog.homed)
         self.assertEqual(dialog.outcome, 'The motors are homed.')
 
     def test_a_problem_stays_on_screen(self):
-        def home(report, empty_rod_confirmed):
+        def home(report, empty_rod_confirmed, track):
             raise HardwareError('Homed to top but did not hit switch.')
         dialog, _backend = self.window(home)
         dialog.show()
@@ -100,8 +142,45 @@ class HomingWindowTests(unittest.TestCase):
         dialog.button.click()
         self.assertFalse(dialog.isVisible())
 
+    def test_the_steps_follow_the_readings_and_freeze_when_stopped(self):
+        state = HomingState(HomingLayout(tray=((0., .0004, 5.), (-.0004, 0., 4.))))
+        state.track('stage', 'lift')
+        state.track('lift', -4875)
+        self.assertEqual((state.progress('lift'), state.progress('corner')), ('active', 'waiting'))
+        self.assertEqual(state.detail('lift'), '5.1 cm below the top')
+        state.track('stage', 'xy')
+        for x in (500, -8000, -8020, -7990):
+            state.track('x', x)
+        self.assertEqual((state.progress('lift'), state.progress('corner')), ('done', 'active'))
+        state.track('x', -7000)
+        self.assertEqual((state.progress('corner'), state.progress('center')), ('done', 'active'))
+        state.end('stopped')
+        state.track('x', 0)
+        self.assertEqual((state.values['x'], state.progress('center')), (-7000, 'stopped'))
+
+    def test_the_drawn_tube_only_rises_as_the_lift_does(self):
+        scene = HomingScene(HomingState(HomingLayout()))
+        self.addCleanup(scene.deleteLater)
+        drops = [scene.drop(counts) for counts in (5, 0, -2500, -5000, -60000, -120000, -200000)]
+        self.assertEqual(drops, sorted(drops))
+        self.assertEqual(drops[0], 0)
+
+    def test_every_stage_is_drawn(self):
+        layout = HomingLayout(tray=((0., .0004, 5.), (-.0004, 0., 4.)))
+        for layout in (layout, HomingLayout()):
+            for events in ((), (('stage', 'lift'), ('lift', -60000)), (('stage', 'xy'), ('x', 9)), None):
+                scene = HomingScene(HomingState(layout))
+                for event in events or ():
+                    scene.state.track(*event)
+                if events is None:
+                    scene.state.finish()
+                scene.advance(1.)
+                self.assertFalse(scene.grab().isNull())
+                self.assertEqual(scene.fault, '')
+                scene.deleteLater()
+
     def test_closing_the_window_stops_the_motors_first(self):
-        def home(report, empty_rod_confirmed):
+        def home(report, empty_rod_confirmed, track):
             while not self.cancelled():
                 time.sleep(.005)
             raise HardwareError('Stopped.')
@@ -184,6 +263,26 @@ class StartupOrderTests(unittest.TestCase):
             window = self.station(_run_owned_dialog=lambda _resource, _owner, factory: factory(None))
             with patch.object(app_module, 'StartupHomingDialog', return_value=dialog):
                 self.assertEqual(('mail', 'Homing error!') in self.offer(window), mailed)
+
+    def test_every_later_sign_in_asks_again(self):
+        for signed_in in (True, False):
+            window = SimpleNamespace(_launch_login=lambda: signed_in, _offer_startup_homing=Mock())
+            MainWindow._change_operator(window)
+            self.assertEqual(window._offer_startup_homing.called, signed_in)
+
+    def test_the_question_put_off_by_an_error_is_asked_once_recovery_is_done(self):
+        pending, later = ['own'], []
+        window = self.station(_pending_hardware_status=lambda: SimpleNamespace(kind=pending[0]),
+                              _queue_command_thread=None, _queue_native_session=None, _offer_startup_homing='offer',
+                              _defer_window_callback=lambda _delay, callback: later.append(callback))
+        self.offer(window)
+        self.ask.assert_not_called()
+        MainWindow._offer_homing_after_recovery(window)
+        self.assertEqual(later, [])
+        pending[0] = 'none'
+        MainWindow._offer_homing_after_recovery(window)
+        MainWindow._offer_homing_after_recovery(window)
+        self.assertEqual(later, ['offer'])
 
     def test_sign_in_then_homing_then_the_sample_files(self):
         for signed_in, expected in ((True, ['sign in', 'homing', 'queue']), (False, ['sign in'])):

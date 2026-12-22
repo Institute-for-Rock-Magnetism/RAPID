@@ -29,6 +29,7 @@ class Clock:
     """Stands in for the time module. Every serial query takes 15 ms."""
     def __init__(self): self.now = 100.
     def monotonic(self): return self.now
+    def perf_counter(self): return self.now
     def time(self): return self.now
     def sleep(self, seconds): self.now += seconds
 

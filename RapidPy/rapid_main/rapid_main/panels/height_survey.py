@@ -1,19 +1,25 @@
 """The SQUID Height Survey's form, live plot and result in Calibration Center."""
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+
 from PySide6 import QtCore, QtWidgets
 
-from rapid_main.glass_theme import TOKENS
+from rapid_main.calibration_archive import run_folders
+from rapid_main.panels.height_plot import HeightPlot
 from rapid_main.squid_height_survey import (
-    MAX_PAST_MM, HeightSurveyRequest, describe, height_points,
+    MAX_PAST_MM, HeightSurveyRequest, describe, height_points, open_survey,
 )
-from rapidpy_common.glass import style_glass_plot
-from rapidpy_common.plots import pg
 
-COLORS = {'Total': None, 'X': '#7A0219', 'Y': '#0F766E', 'Z': '#B7791F'}
+HISTORY_LIMIT = 50
+RESULTS = {'good': 'Inside the zone', 'move': 'Outside the zone', 'deeper': 'Not reached (go deeper)',
+           'higher': 'Not reached (start higher)', 'weak': 'Signal too weak', 'incomplete': 'Stopped early'}
 
 
 class HeightSurveyPanel(QtWidgets.QWidget):
+    opened = QtCore.Signal(str)      # the result text of a saved survey
+
     def __init__(self, parent=None):
         super().__init__(parent)
         # Calibration Center places ``finish_button`` beside Start and Stop, and ``plot`` below them.
@@ -46,32 +52,21 @@ class HeightSurveyPanel(QtWidgets.QWidget):
         self.finish_button.setToolTip('Ends the scan after this reading, raises the lift and puts the chip back.')
         self.finish_button.setAutoDefault(False)
         self.finish_button.setEnabled(False)
-        self.plot = pg.PlotWidget()
-        self.plot.setMinimumHeight(260)
-        self.plot.setMenuEnabled(False)
-        self.plot.setAccessibleName('SQUID signal by chip height')
-        self.plot.setLabel('bottom', 'Chip above (+) or below (−) the set position', units=None)
-        self.plot.setLabel('left', 'Moment, emu')
-        style_glass_plot(self.plot)
-        self.plot.addLegend(offset=(-10, 10))
-        self.plot.addItem(pg.InfiniteLine(0, pen=pg.mkPen(TOKENS.muted, width=1), label='Set position (0 mm)',
-                                          labelOpts={'color': TOKENS.ink, 'position': .08}))
-        self.peak_line = pg.InfiniteLine(0, pen=pg.mkPen('#257de0', width=2), label='Peak',
-                                         labelOpts={'color': '#257de0', 'position': .2})
-        self.peak_line.hide()
-        self.plot.addItem(self.peak_line)
-        self.zone = pg.LinearRegionItem((0, 0), movable=False, brush=pg.mkBrush(37, 125, 224, 40), pen=pg.mkPen(None))
-        self.zone.setZValue(-20)
-        self.zone.hide()
-        self.plot.addItem(self.zone)
-        self.curves = {}
-        for name, color in COLORS.items():
-            color, width = color or TOKENS.ink, 2.5 if name == 'Total' else 1.4
-            self.curves[name] = self.plot.plot(pen=pg.mkPen(color, width=width), name=name, symbol='o',
-                                               symbolSize=6 if name == 'Total' else 4, symbolBrush=color, symbolPen=None)
-        self.fit_curve = self.plot.plot(pen=pg.mkPen('#257de0', width=3, style=QtCore.Qt.PenStyle.DashLine),
-                                        name='Fit and optimal zone')
-        self.fit_curve.setZValue(10)
+        self.data_root = lambda: Path.home() / 'RAPID_data'
+        self.plot = HeightPlot()
+        self._rows = {}
+        self.history_box = QtWidgets.QGroupBox('Survey history')
+        box = QtWidgets.QVBoxLayout(self.history_box)
+        self.history_note = QtWidgets.QLabel()
+        box.addWidget(self.history_note)
+        self.history = QtWidgets.QTreeWidget()
+        self.history.setHeaderLabels(['Date', 'Chip', 'Cup', 'Center', 'Optimal zone', 'Set position', 'Readings'])
+        self.history.setRootIsDecorated(False)
+        self.history.setAlternatingRowColors(True)
+        self.history.setMinimumHeight(150)
+        self.history.setAccessibleName('Survey history')
+        self.history.itemSelectionChanged.connect(self._open_row)
+        box.addWidget(self.history)
 
     @staticmethod
     def _mm(low, high, value, step):
@@ -91,30 +86,65 @@ class HeightSurveyPanel(QtWidgets.QWidget):
         for widget in (self.name, self.cup, self.thickness, self.above, self.past, self.step):
             widget.setEnabled(not running)
         self.finish_button.setEnabled(running)
+        self.history.setEnabled(not running)
 
     def clear(self):
-        self.peak_line.hide()
-        self.zone.hide()
-        self.fit_curve.setData([], [])
-        for curve in self.curves.values():
-            curve.setData([], [])
+        self.plot.clear()
 
-    def show_readings(self, plan, readings, thickness_counts=None):
+    def show_readings(self, plan, readings, thickness_counts=None, peak=None):
         thickness = plan.request.thickness_mm * plan.counts_per_mm if thickness_counts is None else thickness_counts
-        points = height_points(plan, list(readings), thickness)
-        x = [point.offset_mm for point in points]
-        self.curves['Total'].setData(x, [point.total_emu for point in points])
-        for index, name in enumerate('XYZ'):
-            self.curves[name].setData(x, [point.moment_emu[index] for point in points])
+        self.plot.set_data(height_points(plan, list(readings), thickness), peak)
 
     def show_fit(self, plan, readings, fit):
-        self.show_readings(plan, readings, fit.thickness_mm * plan.counts_per_mm)
-        if fit.peak:
-            self.peak_line.setValue(fit.peak.offset_mm)
-            self.peak_line.show()
-            self.zone.setRegion((fit.peak.zone_low_mm, fit.peak.zone_high_mm))
-            self.zone.show()
-            span = fit.peak.fit_high_mm - fit.peak.fit_low_mm
-            x = [fit.peak.fit_low_mm + span * step / 80 for step in range(81)]
-            self.fit_curve.setData(x, [fit.peak.signal(value) for value in x])
+        self.show_readings(plan, readings, fit.thickness_mm * plan.counts_per_mm, fit.peak)
         return describe(fit, plan)
+
+    def open_saved(self, folder):
+        plan, readings, fit = open_survey(folder)
+        lines = self.show_fit(plan, readings, fit)
+        self.plot.show_all()
+        self.opened.emit('\n'.join([f'Saved survey {Path(folder).name}', *lines]))
+
+    def refresh_history(self):
+        """List the saved surveys, newest first."""
+        folders = run_folders(self.data_root(), 'squid_height')[:HISTORY_LIMIT]
+        self.history.blockSignals(True)
+        self.history.clear()
+        for folder in folders:
+            cells = self._history_row(folder)
+            if cells is not None:
+                item = QtWidgets.QTreeWidgetItem(cells)
+                item.setData(0, QtCore.Qt.ItemDataRole.UserRole, str(folder))
+                self.history.addTopLevelItem(item)
+        for column in range(self.history.columnCount()):
+            self.history.resizeColumnToContents(column)
+        self.history.blockSignals(False)
+        self.history_note.setText('Click a survey to see its graph and result.' if self.history.topLevelItemCount()
+                                  else 'Finished surveys appear here.')
+
+    def _history_row(self, folder):
+        try:
+            key = str(folder), (folder / 'survey.json').stat().st_mtime_ns
+            if key not in self._rows:
+                plan, readings, fit = open_survey(folder)
+                started = datetime.strptime(folder.name.removeprefix('squid-height-')[:15], '%Y%m%d-%H%M%S')
+                request, peak = plan.request, fit.peak
+                self._rows[key] = [
+                    f'{started:%Y-%m-%d %H:%M}', request.standard, str(request.tray_slot),
+                    f'{peak.offset_mm:+.1f} mm' if peak else '—',
+                    f'{peak.zone_low_mm:+.1f} to {peak.zone_high_mm:+.1f} mm' if peak else '—',
+                    RESULTS.get(fit.verdict, fit.verdict),
+                    str(sum(reading.phase == 'scan' for reading in readings))]
+            return self._rows[key]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None         # a survey still being written, or an unreadable one
+
+    def _open_row(self):
+        items = self.history.selectedItems()
+        if not items:
+            return
+        try:
+            self.open_saved(items[0].data(0, QtCore.Qt.ItemDataRole.UserRole))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            QtWidgets.QMessageBox.warning(self, 'Could not open the survey',
+                                          f'This survey could not be read. Choose another one.\n\n{exc}')

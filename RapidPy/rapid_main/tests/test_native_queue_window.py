@@ -5,8 +5,8 @@ import os
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
-from PySide6 import QtCore, QtWidgets
+from unittest.mock import Mock, patch
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from rapid_main.app import MainWindow
 from rapid_main.device_ownership import DeviceOwnershipError
@@ -330,12 +330,84 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
         self.assertEqual(self.window._workflow_state, 'error')
         self.assertTrue(all(self.window._ownership.is_owned(item) for item in RESOURCES))
         self.assertFalse(self.window._release_queue_lease())
-        with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes):
-            event = QtCore.QEvent(QtCore.QEvent.Close)
+        yes = patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes)
+        event = QtCore.QEvent(QtCore.QEvent.Close)
+        with yes, patch.object(self.window, '_ask_queue_exit', return_value='cancel'):
             self.window.closeEvent(event)
         self.assertFalse(event.isAccepted())
         self.assertFalse(self.window._shutdown_cleanup_requested)
         self.assertTrue(self.vacuum.is_valve_connected())
+
+        pending = self.store.pending()
+        event = QtGui.QCloseEvent()
+        with yes, patch.object(self.window, '_ask_queue_exit', return_value='leave'), \
+                patch.object(self.window, '_confirm_pending_closeout', return_value=True):
+            self.window.closeEvent(event)
+        self.assertTrue(event.isAccepted())             # quitting is always possible
+        self.assertEqual(self.store.pending(), pending)  # and the run can still be recovered
+
+    def click_error(self, press):
+        """Click the Error badge, then the fix button when ``press`` is true. Return the box's texts."""
+        from rapid_main.dialogs.station_problem import problem_box
+        shown = []
+
+        def build(*args):
+            box, fix = problem_box(*args)
+            shown.append((box.text(), box.detailedText(), fix.text() if fix else ''))
+            fake = Mock()
+            fake.clickedButton.return_value = fix if press else None
+            return fake, fix
+
+        with patch('rapid_main.app.problem_box', build):
+            self.window._flow_lbl.clicked.emit()
+        return shown
+
+    def test_error_badge_explains_the_failure_and_its_button_clears_it(self):
+        self.assertTrue(self.start(), self.window._sb_status.text())
+        session = self.window._queue_native_session
+        with session.claim():
+            session.child_store.begin('motion', {'action': 'specimen_pickup'},
+                self.store.pending()['profile']['stage_profiles']['motion'])
+        self.window._finalize_queue_run('error', reason='ARM active-low gate remains enabled.', return_to_safe=False)
+        self.wait_for(lambda: self.window._error_reason)
+        (text, detail, button), = self.click_error(press=False)
+        self.assertIn('stopped before moving anything', text)
+        self.assertIn('ARM active-low gate', detail)
+        self.assertEqual(button, 'Fix Now…')
+        self.assertIsNotNone(self.store.pending())
+        self.lift_serial().position, self.lift_serial().status = -4875, 0
+        with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes):
+            self.click_error(press=True)
+            self.wait_for(lambda: self.window._queue_command_thread is None)
+        self.assertIsNone(self.store.pending(), self.window._sb_status.text())
+        self.assertEqual(self.window._workflow_state, 'idle')
+        self.assertFalse(self.window._safety_banner.isVisible())
+        self.assertEqual(self.click_error(press=True), [])
+
+    def test_error_with_nothing_to_recover_can_be_cleared(self):
+        self.window.set_flow_state('error')
+        self.window.set_status('Queue cannot start: no reading')
+        self.wait_for(lambda: self.window._error_reason)
+        self.assertEqual(self.click_error(press=True), [('Queue cannot start: no reading', '', 'Clear Error')])
+        self.assertEqual(self.window._workflow_state, 'idle')
+
+    def test_quit_can_shut_the_station_down_first(self):
+        self.assertTrue(self.start(), self.window._sb_status.text())
+        session = self.window._queue_native_session
+        with session.claim():
+            session.child_store.begin('motion', {'action': 'specimen_pickup'},
+                self.store.pending()['profile']['stage_profiles']['motion'])
+        self.window._finalize_queue_run('error', reason='Interrupted', return_to_safe=False)
+        self.lift_serial().position, self.lift_serial().status = -4875, 0
+        event = QtGui.QCloseEvent()
+        with (patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes),
+              patch.object(self.window, '_ask_queue_exit', return_value='shutdown'),
+              patch.object(self.window, 'close') as close):
+            self.window.closeEvent(event)
+            self.assertFalse(event.isAccepted())
+            self.wait_for(lambda: self.window._queue_command_thread is None)
+            self.assertIsNone(self.store.pending(), self.window._sb_status.text())
+            self.wait_for(lambda: close.called)
 
     def test_wrong_table_mode_is_rejected_before_startup_or_operator_prompt(self):
         before = self.store.read(), len(self.commands)

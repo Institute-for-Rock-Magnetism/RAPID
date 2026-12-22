@@ -176,7 +176,7 @@ start, recovery, and curve acceptance are performed at the desktop.
    scientific publication can show diagnostics as pending if RAPID exits while
    completing the workflow summary or transcript.
 
-7. After a native interruption, open **Diagnostics > Recover Interrupted Queue**.
+7. After an error, click the **Error** badge at the top of the window. It says what went wrong and offers **Fix Now…** or **Clear Error** (tested with simulated hardware only). You can also open **Diagnostics > Recover Interrupted Queue**.
    RAPID can retry an interrupted field cutoff, stop and check axes in place for
    pending motion, measurement, treatment or vacuum stages, or publish a shutdown
    whose transport closures were already verified. Field cutoff and motor stop
@@ -185,13 +185,17 @@ start, recovery, and curve acceptance are performed at the desktop.
    **Diagnostics > Shut Down Interrupted Queue…**. This is available after the
    original worker has exited or after restarting RAPID. Confirm only after all
    specimens are secured independently of vacuum, the control rod is empty,
-   and the work area is clear. RAPID requires fresh field cutoff, stopped axes,
-   lift clearance, positive valve and pump OFF replies, and transport closure
+   and the work area is clear. If the lift is down, for example after an
+   interrupted pickup, RAPID raises it straight up to its top switch without
+   moving the table. It requires fresh field cutoff, stopped axes, lift clearance, positive valve and pump OFF replies, and transport closure
    before recording the queue as aborted. With the original app session still
    open, RAPID also closes the original SQUID and susceptibility connections.
    A failed check leaves the queue pending. Use **Retry Queue Shutdown** when
    RAPID had already recorded the original terminal connection closures as the
    remaining operation.
+   If you quit while an interrupted run still holds the station, RAPID offers to
+   shut the station down first or to quit and leave it as it is. The next launch
+   can still recover it.
    Review interrupted rows after settling the station. Re-run starts a new
    acquisition, while Skip and Abort exclude the row.
 9. To finish a single-step VB6 Up/Down pair from a saved Up acquisition, set the
@@ -406,7 +410,7 @@ the first argument to the specimen output folder containing `artifact_index.json
 
 ## Start up and home the motors
 
-Starting RAPID follows VB6: sign in, home the motors, then load the samples.
+Starting RAPID follows VB6: sign in, home the motors, then load the samples. RAPID asks about homing at every sign-in, and after recovery when an unfinished run had to be recovered first.
 
 1. Sign in. In Hardware mode RAPID then asks whether to home the XY stage to center.
 2. Check that the glass tube is empty, its vacuum is off, nothing is in the way and you
@@ -422,6 +426,11 @@ every run, and **Diagnostics → DC Motors** can home them at any time.
 RAPID doesn't ask in No-Communication mode, before the station INI is imported, or while
 an unfinished operation needs recovery. It frees the motor ports after homing. If homing
 fails, the reason stays on the screen, and RAPID emails it when notifications are on.
+
+While homing, a small picture shows the glass tube, the tray and the magnetometer. It moves
+with the motor readings, and three steps are ticked off beside it. The tray outline is dashed
+until its switches are found, because the readings before homing are approximate. If homing
+stops, the picture stays at the last reading. The picture has run on simulated hardware only.
 
 VB6 also set the ARM bias to zero and discharged the IRM at this point. RAPID doesn't
 touch the IRM or ARM when it starts. Homing at startup has run on simulated hardware only.
@@ -464,6 +473,8 @@ under `SIMULATED`.
 **Diagnostics → SQUID Height Survey…** tests whether the set measurement position (`MeasPos`)
 is where the SQUID signal is strongest. It uses a thin, magnetic rock chip.
 
+Point at the graph to read a value. Switch X, Y, Z and the total on or off, show percent of the peak, or use **Zoom to Top**. **Survey history** lists earlier surveys. Click one to see its graph and result again. When the top of the signal is flat, the optimal zone comes from the readings themselves and its middle is shown as the center.
+
 Before the first run:
 
 - Survey the tray.
@@ -485,15 +496,20 @@ RAPID homes the motors, picks the chip up and compares its height with the thick
 entered. An empty cup or a wrong sample ends the survey there. It then reads the SQUID from
 60 mm above the set position to the distance past it, in 2 mm steps, and returns the chip.
 
-Below the first point the lift creeps at the pickup's reduced torque. If it meets resistance it
-stops, does not try again, raises the chip and returns it.
+The tube comes down onto the chip slowly and stops at the first touch, as in the tray survey. If the
+height does not match the thickness you entered, RAPID puts the chip back and says so.
+
+Below the first point the lift creeps at the pickup's reduced torque. It normally trails its target
+by about 0.6 mm there, and each point uses the position read back. If the drive's torque shows it
+pushing on something, it stops, does not try again, raises the chip and returns it. A message then
+says why the survey ended early.
 
 **Finish and Return Chip** ends the scan after the current reading. **Stop Now** stops the
 lift where it is, still holding the chip. Then use **Diagnostics → Shut Down Interrupted Queue…**.
 
 The result gives the peak's distance from the set position and the signal there as a percentage
 of the peak. Within 1 % the position is good.
-RAPID fits a Gaussian curve to the readings above 80 % of the peak and draws it on the plot. The
+RAPID fits a Gaussian curve to the readings above 80 % of the peak and draws it on the plot. If the top is flat or double-humped, it draws a smooth line through the readings instead. The
 shaded **optimal zone** is where that curve stays within 1 % of the peak. It is given in mm and
 as the `MeasPos` values it covers, and never extends past the heights that were measured. **SQUID
 Rod Scan** reports the same zone beside its proposed position. If the signal was still rising at the lowest

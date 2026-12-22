@@ -87,6 +87,7 @@ from .dialogs.help_search import (
 )
 from .dialogs.notifications import NotificationsDialog
 from .dialogs.startup_homing import StartupHomingDialog, ask_to_home
+from .dialogs.station_problem import problem_box, recorded_error
 from .dialogs import (
     AboutDialog,
     DebugConsoleDialog,
@@ -508,6 +509,25 @@ class _AdaptivePanelStack(QtWidgets.QStackedWidget):
         return QtCore.QSize(0, max_height)
 
 
+class _StateLabel(QtWidgets.QLabel):
+    """The run state badge. It works as a button while it shows an error."""
+    clicked = QtCore.Signal()
+
+    def set_clickable(self, on):
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor if on else QtCore.Qt.CursorShape.ArrowCursor)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus if on else QtCore.Qt.FocusPolicy.NoFocus)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter, QtCore.Qt.Key.Key_Space):
+            self.clicked.emit()
+        else:
+            super().keyPressEvent(event)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     af_history_warning = QtCore.Signal(str)
     af_commissioning_notice = QtCore.Signal(str)
@@ -611,6 +631,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._queue_command_leases = []
         self._queue_worker_command = None
         self._queue_pending_finalize = None
+        self._queue_recovery_running = self._close_after_queue_shutdown = False
         self._queue_settle_timer = QtCore.QTimer(self)
         self._queue_settle_timer.setSingleShot(True)
         self._queue_settle_timer.timeout.connect(self._queue_command_settled)
@@ -618,6 +639,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._queue_advance_timer.setSingleShot(True)
         self._queue_advance_timer.timeout.connect(self._run_next_queue_command)
         self._workflow_state = "idle"
+        self._error_reason = ""
         self._current_step = "—"
         self._current_treatment = "—"
         self._status_override_active = False
@@ -695,7 +717,8 @@ class MainWindow(QtWidgets.QMainWindow):
         hl.addWidget(title)
         hl.addWidget(_vline())
 
-        self._flow_lbl = QtWidgets.QLabel("◎  Idle")
+        self._flow_lbl = _StateLabel("◎  Idle")
+        self._flow_lbl.clicked.connect(self._show_station_problem)
         self._flow_lbl.setObjectName("flowIdle")
         self._flow_lbl.setToolTip("Run state")
         # The run state must stay readable at every window width.
@@ -966,6 +989,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self, backend_provider=lambda: self.measurement_backend(), rod_scan_provider=self._prepare_rod_scan,
             autocal_service=self._autocal, close_with_config=self._restore_settings_and_close,
         )
+        self._calibration_panel.set_height_data_root(self._height_survey_root)
         self._calibration_panel.rod_scan_recovery_required.connect(self._on_rod_scan_recovery_required)
         self._calibration_panel.thermal_plan_recorded.connect(self._install_thermal_plan)
         self._calibration_panel.autocal_sweep_started.connect(self._advance_companion_run_epoch)
@@ -1175,6 +1199,54 @@ class MainWindow(QtWidgets.QMainWindow):
         backend = getattr(self, "_measurement_backend", None)
         return describe_pending("rapid_main", getattr(backend, "_safety_store", None))
 
+    @QtCore.Slot()
+    def _show_station_problem(self):
+        """The Error badge was clicked: say what happened and offer the action that clears it."""
+        if self._workflow_state != 'error' or self._shutdown_cleanup_requested or self._startup_safety_running:
+            return
+        status = self._pending_hardware_status()
+        fix = None
+        if self._queue_command_thread is not None or self._measurement.is_active():
+            label, note = '', 'RAPID is still stopping. Try again in a moment.'
+        elif self._queue_native_session is not None or (
+                status.kind == 'own' and status.owner.panel == 'Recover Interrupted Queue'):
+            label, fix = 'Fix Now…', self._fix_interrupted_queue
+            note = ('Fix Now closes the interrupted run. RAPID switches the field outputs off, raises the tube if it '
+                    'is down and switches the vacuum off. It asks you to confirm first.')
+        elif status.kind == 'own':
+            label, fix = 'Fix Now…', self._open_pending_recovery
+            note = f'Fix Now opens {status.owner.panel}, where this is put right.'
+        elif status.kind == 'none':
+            label, fix = 'Clear Error', lambda: self.set_flow_state('idle')
+            note = 'The station has nothing left to recover.'
+        else:
+            label, note = '', status.message
+        reason = recorded_error(status.state) or self._error_reason
+        box, button = problem_box(self, reason, label, note)
+        box.exec()
+        if fix is not None and box.clickedButton() is button:
+            fix()
+
+    @QtCore.Slot()
+    def _keep_error_reason(self):
+        if self._workflow_state == 'error':
+            self._error_reason = self._sb_status.text()
+
+    def _fix_interrupted_queue(self) -> bool:
+        """Settle an interrupted run completely, whichever step it stopped at."""
+        from .queue_restart import restart_stage
+
+        if self._queue_native_session is not None:
+            terminal = getattr(self._measurement_backend, '_queue_terminal_cleanup', None)
+            if terminal is not None and terminal._close_token is not None:
+                return self.retry_queue_shutdown()
+            return self.shutdown_interrupted_queue()
+        try:
+            closing = restart_stage(self._pending_hardware_status().state) == 'terminal_close'
+        except Exception:
+            closing = False
+        return self.recover_interrupted_queue() if closing else self.shutdown_interrupted_queue()
+
     def _open_pending_recovery(self):
         if self._shutdown_cleanup_requested or self._startup_safety_running:
             return
@@ -1187,7 +1259,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         actions = {
             "Treatment Recovery": lambda: self._launch_irm(recovery_only=True),
-            "Recover Interrupted Queue": self.recover_interrupted_queue,
+            "Recover Interrupted Queue": self._fix_interrupted_queue,
             "Clean Coils": lambda: self._launch_clean_coils(expected=status.state),
             "DC Motors": self._launch_dc_motors,
             "Vacuum": self._launch_vacuum,
@@ -1198,6 +1270,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if action is not None:
             action()
             self._show_pending_recovery(self._pending_hardware_status())
+            self._offer_homing_after_recovery()
 
     # ── Status bar ────────────────────────────────────────────────────────────
     def _build_statusbar(self) -> None:
@@ -1871,6 +1944,8 @@ class MainWindow(QtWidgets.QMainWindow):
     @QtCore.Slot()
     def recover_interrupted_queue(self) -> bool:
         """Select an original restart stage without replaying the queue."""
+        if self._queue_native_session is not None:
+            return self.shutdown_interrupted_queue()    # the failed run is still open, so settle it live
         return self._start_interrupted_queue_recovery()
 
     @QtCore.Slot()
@@ -1887,7 +1962,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 or getattr(getattr(self, '_calibration_panel', None), 'rod_scan_active', False)
                 or self._queue_active or self._queue_command_thread is not None or self._measurement.is_active()
                 or self._queue_pending_finalize is not None):
-            self.set_status('Queue recovery requires an idle native station. Wait for the original worker to exit.')
+            self._queue_recovery_finished(False, 'The station is still busy. Wait for the current work to stop, then try again.')
             return False
 
         backend, vacuum = self._measurement_backend, self._vacuum_backend
@@ -1914,8 +1989,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 answer = QtWidgets.QMessageBox.question(self, 'Confirm interrupted queue shutdown',
                     f"Abort recorded queue {state['run_id']}?\n\n"
                     'Confirm that all specimens are secured independently of vacuum, '
-                    'the control rod is empty, and the work area is clear. RAPID will check lift clearance, '
-                    'stop the axes, verify field cutoff, and switch the gripper valve and pump OFF.',
+                    'the control rod is empty, and the work area is clear. RAPID will stop the axes, '
+                    'verify field cutoff, raise the lift straight up to its top switch if it is down, '
+                    'and switch the gripper valve and pump OFF. The XY table will not move.',
                     QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
                     QtWidgets.QMessageBox.StandardButton.No)
                 if answer != QtWidgets.QMessageBox.StandardButton.Yes:
@@ -1935,7 +2011,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as exc:
             if recovery is not None:
                 recovery.release()
-            self.set_status(str(exc))
+            self._queue_recovery_finished(False, str(exc))
             return False
 
         if recovery.kind == 'field_outputs':
@@ -1943,7 +2019,7 @@ class MainWindow(QtWidgets.QMainWindow):
             starting = 'Recovering the original field cutoff.'
             state = 'error'
         elif recovery.kind == 'containment':
-            reason = 'Field cutoff and stopped axes verified. The original queue remains pending for specimen and vacuum recovery.'
+            reason = 'Field cutoff and stopped axes verified. The original queue remains pending for specimen and vacuum recovery. To raise the lift, switch the vacuum off and finish, use Diagnostics > Shut Down Interrupted Queue.'
             starting = 'Cutting off field outputs and verifying the original axes stopped in place.'
             state = 'error'
         elif recovery.kind == 'shutdown':
@@ -1956,10 +2032,60 @@ class MainWindow(QtWidgets.QMainWindow):
             state = 'idle'
         self._queue_pending_finalize = dict(state=state, reason=reason, return_to_safe=False,
             clear_plan=True, clear_current=True, clear_command=True, failure_reason='Interrupted queue recovery failed')
-        self._start_queue_command_worker(None, recovery.run, leases, recover_on_error=False)
+        finalize = self._queue_pending_finalize
+
+        def run():
+            recovery.run()
+            if recovery.lift_note:
+                finalize['reason'] += ' ' + recovery.lift_note
+
+        self._queue_recovery_running = True
+        self._start_queue_command_worker(None, run, leases, recover_on_error=False)
         self.set_flow_state('returning')
         self.set_status(starting)
         return True
+
+    def _queue_recovery_finished(self, ok, reason):
+        self._queue_recovery_running = False
+        self._show_pending_recovery(self._pending_hardware_status())
+        self.set_status(reason)
+        closing, self._close_after_queue_shutdown = self._close_after_queue_shutdown, False
+        if ok and closing and self._queue_native_session is None:
+            QtCore.QTimer.singleShot(0, self.close)
+            return
+        icon = QtWidgets.QMessageBox.Icon
+        box = QtWidgets.QMessageBox(icon.Information if ok else icon.Warning,
+                                    'Station recovery' if ok else 'Station recovery failed', reason,
+                                    QtWidgets.QMessageBox.StandardButton.Ok, self)
+        box.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        if ok:
+            box.finished.connect(lambda _result: self._offer_homing_after_recovery())
+        box.open()
+
+    def _offer_homing_after_recovery(self):
+        """Ask the homing question that sign-in put off while something had to be recovered."""
+        if (getattr(self, '_homing_after_recovery', False) and self._queue_command_thread is None
+                and self._queue_native_session is None and self._pending_hardware_status().kind == 'none'):
+            self._homing_after_recovery = False
+            self._defer_window_callback(0, self._offer_startup_homing)
+
+    def _ask_queue_exit(self) -> str:
+        """An unfinished run holds the station. Return 'shutdown', 'leave' or 'cancel'."""
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        box.setWindowTitle('Station not shut down')
+        box.setText('An interrupted run still holds the station.')
+        box.setInformativeText('Shut Down Station raises the lift, switches the vacuum off and then quits.\n\n'
+                               'Quit Anyway leaves the lift, vacuum and motors as they are now. RAPID will ask you '
+                               'to recover the station next time.')
+        role = QtWidgets.QMessageBox.ButtonRole
+        shutdown = box.addButton('Shut Down Station…', role.AcceptRole)
+        leave = box.addButton('Quit Anyway', role.DestructiveRole)
+        cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(shutdown)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return {shutdown: 'shutdown', leave: 'leave'}.get(box.clickedButton(), 'cancel')
 
     def _run_next_queue_command(self) -> None:
         if self._queue_command_thread is not None:
@@ -2360,6 +2486,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if self._queue_native_session is not None and command is not None:
                 pending['return_to_safe'] = True
             self._finalize_queue_run(**pending)
+            if self._queue_recovery_running:
+                self._queue_recovery_finished(worker.ok, pending['reason'])
         elif not worker.ok:
             self._finalize_queue_run('error', reason=f'Queue {command.command_type} failed: {worker.error}', return_to_safe=False)
         else:
@@ -2972,7 +3100,7 @@ class MainWindow(QtWidgets.QMainWindow):
         tray.addAction("Place Registry…", self._place_queue_registry)
         tray.addAction("Shift Slot Assignments…", self._shift_queue_slots)
         tray.addAction("Select Reruns by Saved Error Angle…", self._select_queue_reruns)
-        fm.addAction("&Log Out", self._launch_login)
+        fm.addAction("&Log Out", self._change_operator)
         fm.addAction("Email &Notifications…", self._launch_notifications)
         fm.addAction("&Data Sync…", self._launch_data_sync)
         companion_menu = fm.addMenu("Mobile &Companion")
@@ -3957,6 +4085,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._calibration_panel.set_procedure("susceptibility_rod")
         self.set_status("Opened Susceptibility Rod Scan in Calibration Center.")
 
+    def _height_survey_root(self) -> Path:
+        root = Path(self.config.general.data_dir or Path.home() / 'RAPID_data').expanduser()
+        return root / 'SIMULATED' if self.config.general.nocomm is True else root
+
     def _launch_squid_height_survey(self) -> None:
         self._nav_select(5)
         self._calibration_panel.set_procedure("squid_height")
@@ -4172,7 +4304,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._release_queue_lease():
             return
         self.set_flow_state('error')
-        terminal = scan.backend._queue_terminal_cleanup
+        terminal = getattr(scan.backend, '_queue_terminal_cleanup', None)
         action = 'Retry Queue Shutdown' if terminal is not None and terminal._close_token else 'Shutdown Interrupted Queue'
         message = f'Tray calibration still owns the native station. Use {action} in Diagnostics.'
         if self._shutdown_cleanup_requested:
@@ -4336,6 +4468,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def closeEvent(self, event) -> None:
         """Confirm safe shutdown and persist layout settings before closing."""
         event.ignore()  # A failing cleanup callback must not accept a Qt close.
+        leaving = False
         if self._closeout_prompt_open:
             event.ignore()
             return
@@ -4372,10 +4505,16 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if (self._queue_native_session is not None and not self._queue_active
                 and self._queue_command_thread is None and not self._measurement.is_active()):
-            self._diagnostic_shutdown_blocked('Recover the original unfinished native queue before closing.')
-            event.ignore()
-            return
-        if self._owned_dialog_leases or self._has_active_automation():
+            choice = self._ask_queue_exit()
+            if choice != 'leave':
+                self._diagnostic_shutdown_blocked('Recover the original unfinished native queue before closing.')
+                event.ignore()
+                if choice == 'shutdown':
+                    self._close_after_queue_shutdown = self.shutdown_interrupted_queue()
+                return
+            # The journal keeps the run pending, and the next launch can recover it.
+            leaving = True
+        if not leaving and (self._owned_dialog_leases or self._has_active_automation()):
             event.ignore()
             self.set_status('Shutdown is waiting for hardware workers and diagnostic cleanup.')
             if not self._shutdown_retry_pending:
@@ -4854,6 +4993,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.log_event(f"Operator session changed to {dialog.operator_name}.")
         return True
 
+    def _change_operator(self) -> None:
+        if self._launch_login():
+            self._offer_startup_homing()
+
     def _launch_about(self) -> None:
         AboutDialog(self).exec()
 
@@ -4893,6 +5036,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._login_pending = False
         destination, self._open_after_login = getattr(self, "_open_after_login", None), None
         if destination:
+            if signed_in:
+                self._offer_startup_homing()
             self._guide_after_login = False
             self._open_transition_destination(destination)
             return
@@ -4914,8 +5059,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._startup_safety_running:
             self._homing_after_safety_check = True
             return
-        if self._pending_hardware_status().kind != "none":
-            return  # the safety banner says what to recover first
+        self._homing_after_recovery = self._pending_hardware_status().kind != "none"
+        if self._homing_after_recovery:
+            return  # the safety banner says what to recover first, then homing is offered
         try:
             reason = self._calibration_admission_reason()
             if reason:
@@ -4932,7 +5078,8 @@ class MainWindow(QtWidgets.QMainWindow):
         opened = []
 
         def factory(owner):
-            opened.append(StartupHomingDialog(owner, backend=self._dc_motor_backend))
+            opened.append(StartupHomingDialog(owner, backend=self._dc_motor_backend,
+                                              layout=self._dc_motor_backend.homing_layout()))
             return opened[0]
 
         self._run_owned_dialog("changer", "startup_homing", factory)
@@ -5278,7 +5425,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "step_monitor": self._launch_step_monitor,
             "vrm": self._launch_vrm,
             "webcam": self._launch_webcam,
-            "login": self._launch_login,
+            "login": self._change_operator,
             "quick_start": self._launch_startup_guide,
         }
         launcher = launchers.get(destination)
@@ -5702,6 +5849,12 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._flow_lbl.setText(icons.get(state, state))
             self._flow_lbl.setObjectName(names.get(state, "flowRunning"))
+        failed = state == 'error' and not self._status_override_active
+        self._flow_lbl.set_clickable(failed)
+        self._flow_lbl.setToolTip('Click to see what went wrong and fix it' if failed else 'Run state')
+        if state == 'error':
+            self._error_reason = ''
+            QtCore.QTimer.singleShot(0, self, self._keep_error_reason)  # callers set the status text next
         self._flow_lbl.style().unpolish(self._flow_lbl)
         self._flow_lbl.style().polish(self._flow_lbl)
         for action_name, checked_state in (

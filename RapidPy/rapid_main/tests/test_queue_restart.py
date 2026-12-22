@@ -415,11 +415,40 @@ class QueueRestartTests(QueueStartupFixture, unittest.TestCase):
         original = self.interrupted_stage('motion')
         recovery = self.recover(original, shutdown=self.confirm_shutdown(original))
         vacuum, opened, transports = self.shutdown_transports(lift_top=False)
-        with transports, self.assertRaisesRegex(HardwareSafetyError, 'top-reference switch'):
+        with transports, patch.object(self.motor, 'check_internal_status', return_value=0), \
+                self.assertRaisesRegex(HardwareSafetyError, 'Queue shutdown: Lift did not move'):
             recovery.run()
         self.assertNotIn('COM11', {port for port, _ in opened})
         self.assertEqual(vacuum.writes, [])
         self.assertEqual(self.store.pending()['stage']['record']['status'], 'failed')
+
+    def lowered(self, stream):
+        stream.position, stream.status = -4875, 0       # down in the cup, as the interrupted pickup left it
+        stream.home_offset = -60
+
+    def test_shutdown_raises_a_lowered_lift_and_moves_nothing_else(self):
+        original = self.interrupted_stage('motion')
+        recovery = self.recover(original, shutdown=self.confirm_shutdown(original))
+        _vacuum, opened, transports = self.shutdown_transports()
+        with transports as factory:
+            build = factory.side_effect
+
+            def open_serial(**settings):
+                stream = build(**settings)
+                if settings['port'] == 'COM5':
+                    self.lowered(stream)
+                return stream
+
+            factory.side_effect = open_serial
+            recovery.run()
+        self.assertIsNone(self.store.pending())
+        raised = self.store.read()['stage']['record']['lift_raise']
+        self.assertEqual(raised, dict(status='raised', start_position=-4875, top_reading=-60))
+        self.assertIn('-4,875', recovery.lift_note)
+        moves = [(port, command) for port, stream in opened if port != 'COM11'
+                 for command in stream.writes if b' 134 ' in command or b' 135 ' in command]
+        self.assertEqual([port for port, _ in moves], ['COM5'])
+        self.assertIn(b' 195000 ', moves[0][1])
 
     def test_negative_valve_reply_still_attempts_pump_off_and_leaves_stage_pending(self):
         original = self.interrupted_stage('motion')
@@ -543,9 +572,10 @@ class LiveQueueShutdownTests(QueueStartupFixture, unittest.TestCase):
         startup, squid = self.interrupt_live_queue()
         self.lift_serial().status = 0
         before = list(self.vacuum_serial.writes)
-        worker = self.shutdown_live(startup)
+        with patch.object(self.motor, 'check_internal_status', return_value=0):
+            worker = self.shutdown_live(startup)
         self.assertFalse(worker.ok)
-        self.assertIn('top-reference switch', worker.error)
+        self.assertRegex(worker.error, 'Queue shutdown: Lift did not move')
         self.assertEqual(self.vacuum_serial.writes, before)
         self.assertTrue(self.vacuum_serial.is_open and squid.is_open)
         self.assertIs(self.vacuum._queue_binding.session, startup.session)

@@ -3,6 +3,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import uuid
 
 from rapidpy_common.hardware_safety import HardwareSafetyError, _canonical
@@ -172,6 +173,7 @@ class QueueRestartRecovery:
             shutdown.require(expected_state, operator)
             self.kind = 'shutdown'
         self._shutdown = shutdown
+        self.lift_note = ''
         self._live_startup = live_startup
         self._expected = _canonical(expected_state)
         self._backend, self._vacuum, self._operator = backend, vacuum, operator.strip()
@@ -315,7 +317,16 @@ class QueueRestartRecovery:
             stopped = not motor_errors and set(samples) == set(table.axes)
             if self._shutdown is not None and stopped and not errors:
                 try:
-                    table._clearance(samples)
+                    if not self._lift_is_clear(table, samples):
+                        intent = replace(intent, lift_raise=dict(status='commanded',
+                            start_position=samples['updown'][-1]['position_raw']))
+                        child.finish(stage['token'], stage['profile'], intent)
+                        intent = replace(intent, lift_raise=self._raise_lift(table, intent.lift_raise))
+                        samples, error = table._stopped(available_ports=available)
+                        if error:
+                            stopped = False
+                            raise HardwareSafetyError(error)
+                        table._clearance(samples)
                     try:
                         self._vacuum.queue_connect(self.session)
                     finally:
@@ -386,6 +397,29 @@ class QueueRestartRecovery:
             raise HardwareSafetyError('Queue containment is incomplete: ' + '; '.join(errors))
 
     @staticmethod
+    def _lift_is_clear(table, samples):
+        try:
+            table._clearance(samples)
+        except HardwareSafetyError:
+            return False
+        return True
+
+    def _raise_lift(self, table, planned):
+        """Raise the lift straight up to its top switch. The table and the other axes stay where they are.
+
+        Only after the operator confirmed an empty tube and a clear work area. An interrupted
+        pickup leaves the tube down in a cup, and nothing else can raise it.
+        """
+        motor, axis = table.motor, table.axes['updown']
+        full = math.floor(motor.config.updown_torque_factor)
+        motor.enable_driver(axis)       # hold where it is, so nothing jumps when torque returns
+        motor.set_torques(axis, full, full, full, full)
+        top = motor.home_to_top(axis).final_position
+        self.lift_note = (f"The lift was raised from {planned['start_position']:,d} counts. "
+                          f'Its position read {top:,d} at the top switch, where it should read about 0.')
+        return dict(planned, status='raised', top_reading=top)
+
+    @staticmethod
     def _close_live_instruments(instruments, readiness, errors):
         for name in ('squid', 'susceptibility'):
             try:
@@ -418,6 +452,7 @@ class QueueContainmentRecord:
     vacuum_release: dict | None = None
     vacuum_handle_closed: bool = False
     scope: str = 'restart'
+    lift_raise: dict | None = None
     instrument_closures: dict | None = None
     safe_state_confirmed: bool = field(default=False, init=False)
     simulated: bool = field(default=False, init=False)

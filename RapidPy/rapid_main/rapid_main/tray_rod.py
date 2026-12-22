@@ -48,6 +48,9 @@ def validate_tray_standard(config, plan):
     return station
 
 
+SLOW_MM = 8.       # start feeling for the chip this far above its expected top
+
+
 @dataclass(frozen=True)
 class _CalibrationEvidence:
     fit: RodFit | SquidRodFit | HeightSurveyFit | None
@@ -96,20 +99,31 @@ class TrayRodScan:
                 coordinator = backend.start_queue_lifetime()
                 backend.set_measurement_context(run_id=self.run_id)
                 request = plan.request
+                if isinstance(plan, HeightSurveyPlan):
+                    from .queue_lift_transfer import GentlePickup
+                    chip_top = plan.sample_bottom + plan.loaded_height[0]
+                    coordinator.lift.gentle = GentlePickup(min(-1, round(chip_top + SLOW_MM * plan.counts_per_mm)),
+                                                           plan.counts_per_cm)
                 loaded = backend.load_queue_specimen(request.tray_slot, request.standard, file_id=self.run_id)
                 transfer['loaded'] = loaded.to_dict()
+                height = loaded.sample_height
                 if isinstance(plan, HeightSurveyPlan):
+                    transfer['touch_height_counts'] = loaded.pickup_position_raw - plan.sample_bottom
+                    # How far the lift's count moved between the last homing and this one.
+                    transfer['lift_count_shift'] = transfer['touch_height_counts'] - height
                     expected, tolerance = plan.loaded_height
                     transfer['expected_height_counts'] = expected
-                    found = plan.thickness_counts(loaded.sample_height) / plan.counts_per_mm
+                    found = plan.thickness_counts(height) / plan.counts_per_mm
                     mismatch = (f'The lift measured {found:.1f} mm in cup {request.tray_slot}, not the '
                                 f'{request.thickness_mm:g} mm entered. Check the cup and the thickness.')
+                    if height < expected:
+                        mismatch += ' The chip must lie flat in the middle of the cup, under the tube.'
                 else:
                     expected = request.height_cm * plan.counts_per_cm
                     transfer['certified_height_counts'] = expected
                     tolerance = max(1., expected * request.threshold_percent / 200)
                     mismatch = 'The measured tray standard height disagrees with its certified height.'
-                if abs(loaded.sample_height - expected) > tolerance:
+                if abs(height - expected) > tolerance:
                     outcome = _CalibrationEvidence(None, mismatch, ())
                 else:
                     kind = 'squid' if isinstance(plan, (SquidRodPlan, HeightSurveyPlan)) else 'susceptibility'
@@ -117,7 +131,7 @@ class TrayRodScan:
                     coordinator._validate()
                     coordinator.fields.verify_off(session)
                     outcome = run_queue_acquisition(backend, kind,
-                        lambda: self._scan(coordinator, kind, readings, cancelled, loaded.sample_height), rod_plan=plan)
+                        lambda: self._scan(coordinator, kind, readings, cancelled, height), rod_plan=plan)
                     transfer['acquisition_record_id'] = backend._last_queue_acquisition.record_id
                     evidence[detector_label] = self.startup.instruments.profile[kind]
                 returned = backend.return_queue_specimen()
@@ -141,7 +155,8 @@ class TrayRodScan:
                     backend.stop_queue_cooling()
             except Exception as cleanup:
                 raise HardwareSafetyError(f'{exc} Queue cooler OFF remains unverified: {cleanup}') from exc
-            raise HardwareSafetyError(f'{exc} Use the original interrupted queue recovery before further motion.') from exc
+            raise HardwareSafetyError(f'{exc}\n\nThe tube may still be down. To raise it and switch the station off, '
+                                      'open Diagnostics > Shut Down Interrupted Queue.') from exc
         finally:
             backend.set_halt_check(original_cancel)
         if outcome.scientific_error:
@@ -195,7 +210,8 @@ class TrayRodScan:
             if error:
                 raise HardwareSafetyError(error)
             position = samples[-1]['position_raw']
-            if (abs(position - target) > plan.readback_tolerance
+            tolerance = 150 if is_survey and not creep else plan.readback_tolerance
+            if (abs(position - target) > tolerance
                     or motor.check_internal_status(axis, 4) != 0):
                 raise HardwareSafetyError('The loaded lift did not verify the calibration position.')
             verify_grip()

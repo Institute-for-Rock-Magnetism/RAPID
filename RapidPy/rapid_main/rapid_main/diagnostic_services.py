@@ -2904,17 +2904,30 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
             self._require_slot_geometry()
         return bool(self.use_xy_table)
 
-    def home_station(self, report, *, empty_rod_confirmed):
-        """VB6's startup homing: lift to the top switch, then XY to center. Then free the ports."""
+    def homing_layout(self):
+        from .dialogs.homing_scene import HomingLayout
+        return HomingLayout.from_station(self._slot_geometry, self._client.config, self._lift_counts_per_cm)
+
+    def home_station(self, report, *, empty_rod_confirmed, track=None):
+        """VB6's startup homing: lift to the top switch, then XY to center. Then free the ports.
+
+        ``track`` gets ('stage', 'lift' or 'xy') and each ('lift', 'x' or 'y', counts) read on the way.
+        """
         xy = self.check_station_homing()
         if empty_rod_confirmed is not True:
             raise HardwareError('Confirm the empty glass tube before homing.')
+        track = track or (lambda _what, _value: None)
+        axes = {self._axes[label].name: name for label, name in
+                (('Up/Down', 'lift'), ('Changer (X)', 'x'), ('Changer (Y)', 'y')) if label in self._axes}
+        self._client.set_position_observer(lambda axis, _time, counts: track(axes[axis.name], counts))
         try:
             report('Homing vertical motor…')
+            track('stage', 'lift')
             self.connect_for_survey()
             self.home_to_top()
             if xy:
                 report('Homing XY table…')
+                track('stage', 'xy')
                 self.home_xy_to_center(empty_rod_confirmed=True)
         except Exception as exc:
             try:
@@ -2922,6 +2935,8 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
             except HardwareError as left:
                 raise HardwareError(f'{exc} {left}') from exc
             raise
+        finally:
+            self._client.set_position_observer(None)
         self.finish_tray_survey()
 
     def check_tray_survey(self):

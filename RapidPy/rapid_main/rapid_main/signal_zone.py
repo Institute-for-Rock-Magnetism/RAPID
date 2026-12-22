@@ -4,10 +4,12 @@ The SQUID Height Survey and the SQUID Rod Scan share this fit.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 ZONE_LOSS_PERCENT = 1.   # the optimal zone keeps the signal within this much of the peak
+FLAT_MISFIT_PERCENT = .5 # past this the top is not one simple peak, so the readings themselves set the zone
+SMOOTH_MM = 6.           # half width of the smoothing used for such a top
 MISFIT_PERCENT = 2.      # readings scattered further than this from the curve need a look
 
 
@@ -25,8 +27,12 @@ class Peak:
     fit_low_mm: float
     fit_high_mm: float
     misfit_percent: float
+    curve: tuple = ()        # (mm, emu) along a flat or double-humped top; empty for one simple peak
 
     def signal(self, offset_mm):
+        if self.curve:
+            import numpy as np
+            return float(np.interp(offset_mm, *zip(*self.curve)))
         return self.signal_emu * math.exp(-.5 * ((offset_mm - self.offset_mm) / self.width_mm) ** 2)
 
 
@@ -85,12 +91,51 @@ def fit_peak(offsets, values):
         at_set = float(np.interp(0., x, y)) / signal
     half = math.sqrt(math.log(1 - ZONE_LOSS_PERCENT / 100) / a)
     misfit = y_fit - signal * np.exp(a * (x_fit - peak_x) ** 2)
-    return Peak(offset_mm=peak_x, error_mm=error, signal_emu=signal,
+    peak = Peak(offset_mm=peak_x, error_mm=error, signal_emu=signal,
                 loss_at_set_percent=max(0., 100 * (1 - at_set)), width_mm=math.sqrt(-1 / (2 * a)),
                 zone_low_mm=max(peak_x - half, float(x[0])), zone_high_mm=min(peak_x + half, float(x[-1])),
                 zone_cut=bool(peak_x - half < x[0] or peak_x + half > x[-1]),
                 fit_low_mm=float(x_fit[0]), fit_high_mm=float(x_fit[-1]),
-                misfit_percent=100 * math.sqrt(float(np.mean(misfit ** 2))) / signal), 'inside'
+                misfit_percent=100 * math.sqrt(float(np.mean(misfit ** 2))) / signal)
+    return (follow_top(peak, x, y) if peak.misfit_percent > FLAT_MISFIT_PERCENT else peak), 'inside'
+
+
+def follow_top(peak, x, y):
+    """Take the zone from the readings when one simple peak does not describe them.
+
+    A pickup coil pair gives a flat top, often with two low humps. Its center is the middle
+    of the zone, because the strongest single reading can sit on either hump.
+    """
+    import numpy as np
+    near = (x >= peak.fit_low_mm) & (x <= peak.fit_high_mm)
+    if np.count_nonzero(near) < 9:
+        return peak
+    grid = np.linspace(peak.fit_low_mm, peak.fit_high_mm, 4 * round(peak.fit_high_mm - peak.fit_low_mm) + 1)
+
+    def smooth(at):
+        distance = np.abs(x - at)
+        reach = max(SMOOTH_MM, 1.001 * np.sort(distance)[4])
+        weight = np.clip(1 - (distance / reach) ** 3, 0, None) ** 1.5  # square root of the tricube weight
+        design = np.column_stack((np.ones(len(x)), x - at, (x - at) ** 2))
+        return float(np.linalg.lstsq(design * weight[:, None], y * weight, rcond=None)[0][0])
+
+    line = np.array([smooth(at) for at in grid])
+    top = int(np.argmax(line))
+    inside = line >= (1 - ZONE_LOSS_PERCENT / 100) * line[top]
+    low = high = top
+    while low > 0 and inside[low - 1]:
+        low -= 1
+    while high < len(grid) - 1 and inside[high + 1]:
+        high += 1
+    at_set = float(np.interp(0., grid, line)) if grid[0] <= 0 <= grid[-1] else float(np.interp(0., x, y))
+    scatter = y[near] - np.interp(x[near], grid, line)
+    return replace(peak, offset_mm=float(grid[low] + grid[high]) / 2, signal_emu=float(line[top]),
+                   error_mm=max(peak.error_mm, float(np.median(np.diff(x[near]))) / 2),
+                   loss_at_set_percent=max(0., 100 * (1 - at_set / line[top])),
+                   zone_low_mm=float(grid[low]), zone_high_mm=float(grid[high]),
+                   zone_cut=bool(low == 0 and grid[0] <= x[0] or high == len(grid) - 1 and grid[-1] >= x[-1]),
+                   misfit_percent=100 * math.sqrt(float(np.mean(scatter ** 2))) / float(line[top]),
+                   curve=tuple((float(a), float(b)) for a, b in zip(grid, line)))
 
 
 def height_text(mm):

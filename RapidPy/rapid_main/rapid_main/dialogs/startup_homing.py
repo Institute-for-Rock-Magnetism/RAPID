@@ -4,6 +4,9 @@ from __future__ import annotations
 from PySide6 import QtCore, QtWidgets
 
 from rapid_main.dialogs.dc_motors import MotorCommandWorker
+from rapid_main.dialogs.homing_scene import HomingLayout, HomingScene, HomingState
+
+DONE_MS = 900   # the finished picture stays this long before the window closes itself
 
 
 def ask_to_home(parent, xy_table: bool) -> bool:
@@ -33,28 +36,62 @@ class StartupHomingDialog(QtWidgets.QDialog):
     """Homes as soon as it opens. Closes itself on success, stays open on a problem."""
 
     phase = QtCore.Signal(str)
+    reading = QtCore.Signal(str, object)
+    STEPS = (('lift', 'Raise the glass tube'), ('corner', 'Move the tray to its corner'),
+             ('center', 'Center the tray under the tube'))
+    MARKS = {'waiting': '○', 'active': '●', 'done': '✓', 'stopped': '■', 'failed': '!'}
 
-    def __init__(self, parent=None, *, backend):
+    def __init__(self, parent=None, *, backend, layout=None):
         super().__init__(parent)
         self.setWindowTitle('Homing the Motors')
-        self.setMinimumWidth(420)
         self._backend, self._worker, self._thread = backend, None, None
         self.homed = self.stopped = False
         self.outcome = 'The motors were not homed.'
+        self.state = HomingState(layout or HomingLayout())
+        self.scene = HomingScene(self.state)
+        self.steps = {}
+        side = QtWidgets.QVBoxLayout()
+        side.setSpacing(14)
+        for step, title in self.STEPS if self.state.layout.tray else self.STEPS[:1]:
+            label = self.steps[step] = QtWidgets.QLabel()
+            label.setTextFormat(QtCore.Qt.TextFormat.RichText)
+            label.setFixedWidth(250)
+            side.addWidget(label)
+        side.addStretch(1)
+        note = QtWidgets.QLabel('The picture follows the motor readings. They are approximate until the switches are found.')
+        note.setWordWrap(True)
+        note.setFixedWidth(250)
+        side.addWidget(note)
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(18)
+        top.addWidget(self.scene)
+        top.addLayout(side)
         layout = QtWidgets.QVBoxLayout(self)
+        layout.addLayout(top)
         self.status = QtWidgets.QLabel('Opening the motor ports…')
         self.status.setWordWrap(True)
-        self.bar = QtWidgets.QProgressBar()
-        self.bar.setRange(0, 0)
-        self.bar.setTextVisible(False)
         self.button = QtWidgets.QPushButton('Stop')
         self.button.setToolTip('Stops the motors where they are.')
         self.button.setAutoDefault(False)
         self.button.clicked.connect(self._button_clicked)
         layout.addWidget(self.status)
-        layout.addWidget(self.bar)
         layout.addWidget(self.button, alignment=QtCore.Qt.AlignmentFlag.AlignRight)
         self.phase.connect(self.status.setText)
+        self.reading.connect(self._show_reading)
+        self._show_steps()
+
+    @QtCore.Slot(str, object)
+    def _show_reading(self, what, value):
+        self.state.track(what, value)
+        self._show_steps()
+
+    def _show_steps(self):
+        for step, title in self.STEPS:
+            if step in self.steps:
+                progress = self.state.progress(step)
+                name = f'<b>{title}</b>' if progress != 'waiting' else title
+                self.steps[step].setText(f'{self.MARKS[progress]}&nbsp; {name}<br>'
+                                         f'&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;{self.state.detail(step) or "&nbsp;"}')
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -62,8 +99,9 @@ class StartupHomingDialog(QtWidgets.QDialog):
             self._start()
 
     def _start(self):
-        backend, report = self._backend, self.phase.emit
-        worker = MotorCommandWorker(backend, 'Homing', lambda: backend.home_station(report, empty_rod_confirmed=True))
+        backend, report, track = self._backend, self.phase.emit, self.reading.emit
+        worker = MotorCommandWorker(backend, 'Homing',
+                                    lambda: backend.home_station(report, empty_rod_confirmed=True, track=track))
         thread = QtCore.QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -88,17 +126,22 @@ class StartupHomingDialog(QtWidgets.QDialog):
         self._thread.wait()
         self._worker = None
         if self.homed:
-            self.accept()
+            self.state.finish()
+            self._show_steps()
+            self.status.setText(self.outcome)
+            self.button.setEnabled(False)
+            QtCore.QTimer.singleShot(DONE_MS, self, self.accept)
             return
+        self.state.end('stopped' if self.stopped else 'failed')
+        self._show_steps()
         self.status.setText(self.outcome)
-        self.bar.hide()
         self.button.setText('Close')
         self.button.setToolTip('')
         self.button.setEnabled(True)
 
     def _button_clicked(self):
         if self._worker is None:
-            self.reject()
+            self.accept() if self.homed else self.reject()
             return
         self.stopped = True
         self._worker.stop()

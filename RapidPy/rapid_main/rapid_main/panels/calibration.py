@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections import deque
 from pathlib import Path
 from typing import Callable
@@ -352,6 +353,8 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._scan_buttons.setLayout(rod_buttons)
         fl.addRow(self._scan_buttons)
         fl.addRow(self._height_panel.plot)
+        fl.addRow(self._height_panel.history_box)
+        self._height_panel.opened.connect(lambda text: self._result.setPlainText(text))
 
         button_row = QtWidgets.QHBoxLayout()
         self._run_auto_btn = QtWidgets.QPushButton("Run Automated")
@@ -510,8 +513,11 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._thermal_box.setVisible(is_thermal)
         self._rod_box.setVisible(is_rod)
         self._channel_box.setVisible(is_channel)
-        for widget in (self._height_panel, self._height_panel.plot, self._height_panel.finish_button):
+        for widget in (self._height_panel, self._height_panel.plot, self._height_panel.history_box,
+                       self._height_panel.finish_button):
             widget.setVisible(is_height)
+        if is_height:
+            self._height_panel.refresh_history()
         self._procedure_form.setRowVisible(self._rod_artifact_dir, is_scan and not is_height)
         self._procedure_form.setRowVisible(self._scan_buttons, is_scan)
         self._rod_run.setText("Run U-channel Scan" if is_channel else "Start Survey" if is_height else "Run Rod Scan")
@@ -717,10 +723,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             self._rod_stop.setEnabled(False)
             self._status.setText(str(exc))
             # The status line can be scrolled out of view, so a refused start also says so in front.
-            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Warning, "Scan did not start", str(exc),
-                                        QtWidgets.QMessageBox.StandardButton.Ok, self)
-            box.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
-            box.open()
+            self._show_scan_message("Scan did not start", str(exc))
         finally:
             self._rod_configuring = False
 
@@ -741,11 +744,20 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
                 self._status.setText(f"Reading {count} of about {plan.reading_budget}. "
                                      f"Lift at {readings[-1].position:,d} counts.")
 
+    def set_height_data_root(self, provider) -> None:
+        self._height_panel.data_root = provider
+
     def _finish_height_survey(self) -> None:
         if self._rod_worker is not None:
             self._rod_worker.job.finish_early()
             self._height_panel.finish_button.setEnabled(False)
             self._status.setText("Finishing after this reading, then returning the chip…")
+
+    def _show_scan_message(self, title: str, text: str) -> None:
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Warning, title, text,
+                                    QtWidgets.QMessageBox.StandardButton.Ok, self)
+        box.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
 
     def _show_height_result(self, job, result) -> None:
         label = "Simulated survey" if result.simulated else "Survey"
@@ -756,6 +768,8 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             lines = self._height_panel.show_fit(job.plan, job.readings, result.fit)
             self._status.setText(f"{label} finished. {lines[0]}")
         self._result.setPlainText("\n".join([*lines, f"Saved in {result.artifact.parent}"]))
+        if result.fit is None or result.fit.peak is None or result.fit.blocked_at is not None:
+            self._show_scan_message("The survey ended without a full result", "\n\n".join(filter(None, lines)))
 
     def _rod_scan_finished(self) -> None:
         worker = self._rod_worker
@@ -764,9 +778,11 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         if not worker.wait(0):
             QtCore.QTimer.singleShot(10, self, self._rod_scan_finished)
             return
-        self._rod_lease.release()
-        self._rod_lease = None
-        self._rod_worker = None
+        lease, self._rod_lease, self._rod_worker = self._rod_lease, None, None
+        try:
+            lease.release()
+        except Exception:  # the scan's own result must still reach the operator
+            logging.getLogger(__name__).exception('The scan reservation was not handed back')
         self._procedure.setEnabled(True)
         self._rod_run.setEnabled(True)
         self._rod_stop.setEnabled(False)
@@ -784,6 +800,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             return
         if is_height:
             self._show_height_result(worker.job, result)
+            self._height_panel.refresh_history()
             if result.recovery_required:
                 self.rod_scan_recovery_required.emit("Recover Verify Stopped in DC Motors before closing or resuming motion.")
             return

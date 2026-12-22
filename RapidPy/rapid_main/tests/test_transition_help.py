@@ -63,7 +63,7 @@ class TransitionHelpTests(unittest.TestCase):
         for name in (
             "_launch_dc_motors", "_launch_tray_survey", "_launch_squid", "_launch_irm", "_launch_af",
             "_launch_debug_console", "_launch_step_monitor", "_launch_vrm",
-            "_launch_webcam", "_launch_login", "_launch_startup_guide",
+            "_launch_webcam", "_change_operator", "_launch_startup_guide",
         ):
             setattr(controller, name, Mock())
 

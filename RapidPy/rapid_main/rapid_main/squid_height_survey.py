@@ -9,14 +9,16 @@ Nothing may push the lift past its physical end. Three limits apply:
 * the plan can never ask for more than ``MAX_PAST_MM`` past the set position, nor for
   the station's carriage limit (MinUpDownPos);
 * below the first point the lift creeps with the pickup's reduced torque;
-* the descent ends at the first step the lift can't finish. It is never retried.
+* the descent ends at the first step where the drive's torque shows it pushing. It is never retried.
 """
 from __future__ import annotations
 
 import csv
 from dataclasses import asdict, dataclass
+import json
 import math
 import os
+from pathlib import Path
 from statistics import fmean, pstdev
 import threading
 
@@ -32,7 +34,13 @@ AXES = ('X', 'Y', 'Z')
 
 MAX_PAST_MM = 20.       # never lower the chip further than this past MeasPos
 CREEP_CM_S = 1.
-ARRIVED = 60            # counts (0.6 mm): a step ending further short than this was blocked
+ARRIVED = 60            # counts (0.6 mm) a step may end below its target
+# At the pickup's torque the lift normally stops 45 to 70 counts short, so distance can't show contact.
+# In the station's tray survey of 21 December 2026, free travel stayed under 44 % of that torque
+# (1,888 readings) and every contact passed 85 %.
+PRESSING = .65          # share of the reduced torque that means the lift is pushing on something
+MAX_LAG = 250           # counts short of the target that means blocked, whatever the torque says
+BLIND_LAG = 140         # the same when the drive reports no torque
 STILL = 3               # counts between readings that count as not moving
 READING_S = .05
 BASELINES = 3
@@ -70,7 +78,7 @@ class HeightSurveyPlan:
     baseline_position: int
     center_target: int       # tube position that puts the chip's middle at MeasPos
     positions: tuple[int, ...]
-    readback_tolerance: int = 150
+    readback_tolerance: int = 300    # every point uses the position read back, so a lagging lift is fine
 
     @property
     def counts_per_mm(self):
@@ -180,22 +188,25 @@ def creep_down(motor, axis, target, *, counts_per_cm, sleep):
     scale = one_rps / rotation if rotation and one_rps else 2000.
     speed = max(1, min(round(CREEP_CM_S * counts_per_cm * scale), int(config.lift_speed_slow)))
     allowed = 40 + math.ceil(5 * (start - target) / (CREEP_CM_S * counts_per_cm) / READING_S)
+    pressing_at = PRESSING * gentle * .01 * config.updown_max_torque
+    still, pressing, moving, torque = 0, 0, False, None
     try:
         motor.set_torques(axis, gentle, gentle, gentle, gentle)
         motor.move_motor(axis, target, speed, wait_for_stop=False)
-        still, moving = 0, False
         for _ in range(allowed):
             motor._check_motion_cancel(axis)
             sleep(READING_S)
-            position = motor.read_position(axis)
+            reading = motor.read_telemetry(axis)
+            position, torque = reading.actual_position, reading.actual_torque
             motor._notify_position(axis, position)
             if position < target - ARRIVED:
                 break
             moving = moving or start - position >= STILL
-            still = still + 1 if abs(position - previous) < STILL else 0
+            stopped = abs(position - previous) < STILL
+            still = still + 1 if stopped else 0
+            pressing = pressing + 1 if stopped and torque is not None and abs(torque) >= pressing_at else 0
             previous = position
-            arrived = position - target <= ARRIVED
-            if still >= (3 if arrived else 5 if moving else 20):
+            if pressing >= 3 or still >= (4 if moving else 20):
                 break
     finally:
         # Hold the measured position before restoring torque. Never push through contact.
@@ -207,7 +218,7 @@ def creep_down(motor, axis, target, *, counts_per_cm, sleep):
     position = motor.read_position(axis)
     if position < target - ARRIVED:
         raise HardwareSafetyError('The lift went lower than the planned step.')
-    if position - target > ARRIVED:
+    if pressing >= 3 or position - target > (MAX_LAG if torque is not None else BLIND_LAG):
         raise LiftBlocked(position)
     return position
 
@@ -240,6 +251,7 @@ class HeightSurveyFit:
     blocked_at: int | None
     stopped_early: bool
     verify_ratio: float | None
+    zero_shift_percent: float = 0.   # change between the first and last zero readings, against the strongest signal
 
 
 def height_points(plan, readings, thickness, *, phases=('scan',)):
@@ -277,6 +289,15 @@ def baseline_noise(plan, readings):
     return math.sqrt(fmean(variances)) if variances else 0.
 
 
+def zero_shift(plan, readings):
+    """How far the empty-zone reading moved from start to end. A lost SQUID count shows up here."""
+    ends = [[reading.raw_xyz for reading in readings if reading.phase == phase] for phase in ('baseline', 'baseline_end')]
+    if not all(ends):
+        return 0.
+    return math.hypot(*((fmean(row[a] for row in ends[1]) - fmean(row[a] for row in ends[0])) * plan.axis_factors_emu[a]
+                        for a in range(3)))
+
+
 def analyse(plan, readings, thickness, *, blocked_at=None, stopped_early=False):
     points = height_points(plan, readings, thickness)
     noise = baseline_noise(plan, readings)
@@ -304,7 +325,7 @@ def analyse(plan, readings, thickness, *, blocked_at=None, stopped_early=False):
         verdict=place, thickness_mm=thickness / plan.counts_per_mm, noise_emu=noise, peak=peak, axis_peaks=axes,
         suggested_meas_pos=round(plan.meas_pos + peak.offset_mm * plan.counts_per_mm) if peak else None,
         deepest_offset_mm=min(offsets, default=None), blocked_at=blocked_at, stopped_early=stopped_early,
-        verify_ratio=ratio)
+        verify_ratio=ratio, zero_shift_percent=100 * zero_shift(plan, readings) / max(totals) if totals and max(totals) else 0.)
 
 
 def describe(fit, plan):
@@ -323,21 +344,31 @@ def describe(fit, plan):
     else:
         lines.append('There are too few usable readings to find the peak.')
     if fit.peak:
-        lines.append(f'Strongest signal {height_text(fit.peak.offset_mm)} (± {fit.peak.error_mm:.1f} mm). '
+        where = 'The signal has a flat top. Its middle is' if fit.peak.curve else 'Strongest signal'
+        lines.append(f'{where} {height_text(fit.peak.offset_mm)} (± {fit.peak.error_mm:.1f} mm). '
                      f'At the set position the signal is {100 - fit.peak.loss_at_set_percent:.1f} % of the peak.')
         lines += zone_lines(fit.peak, plan.meas_pos, plan.counts_per_mm)
+        edge = min(-fit.peak.zone_low_mm, fit.peak.zone_high_mm)
+        if fit.verdict == 'good' and fit.peak.curve and 0 <= edge < 3:
+            lines.append(f'The set position is only {edge:.1f} mm from the edge of the zone. A sample longer than '
+                         f'{2 * edge:.0f} mm reaches outside it.')
         if fit.verdict == 'move':
-            lines.append(f'The peak is at MeasPos {fit.suggested_meas_pos:,d} counts. RAPID has not changed the setting.')
+            lines.append(f'The {"middle" if fit.peak.curve else "peak"} is at MeasPos {fit.suggested_meas_pos:,d} counts. RAPID has not changed the setting.')
     if fit.axis_peaks:
         lines.append('By axis: ' + ', '.join(f'{name} {peak.offset_mm:+.1f} mm' for name, peak in fit.axis_peaks.items())
                      + ' (+ above).')
     if fit.blocked_at is not None:
         lines.append(f'The lift met resistance at {fit.blocked_at:,d} counts and went no lower. '
                      'Use a smaller distance past the set position.')
+    if fit.zero_shift_percent > 1:
+        lines.append(f'The SQUID zero moved by {fit.zero_shift_percent:.1f} % of the strongest signal during the survey. '
+                     'It may have lost count, so do not rely on this result. Try a weaker chip.')
     if fit.stopped_early:
         lines.append('The survey was finished early.')
     if fit.verify_ratio is not None and fit.verdict in ('good', 'move'):
         lines.append(f'A repeat reading at the set position gave {100 * fit.verify_ratio:.1f} % of the first.')
+    if fit.verdict == 'incomplete' and fit.deepest_offset_mm is not None:
+        lines.append(f'The lowest reading was {height_text(fit.deepest_offset_mm)}.')
     lines.append(f'Chip thickness from the lift {fit.thickness_mm:.1f} mm.')
     return lines
 
@@ -371,6 +402,23 @@ def scan_height_survey(plan, sample, readings, *, thickness, cancelled, finish=l
     for _ in range(BASELINES):
         take('baseline_end', plan.baseline_position)
     return analyse(plan, readings, thickness, blocked_at=blocked, stopped_early=early)
+
+
+def open_survey(folder):
+    """Read a saved survey again. Returns (plan, readings, fit) with the zone worked out afresh."""
+    folder = Path(folder)
+    saved = json.loads((folder / 'survey.json').read_text(encoding='utf-8'))
+    if saved.get('schema') != HEIGHT_SCHEMA:
+        raise ValueError('This is not a SQUID Height Survey.')
+    values = {key: tuple(value) if isinstance(value, list) else value for key, value in saved['plan'].items()}
+    plan = HeightSurveyPlan(**{**values, 'request': HeightSurveyRequest(**values['request'])})
+    with (folder / 'readings.csv').open(encoding='utf-8', newline='') as handle:
+        readings = [HeightReading(row['phase'], int(row['target_counts']), int(row['position_counts']),
+                                  tuple(float(row[f'raw_{axis}']) for axis in 'xyz')) for row in csv.DictReader(handle)]
+    old = saved.get('proposal') or {}
+    thickness = old.get('thickness_mm', plan.request.thickness_mm) * plan.counts_per_mm
+    return plan, readings, analyse(plan, readings, thickness, blocked_at=old.get('blocked_at'),
+                                   stopped_early=old.get('stopped_early', False))
 
 
 def simulate_height_survey(plan, readings, *, cancelled, finish=lambda: False, pause=lambda: None):

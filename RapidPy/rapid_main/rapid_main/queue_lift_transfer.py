@@ -19,9 +19,10 @@ MIN_SPECIMEN_COUNTS = 150
 LIFT_HOLD_COUNTS = 50
 
 
-def _require_specimen(height, slot):
-    if height < MIN_SPECIMEN_COUNTS:
-        raise HardwareSafetyError(f'No specimen was found in cup {slot}. The lift went down to the cup floor.')
+def _require_specimen(height, slot, minimum=MIN_SPECIMEN_COUNTS):
+    if height < minimum:
+        raise HardwareSafetyError(f'No specimen was found in cup {slot}. The tube stopped {height} counts above the set '
+                                  f'cup bottom, and a specimen stands at least {minimum} counts high.')
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,20 @@ class QueueSpecimenState:
             raise HardwareSafetyError('Original specimen transfer context is invalid: ' + str(exc)) from exc
 
 
+@dataclass(frozen=True)
+class GentlePickup:
+    """Feel for a thin specimen instead of driving into it.
+
+    The standard pickup drives at the cup bottom at full lift speed until something stops it.
+    On a hard chip about 2 mm thick that blow can shift the chip or the lift's count.
+    """
+    slow_from: int            # counts where the slow descent begins
+    counts_per_cm: float
+
+
 class QueueLiftTransfer:
+    gentle = None             # a GentlePickup for thin specimens
+
     def __init__(self, table, vacuum, *, monotonic=time.monotonic, twin_feed=None):
         self._twin_feed = twin_feed
         self.table, self.vacuum, self.monotonic = table, vacuum, monotonic
@@ -113,6 +127,8 @@ class QueueLiftTransfer:
     def _dropoff_target(self, state):
         bottom = self.table.motor.config.sample_bottom
         target = sample_dropoff_position(bottom, state.sample_height, use_xy_table=self.table.geometry.use_xy_table)
+        if self.gentle is not None:
+            target = bottom + state.sample_height       # set the chip down where it was, without pressing
         if not bottom < target < 0:
             raise HardwareSafetyError('Measured specimen height places dropoff outside the lift envelope.')
         return target
@@ -251,14 +267,25 @@ class QueueLiftTransfer:
             self._at_slot(samples, state.original_slot)
             actual = samples['updown'][-1]['position_raw']
             height = actual - self.table.motor.config.sample_bottom
-            _require_specimen(height, state.original_slot)
+            _require_specimen(height, state.original_slot, self._minimum)
             if not 0 < height <= abs(self.table.motor.config.sample_bottom):
                 raise HardwareSafetyError('Pickup readback is outside the accepted specimen travel envelope.')
             if self.table.motor.check_internal_status(self.table.axes['updown'], 4) != 0:
                 raise HardwareSafetyError('Pickup cannot retain a set top-reference switch.')
             return replace(state, phase='picked', pickup_position_raw=actual)
         return self._execute(session, state, 'specimen_pickup',
+            self._touch_down if self.gentle is not None else
             lambda: self.table.motor.sample_pickup(self.table.axes['updown']), before, after, field_proof=field_proof)
+
+    @property
+    def _minimum(self):
+        # A gentle pickup is followed by a check against the thickness entered, which can still return it.
+        return MIN_SPECIMEN_COUNTS if self.gentle is None else 1
+
+    def _touch_down(self):
+        from .gentle_pickup import touch_down
+        return touch_down(self.table.motor, self.table.axes['updown'], self.gentle,
+                          sleep=self.table.sleep, monotonic=self.monotonic)
 
     def home_loaded(self, session, *, field_outputs_off_verified=False):
         field_proof = self._validate(session, field_outputs_off_verified)
@@ -276,7 +303,7 @@ class QueueLiftTransfer:
             self._at_slot(samples, state.original_slot)
             self.table._clearance(samples)
             height = state.pickup_position_raw - self.table.motor.config.sample_bottom - _integer(result.final_position, 'top reference')
-            _require_specimen(height, state.original_slot)
+            _require_specimen(height, state.original_slot, self._minimum)
             if not 0 < height <= abs(self.table.motor.config.sample_bottom):
                 raise HardwareSafetyError('Referenced specimen height is outside the accepted travel envelope.')
             return replace(state, phase='lifted', sample_height=height)

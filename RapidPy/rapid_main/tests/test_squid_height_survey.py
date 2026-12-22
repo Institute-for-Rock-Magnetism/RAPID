@@ -128,6 +128,46 @@ class FitTests(unittest.TestCase):
         self.assertAlmostEqual(fit.peak.zone_low_mm, fit.deepest_offset_mm)
         self.assertIn('may continue', ' '.join(describe(fit, plan)))
 
+    def test_a_double_humped_top_takes_its_zone_from_the_readings(self):
+        # Two pickup coils 30 mm apart: humps at -5 and +25 mm, a slight dip between.
+        x = [60. - n for n in range(76)]
+        y = [math.exp(-.5 * ((v + 7) / 17) ** 2) + math.exp(-.5 * ((v - 27) / 17) ** 2) for v in x]
+        peak, place = fit_peak(x, y)
+        near = [v for v, value in zip(x, y) if value >= .99 * max(y)]
+        self.assertEqual(place, 'inside')
+        self.assertTrue(peak.curve)
+        self.assertAlmostEqual(peak.offset_mm, 10, delta=.6)
+        self.assertAlmostEqual(peak.zone_low_mm, min(near), delta=1.5)
+        self.assertAlmostEqual(peak.zone_high_mm, max(near), delta=1.5)
+        self.assertLess(peak.misfit_percent, .5)
+
+    def test_hover_reads_the_nearest_point_and_lines_can_be_switched_off(self):
+        from PySide6 import QtWidgets
+        from rapid_main.panels.height_plot import HINT, HeightPlot
+        from rapid_main.squid_height_survey import height_points
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        plan = make_plan()
+        rows = readings_for(plan, center=5, width=30)
+        plot = HeightPlot()
+        self.addCleanup(plot.deleteLater)
+        plot.set_data(height_points(plan, rows, 192), analyse(plan, rows, 192).peak)
+        plot.show_point(4.9)
+        self.assertIn('Lift', plot.readout.text())
+        self.assertIn('100.0 % of the peak', plot.readout.text())
+        self.assertEqual(len(plot.marks.points()), 4)
+        plot.switches['X'].setChecked(False)
+        self.assertFalse(plot.curves['X'].isVisible())
+        self.assertEqual(plot.readout.text(), HINT)
+        plot.percent.setChecked(True)
+        self.assertAlmostEqual(max(plot.curves['Total'].getData()[1]), 100, delta=.5)
+        plot.zoom_to_top()
+        (_, _), (low, high) = plot.plot.viewRange()
+        self.assertGreater(low, 90)
+        self.assertLess(high, 102)
+        plot.clear()
+        self.assertFalse(plot.zone.isVisible())
+        app.processEvents()
+
     def test_a_poor_fit_is_pointed_out(self):
         x = [2. * n for n in range(-8, 9)]
         y = [math.exp(-.5 * (v / 20) ** 2) * (1.05 if n % 2 else .95) for n, v in enumerate(x)]
@@ -138,6 +178,14 @@ class FitTests(unittest.TestCase):
         fit = analyse(plan, readings_for(plan, center=-25), 192)
         self.assertEqual((fit.verdict, fit.peak, fit.suggested_meas_pos), ('deeper', None, None))
         self.assertIn('lower than this survey went', describe(fit, plan)[0])
+
+    def test_a_lost_squid_count_is_reported(self):
+        plan = make_plan()
+        rows = readings_for(plan)
+        self.assertLess(analyse(plan, rows, 192).zero_shift_percent, .01)
+        shifted = rows[:-3] + [HeightReading(r.phase, r.target, r.position, (r.raw_xyz[0] + .1, *r.raw_xyz[1:]))
+                               for r in rows[-3:]]
+        self.assertIn('lost count', ' '.join(describe(analyse(plan, shifted, 192), plan)))
 
     def test_noise_is_not_a_peak(self):
         plan = make_plan()
@@ -151,12 +199,18 @@ class FakeLift:
     def __init__(self, position, floor=-10**9):
         self.position, self.floor, self.target, self.log = position, floor, position, []
         self.config = SimpleNamespace(pickup_torque_throttle=.7, updown_torque_factor=40., lift_speed_slow=25000000,
-                                      turning_motor_full_rotation=-8000, turning_motor_1rps=16000000)
-        self.cancel = False
+                                      turning_motor_full_rotation=-8000, turning_motor_1rps=16000000,
+                                      updown_max_torque=32000)
+        self.cancel, self.lag, self.reports_torque = False, 0, True
+
+    def read_telemetry(self, axis):
+        position = self.read_position(axis)
+        torque = -8961 if self.position <= self.floor and self.target < self.floor else -3800
+        return SimpleNamespace(actual_position=position, actual_torque=torque if self.reports_torque else None)
 
     def read_position(self, _axis):
         if self.position > self.target:
-            self.position = max(self.target, self.floor, self.position - 48)
+            self.position = min(self.position, max(self.target + self.lag, self.floor, self.position - 48))
         return self.position
 
     def move_motor(self, _axis, target, speed, wait_for_stop=True):
@@ -198,6 +252,20 @@ class CreepTests(unittest.TestCase):
         self.assertEqual(sum(entry[0] == 'move' for entry in lift.log), 1)
         self.assertLess(lift.log.index(('stop',)), lift.log.index(('torque', 40)))
         self.assertEqual(lift.target, -97050)
+
+    def test_normal_lag_at_reduced_torque_is_not_resistance(self):
+        # The first live survey stopped here: steps ended 56, 60 and 63 counts short in free travel.
+        for lag in (56, 63, 120):
+            for reports_torque in (True, False):
+                lift = FakeLift(-91770)
+                lift.lag, lift.reports_torque = lag, reports_torque
+                self.assertEqual(self.creep(lift, -91926), -91926 + lag)
+
+    def test_without_torque_readings_a_large_shortfall_still_stops(self):
+        lift = FakeLift(-97000, floor=-97030)
+        lift.reports_torque = False
+        with self.assertRaises(LiftBlocked):
+            self.creep(lift, -97192)
 
     def test_a_lift_already_at_its_end_is_blocked(self):
         with self.assertRaises(LiftBlocked):
@@ -242,15 +310,34 @@ class ChipLift(LiftSerial):
     home_offset = 0
     stop_at = -4761
     end_of_travel = -10**9
+    lag = 63                    # what the station's lift shows at reduced torque
+    limit = 12800
+    goal = None                 # a slow descent into the cup, moving a little at each reading
+
+    def read_until(self, terminator):
+        if self.goal is not None and self.command.startswith('12 ') and '1' in self.command.split()[1:]:
+            self.position = max(self.position - 60, self.goal, self.stop_at)
+        if self.command == '12 9':
+            touching = self.position <= self.end_of_travel or self.goal is not None and self.position <= self.stop_at
+            share = 1. if touching else .43   # as in the station's tray survey
+            return f'# 10 000C FFFF {-round(share * self.limit) & 0xFFFF:04X}\r'.encode()
+        return super().read_until(terminator)
 
     def write(self, payload):
+        before = self.position
         super().write(payload)
+        if self.command.startswith(('134 ', '3 ', '146')):
+            self.goal = None
+        if self.command.startswith('149 '):
+            self.limit = int(self.command.split()[2])
         if self.port == 'COM5' and self.command.startswith('134 '):
             target = int(self.command.split()[1])
-            if target == -5000:
+            if -5600 < target < -500 and self.limit < 10000:
+                self.position, self.goal = before, target
+            elif target == -5000:
                 self.position = self.stop_at
-            elif target < self.end_of_travel:
-                self.position = self.end_of_travel
+            elif target < -5000 and self.limit < 10000:
+                self.position = max(target + self.lag, self.end_of_travel)
 
 
 class NativeTests(QueueStartupFixture, unittest.TestCase):
@@ -302,6 +389,7 @@ class NativeTests(QueueStartupFixture, unittest.TestCase):
         self.assertAlmostEqual(result.fit.thickness_mm, 2., delta=.05)
         self.assertAlmostEqual(result.fit.peak.offset_mm, 4, delta=.2)
         self.assertEqual(min(targets), plan.deepest_target)
+        self.assertAlmostEqual(result.fit.deepest_offset_mm, -9.3, delta=.2)
         self.assertIsNone(self.store.pending())
         transfer = json.loads(result.artifact.read_text())['station_evidence']['tray_transfer']
         self.assertEqual((transfer['returned']['phase'], transfer['returned']['original_slot']), ('clear', 1))
@@ -319,14 +407,45 @@ class NativeTests(QueueStartupFixture, unittest.TestCase):
     def test_an_empty_cup_never_reaches_the_squid(self):
         with patch.object(ChipLift, 'stop_at', -4954):
             _plan, result, targets = self.survey()
-        self.assertIn('No specimen was found', result.error)
-        self.assertGreaterEqual(min(targets), -5000)
+        self.assertIn('not the 2 mm entered. Check the cup and the thickness. The chip must lie flat', result.error)
+        self.assertGreaterEqual(min(targets), -5500)
+        self.assertIsNone(self.store.pending())
+
+    def test_a_chip_out_of_place_ends_cleanly(self):
+        # The second live survey: the tube stopped 0.8 mm above the cup floor and left the station stuck.
+        with patch.object(ChipLift, 'stop_at', -4880):
+            _plan, result, _targets = self.survey()
+        self.assertIn('The lift measured 0.8 mm', result.error)
+        self.assertIsNone(self.store.pending())
+
+    def test_the_tube_never_drives_into_the_chip(self):
+        speeds, original = [], self.motor.move_motor
+
+        def move(axis, target, velocity, *args, **kwargs):
+            if axis.motor_id == 3:
+                speeds.append((target, velocity))
+            return original(axis, target, velocity, *args, **kwargs)
+
+        with patch.object(self.motor, 'move_motor', side_effect=move):
+            _plan, result, _targets = self.survey()
+        self.assertEqual(result.error, '')
+        self.assertNotIn(-5000, [target for target, _ in speeds])
+        first, second = [speed for target, speed in speeds if -5600 < target < -500][:2]
+        self.assertGreater(first, second)
+        rate = self.motor.config.turning_motor_1rps / abs(self.motor.config.turning_motor_full_rotation)
+        self.assertAlmostEqual(second / rate, 961, delta=1)         # 1 cm/s onto the chip
+
+    def test_no_torque_reading_means_no_descent(self):
+        with patch.object(self.motor, 'read_telemetry', return_value=SimpleNamespace(actual_torque=None)):
+            _plan, result, targets = self.survey()
+        self.assertIn("can't feel the chip", result.error)
+        self.assertFalse([target for target in targets if -5600 < target < -500])
 
     def test_a_wrong_sample_is_returned_without_a_scan(self):
         with patch.object(ChipLift, 'stop_at', -3000):
             _plan, result, targets = self.survey()
         self.assertIn('not the 2 mm entered', result.error)
-        self.assertGreaterEqual(min(targets), -5000)
+        self.assertGreaterEqual(min(targets), -5500)
         self.assertIsNone(self.store.pending())
 
     def test_a_tray_scan_needs_no_pulse_cutoff_but_a_mixed_plan_does(self):
@@ -454,7 +573,13 @@ class DesktopTests(unittest.TestCase):
                 saved, = Path(directory).glob('SIMULATED/calibration/squid_height/*/squid-height-*/survey.json')
                 data = json.loads(saved.read_text())
                 self.assertAlmostEqual(data['proposal']['peak']['offset_mm'], 3, delta=1)
-                self.assertTrue(panel._height_panel.peak_line.isVisible())
+                self.assertTrue(panel._height_panel.plot.peak_line.isVisible())
+                history = panel._height_panel.history
+                self.assertEqual(history.topLevelItemCount(), 1)
+                panel._height_panel.clear()
+                history.topLevelItem(0).setSelected(True)
+                self.assertTrue(panel._height_panel.plot.points)
+                self.assertIn('Saved survey', panel._result.toPlainText())
             finally:
                 if panel.rod_scan_active:
                     panel.stop_rod_scan()

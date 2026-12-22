@@ -3,7 +3,7 @@ import ctypes
 from dataclasses import asdict
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from rapid_main.arm_bias import ArmBiasBackend, plan_arm_bias
 from rapid_main.config import IrmArmConfig
@@ -21,7 +21,47 @@ def bias_config(**overrides):
     return IrmArmConfig(**values)
 
 
+class SleepingBoard:
+    """A USB-234 whose lines return to input mode, reading 0, when the PC sleeps."""
+    def __init__(self):
+        self.outputs, self.levels = set(), {}
+
+    def cbGetBoardName(self, board, name):
+        name.value = b"USB-234"
+        return 0
+
+    def cbFromEngUnits(self, board, vrange, voltage, raw):
+        return 0
+
+    def cbAOut(self, *args):
+        return 0
+
+    def cbDConfigBit(self, board, port, bit, direction):
+        self.outputs.add(bit)
+        return 0
+
+    def cbDBitOut(self, board, port, bit, value):
+        if bit in self.outputs:
+            self.levels[bit] = value
+        return 0
+
+    def cbDBitIn(self, board, port, bit, value):
+        value._obj.value = self.levels.get(bit, 0)
+        return 0
+
+
 class ArmBiasTests(unittest.TestCase):
+    def test_bias_off_is_verified_again_after_the_pc_has_slept(self):
+        board = SleepingBoard()
+        with patch("rapidpy_common.mcc_daq.slept_seconds", return_value=0.) as slept:
+            adapter = ArmBiasBackend(bias_config(), controller=MccDaq(0, dll=board))
+            adapter.sleep = FakeClock().sleep
+            self.assertTrue(adapter.clear_bias_verified().safe_state_confirmed)
+            board.outputs, board.levels = set(), {}
+            self.assertFalse(adapter.clear_bias_verified().safe_state_confirmed)  # the failure RAPID reported
+            slept.return_value = 43_000.
+            self.assertTrue(adapter.clear_bias_verified().safe_state_confirmed)
+
     def adapter(self):
         self.journal = []
         self.controller = Mock()

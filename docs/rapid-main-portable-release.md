@@ -427,10 +427,12 @@ RAPID doesn't ask in No-Communication mode, before the station INI is imported, 
 an unfinished operation needs recovery. It frees the motor ports after homing. If homing
 fails, the reason stays on the screen, and RAPID emails it when notifications are on.
 
-While homing, a small picture shows the glass tube, the tray and the magnetometer. It moves
-with the motor readings, and three steps are ticked off beside it. The tray outline is dashed
-until its switches are found, because the readings before homing are approximate. If homing
-stops, the picture stays at the last reading. The picture has run on simulated hardware only.
+While homing, a 3D view shows the glass tube, the tray and the magnetometer. The tube's height and
+the tray's place are to scale and follow the motor readings, a fraction of a second behind. Three
+steps are ticked off beside it. Dots show where the center hole has been. Drag to turn the view,
+scroll to zoom, or pick **3D**, **Front** or **Above**. The tray outline is dashed until its
+switches are found, because the readings before homing are approximate. If homing stops, the view
+stays at the last reading. The magnetometer and base plate are only illustrations.
 
 VB6 also set the ARM bias to zero and discharged the IRM at this point. RAPID doesn't
 touch the IRM or ARM when it starts. Homing at startup has run on simulated hardware only.
@@ -471,9 +473,11 @@ under `SIMULATED`.
 ## Check the SQUID measurement height
 
 **Diagnostics → SQUID Height Survey…** tests whether the set measurement position (`MeasPos`)
-is where the SQUID signal is strongest. It uses a thin, magnetic rock chip.
+is where the SQUID signal is strongest. It uses a thin, magnetic rock chip. A core up to 30 mm
+high works too. Its curve is smoother, because a core averages the signal over its height, and its
+lower end goes half its height further down than its middle. The start message gives that depth.
 
-Point at the graph to read a value. Switch X, Y, Z and the total on or off, show percent of the peak, or use **Zoom to Top**. **Survey history** lists earlier surveys. Click one to see its graph and result again. When the top of the signal is flat, the optimal zone comes from the readings themselves and its middle is shown as the center.
+Point at a dot to see its height, lift counts and signals. Switch X, Y, Z and the total on or off, show percent of the peak, or use **Zoom to Top**. The graph has the SQUID baseline subtracted. **SQUID baseline** shows the zero readings themselves, their scatter, the change by the end and the change since the previous survey, as a quick check of the SQUID. **Measurement center** starts at the fit. Type another value or drag the purple line, then press **Apply to Settings…** and confirm to save it as `MeasPos`. Nothing changes until you confirm, and practice results can't be saved. Every sample is then measured at the new height, so check the SQUID calibration with your standard first. Importing the old INI again brings its own `MeasPos` back, with a warning. **Survey History**, beside **Start Survey**, goes to the list of earlier surveys. Click one to see its graph and result again. When the top of the signal is flat, the optimal zone comes from the readings themselves and its middle is shown as the center.
 
 Before the first run:
 
@@ -494,7 +498,8 @@ If anything is missing, **Start Survey** opens a message that lists it, and noth
 
 RAPID homes the motors, picks the chip up and compares its height with the thickness you
 entered. An empty cup or a wrong sample ends the survey there. It then reads the SQUID from
-60 mm above the set position to the distance past it, in 2 mm steps, and returns the chip.
+60 mm above the set position to the distance past it, in 2 mm steps, and returns the chip. The start
+can be raised to 400 mm above, as long as it stays below `ZeroPos`.
 
 The tube comes down onto the chip slowly and stops at the first touch, as in the tray survey. If the
 height does not match the thickness you entered, RAPID puts the chip back and says so.
@@ -513,7 +518,9 @@ RAPID fits a Gaussian curve to the readings above 80 % of the peak and draws it 
 shaded **optimal zone** is where that curve stays within 1 % of the peak. It is given in mm and
 as the `MeasPos` values it covers, and never extends past the heights that were measured. **SQUID
 Rod Scan** reports the same zone beside its proposed position. If the signal was still rising at the lowest
-point, RAPID says so and suggests nothing. It never changes `MeasPos` itself. Each survey is
+point, RAPID says so and suggests nothing. The result also gives the length of the flat peak. If the
+scan ended before the signal fell by 1 % on both sides, the center is shown as not known and can't
+be taken from the fit. Repeat the survey with a longer distance past the set position. Each survey is
 kept in `calibration/squid_height/<YYYY-MM>/` under the data folder.
 
 ## Search for anything

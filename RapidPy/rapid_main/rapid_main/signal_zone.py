@@ -29,6 +29,11 @@ class Peak:
     misfit_percent: float
     curve: tuple = ()        # (mm, emu) along a flat or double-humped top; empty for one simple peak
 
+    @property
+    def center_known(self):
+        """False when the scan ended on a flat top: its middle can't be known without both edges."""
+        return not (self.curve and self.zone_cut)
+
     def signal(self, offset_mm):
         if self.curve:
             import numpy as np
@@ -97,7 +102,9 @@ def fit_peak(offsets, values):
                 zone_cut=bool(peak_x - half < x[0] or peak_x + half > x[-1]),
                 fit_low_mm=float(x_fit[0]), fit_high_mm=float(x_fit[-1]),
                 misfit_percent=100 * math.sqrt(float(np.mean(misfit ** 2))) / signal)
-    return (follow_top(peak, x, y) if peak.misfit_percent > FLAT_MISFIT_PERCENT else peak), 'inside'
+    # A scan that ended before the signal fell has not seen that edge, and a fitted curve would only guess it.
+    unseen = max(y[0], y[-1]) >= (1 - ZONE_LOSS_PERCENT / 100) * max(y)
+    return (follow_top(peak, x, y) if unseen or peak.misfit_percent > FLAT_MISFIT_PERCENT else peak), 'inside'
 
 
 def follow_top(peak, x, y):
@@ -146,9 +153,11 @@ def height_text(mm):
 def zone_lines(peak, meas_pos, counts_per_mm):
     """The optimal zone in plain words, with the MeasPos values it covers."""
     low, high = (round(meas_pos + mm * counts_per_mm) for mm in (peak.zone_low_mm, peak.zone_high_mm))
-    lines = [f'Optimal zone (signal within {ZONE_LOSS_PERCENT:g} % of the peak): {peak.zone_low_mm:+.1f} to '
-             f'{peak.zone_high_mm:+.1f} mm from the set position, or MeasPos {low:,d} to {high:,d} counts.']
+    lines = [f'Optimal measurement zone: the flat peak is {peak.zone_high_mm - peak.zone_low_mm:.1f} mm long, from '
+             f'{peak.zone_low_mm:+.1f} to {peak.zone_high_mm:+.1f} mm from the set position (+ above). The signal there '
+             f'stays within {ZONE_LOSS_PERCENT:g} % of the peak. In MeasPos counts, {low:,d} to {high:,d}.']
     if peak.zone_cut:
+        lines[0] = lines[0].replace(' mm long,', ' mm long or more,')
         lines.append('The zone may continue past the heights measured here.')
     if peak.misfit_percent > MISFIT_PERCENT:
         lines.append(f'The readings scatter {peak.misfit_percent:.1f} % around the fitted curve. '

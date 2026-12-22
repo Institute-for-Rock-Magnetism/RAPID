@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6 import QtTest, QtWidgets
+from PySide6.QtCore import QPoint, Qt
 from rapid_main import app as app_module
 from rapid_main.app import MainWindow
 from rapid_main.diagnostic_services import DCMotorBackendAdapter, DCMotorNoCommBackend
@@ -161,9 +162,64 @@ class HomingWindowTests(unittest.TestCase):
     def test_the_drawn_tube_only_rises_as_the_lift_does(self):
         scene = HomingScene(HomingState(HomingLayout()))
         self.addCleanup(scene.deleteLater)
-        drops = [scene.drop(counts) for counts in (5, 0, -2500, -5000, -60000, -120000, -200000)]
-        self.assertEqual(drops, sorted(drops))
-        self.assertEqual(drops[0], 0)
+        heights = [scene.state.layout.tip(counts) for counts in (0, -2500, -5000, -60000, -120000)]
+        self.assertEqual(heights, sorted(heights, reverse=True))
+        self.assertAlmostEqual(heights[0] - heights[2], 5000 / 96.1)        # to scale
+        for counts in (0, -5000, -60000, -120000):      # the tip always stays in the picture
+            scene._shown['lift'] = counts
+            _x, y = scene.camera().project([(0, 0, scene.tip())])[0]
+            self.assertTrue(0 < y < scene.height(), (counts, y))
+
+    def test_the_picture_moves_evenly_from_reading_to_reading(self):
+        now = [0.]
+        state = HomingState(HomingLayout())
+        state.clock = lambda: now[0]
+        scene = HomingScene(state)
+        self.addCleanup(scene.deleteLater)
+        scene.still = False
+        seen = []
+        for tick in range(60):
+            now[0] = tick / 30
+            if tick % 6 == 0:
+                state.track('lift', -6000 + 100 * tick)
+            scene.advance(1 / 30)
+            seen.append(scene._shown['lift'])
+        steps = [after - before for before, after in zip(seen[20:], seen[21:])]
+        self.assertLess(max(steps) - min(steps), 1)     # 100 counts a frame, no jumps
+        self.assertLessEqual(seen[-1], state.values['lift'])    # never ahead of the motor
+        for _ in range(60):
+            now[0] += 1 / 30
+            scene.advance(1 / 30)
+        self.assertEqual(scene._shown['lift'], state.values['lift'])
+
+    def test_the_path_ends_at_the_tube_once_homed(self):
+        state = HomingState(HomingLayout(tray=((0., .0004, 5.), (-.0004, 0., 4.)), home=(-3, -2)))
+        for x, y in ((500, 400), (-8000, -7000), (-700, -900)):
+            state.track('x', x)
+            state.track('y', y)
+        self.assertEqual(len(state.trail), 3)
+        state.finish()
+        self.assertEqual(state.trail[-1], (-3, -2))
+        self.assertEqual(state.trail[0], (1197, 1298))
+
+    def test_the_view_can_be_turned_and_reset(self):
+        scene = HomingScene(HomingState(HomingLayout(tray=((0., .0004, 5.), (-.0004, 0., 4.)))))
+        self.addCleanup(scene.deleteLater)
+        scene.show()
+        QtTest.QTest.mousePress(scene, Qt.MouseButton.LeftButton, pos=QPoint(200, 200))
+        QtTest.QTest.mouseMove(scene, QPoint(260, 240))
+        QtTest.QTest.mouseRelease(scene, Qt.MouseButton.LeftButton, pos=QPoint(260, 240))
+        self.assertNotEqual((scene.azimuth, scene.elevation), scene.VIEWS['3D'])
+        for name in scene.VIEWS:
+            scene.look(name)
+            scene.grab()
+            self.assertEqual(scene.fault, '')
+        QtTest.QTest.mouseDClick(scene, Qt.MouseButton.LeftButton)
+        self.assertEqual((scene.azimuth, scene.elevation), scene.VIEWS['3D'])
+
+    def test_row_one_is_at_the_back_as_on_the_tray_map(self):
+        first, last = HomingScene.place([(.5, .5), (.5, 8.4)], (5., 4.))
+        self.assertGreater(first[1], last[1])
 
     def test_every_stage_is_drawn(self):
         layout = HomingLayout(tray=((0., .0004, 5.), (-.0004, 0., 4.)))

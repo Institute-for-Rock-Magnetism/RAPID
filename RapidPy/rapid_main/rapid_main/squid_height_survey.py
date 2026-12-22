@@ -32,6 +32,8 @@ HEIGHT_PROCEDURE = 'calibration/squid-height'
 HEIGHT_SCHEMA = 'rapidpy.calibration.squid_height.v1'
 AXES = ('X', 'Y', 'Z')
 
+MAX_THICK_MM = 30.      # a 1-inch core is 25.4 mm
+MAX_ABOVE_MM = 400.     # the start must also stay below ZeroPos, where the baseline is read
 MAX_PAST_MM = 20.       # never lower the chip further than this past MeasPos
 CREEP_CM_S = 1.
 ARRIVED = 60            # counts (0.6 mm) a step may end below its target
@@ -89,6 +91,11 @@ class HeightSurveyPlan:
         return self.positions[-1]
 
     @property
+    def lowest_end_mm(self):
+        """How far past MeasPos the sample's own lower end goes. A core hangs half its height below its middle."""
+        return (self.meas_pos - self.deepest_target) / self.counts_per_mm + self.request.thickness_mm
+
+    @property
     def loaded_height(self):
         """The height RAPID should measure at pickup, from SampleBottom, and its tolerance."""
         chip = self.request.thickness_mm * self.counts_per_mm
@@ -111,10 +118,10 @@ def plan_height_survey(request, *, zero_pos, meas_pos, counts_per_cm, axis_facto
     lengths = (request.thickness_mm, request.above_mm, request.past_mm, request.step_mm)
     if any(type(value) not in (int, float) or not math.isfinite(value) for value in lengths):
         raise ValueError('Enter the survey distances in millimetres.')
-    if not 1.2 <= request.thickness_mm <= 25:
-        raise ValueError('The chip must be 1.2 to 25 mm thick, so RAPID can tell it from an empty cup.')
-    if not 30 <= request.above_mm <= 150:
-        raise ValueError('Start the survey 30 to 150 mm above the set position.')
+    if not 1.2 <= request.thickness_mm <= MAX_THICK_MM:
+        raise ValueError(f'The chip or core must be 1.2 to {MAX_THICK_MM:g} mm high, so RAPID can tell it from an empty cup.')
+    if not 30 <= request.above_mm <= MAX_ABOVE_MM:
+        raise ValueError(f'Start the survey 30 to {MAX_ABOVE_MM:g} mm above the set position.')
     if not 0 <= request.past_mm <= MAX_PAST_MM:
         raise ValueError(f'RAPID lowers the chip at most {MAX_PAST_MM:g} mm past the set position.')
     if not 1 <= request.step_mm <= 10:
@@ -145,7 +152,9 @@ def plan_height_survey(request, *, zero_pos, meas_pos, counts_per_cm, axis_facto
     if positions[-1] - ARRIVED <= carriage_limit:
         raise ValueError('The survey would reach the carriage limit, MinUpDownPos. Lower the chip less.')
     if positions[0] >= zero_pos:
-        raise ValueError('The survey must start below the SQUID zero position.')
+        highest = math.floor((zero_pos - center) / mm)
+        raise ValueError(f'The survey must start below the SQUID zero position. Start less than {highest} mm above '
+                         'the set position.')
     return HeightSurveyPlan(request, zero_pos, meas_pos, counts_per_cm, tuple(axis_factors_emu),
                             max(2., float(settle_s)), sample_bottom, floor, carriage_limit,
                             zero_pos, center, positions)
@@ -289,6 +298,45 @@ def baseline_noise(plan, readings):
     return math.sqrt(fmean(variances)) if variances else 0.
 
 
+@dataclass(frozen=True)
+class AxisBaseline:
+    """One axis with the chip far above the sensors. Raw SQUID units, and emu where named."""
+    start: float
+    scatter: float           # sample standard deviation of the first readings
+    end: float | None        # None until the survey's last readings
+    factor_emu: float
+
+    @property
+    def change(self):
+        return None if self.end is None else self.end - self.start
+
+
+def baseline_axes(plan, readings):
+    """{'X': AxisBaseline, ...}, or {} before the first zero reading."""
+    first = [reading.raw_xyz for reading in readings if reading.phase == 'baseline']
+    last = [reading.raw_xyz for reading in readings if reading.phase == 'baseline_end']
+    if not first:
+        return {}
+    spread = math.sqrt(len(first) / (len(first) - 1)) if len(first) > 1 else 0.
+    return {name: AxisBaseline(fmean(row[a] for row in first), pstdev(row[a] for row in first) * spread,
+                               fmean(row[a] for row in last) if last else None, plan.axis_factors_emu[a])
+            for a, name in enumerate('XYZ')}
+
+
+def baseline_lines(plan, readings):
+    """The baseline as text, for the result."""
+    axes = baseline_axes(plan, readings)
+    if not axes:
+        return []
+    lines = [f'SQUID baseline at {plan.baseline_position:,d} counts, already subtracted (raw): '
+             + ', '.join(f'{name} {axis.start:.5f} ± {axis.scatter:.5f}' for name, axis in axes.items()) + '.']
+    if axes['X'].change is not None:
+        lines.append('Baseline change by the end (raw): '
+                     + ', '.join(f'{name} {axis.change:+.5f}' for name, axis in axes.items())
+                     + f'. Together {zero_shift(plan, readings):.1e} emu.')
+    return lines
+
+
 def zero_shift(plan, readings):
     """How far the empty-zone reading moved from start to end. A lost SQUID count shows up here."""
     ends = [[reading.raw_xyz for reading in readings if reading.phase == phase] for phase in ('baseline', 'baseline_end')]
@@ -323,7 +371,8 @@ def analyse(plan, readings, thickness, *, blocked_at=None, stopped_early=False):
         ratio = verify[0].total_emu / nearest.total_emu if nearest.total_emu else None
     return HeightSurveyFit(
         verdict=place, thickness_mm=thickness / plan.counts_per_mm, noise_emu=noise, peak=peak, axis_peaks=axes,
-        suggested_meas_pos=round(plan.meas_pos + peak.offset_mm * plan.counts_per_mm) if peak else None,
+        suggested_meas_pos=(round(plan.meas_pos + peak.offset_mm * plan.counts_per_mm)
+                            if peak and peak.center_known else None),
         deepest_offset_mm=min(offsets, default=None), blocked_at=blocked_at, stopped_early=stopped_early,
         verify_ratio=ratio, zero_shift_percent=100 * zero_shift(plan, readings) / max(totals) if totals and max(totals) else 0.)
 
@@ -344,18 +393,23 @@ def describe(fit, plan):
     else:
         lines.append('There are too few usable readings to find the peak.')
     if fit.peak:
+        if not fit.peak.center_known:
+            lines.append('The survey ended while the signal was still on its flat top, so the middle is not known. '
+                         'Survey again and go further past the set position, or start higher, until the signal '
+                         'falls on both sides.')
         where = 'The signal has a flat top. Its middle is' if fit.peak.curve else 'Strongest signal'
-        lines.append(f'{where} {height_text(fit.peak.offset_mm)} (± {fit.peak.error_mm:.1f} mm). '
-                     f'At the set position the signal is {100 - fit.peak.loss_at_set_percent:.1f} % of the peak.')
+        middle = f'{where} {height_text(fit.peak.offset_mm)} (± {fit.peak.error_mm:.1f} mm). '
+        lines.append(f'{middle if fit.peak.center_known else ""}At the set position the signal is {100 - fit.peak.loss_at_set_percent:.1f} % of the peak.')
         lines += zone_lines(fit.peak, plan.meas_pos, plan.counts_per_mm)
         edge = min(-fit.peak.zone_low_mm, fit.peak.zone_high_mm)
-        if fit.verdict == 'good' and fit.peak.curve and 0 <= edge < 3:
+        if fit.verdict == 'good' and fit.peak.curve and 0 <= edge < 3 and fit.thickness_mm < 5:
             lines.append(f'The set position is only {edge:.1f} mm from the edge of the zone. A sample longer than '
                          f'{2 * edge:.0f} mm reaches outside it.')
-        if fit.verdict == 'move':
+        if fit.verdict == 'move' and fit.suggested_meas_pos is not None:
             lines.append(f'The {"middle" if fit.peak.curve else "peak"} is at MeasPos {fit.suggested_meas_pos:,d} counts. RAPID has not changed the setting.')
     if fit.axis_peaks:
-        lines.append('By axis: ' + ', '.join(f'{name} {peak.offset_mm:+.1f} mm' for name, peak in fit.axis_peaks.items())
+        lines.append('By axis: ' + ', '.join(f'{name} {peak.offset_mm:+.1f} mm' if peak.center_known
+                                               else f'{name} not known' for name, peak in fit.axis_peaks.items())
                      + ' (+ above).')
     if fit.blocked_at is not None:
         lines.append(f'The lift met resistance at {fit.blocked_at:,d} counts and went no lower. '
@@ -369,7 +423,7 @@ def describe(fit, plan):
         lines.append(f'A repeat reading at the set position gave {100 * fit.verify_ratio:.1f} % of the first.')
     if fit.verdict == 'incomplete' and fit.deepest_offset_mm is not None:
         lines.append(f'The lowest reading was {height_text(fit.deepest_offset_mm)}.')
-    lines.append(f'Chip thickness from the lift {fit.thickness_mm:.1f} mm.')
+    lines.append(f'Sample height from the lift {fit.thickness_mm:.1f} mm.')
     return lines
 
 

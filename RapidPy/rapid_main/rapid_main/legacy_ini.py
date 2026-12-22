@@ -158,6 +158,7 @@ def import_vb6_ini(config: AppConfig, path: str | Path) -> LegacyIniImportReport
     # SteppingMotor section: lift positions used by the measurement block.
     motor_section = "SteppingMotor"
     previous_bottom = config.motion.sample_bottom
+    previous_meas = config.motion.meas_pos
     for key, field_name in (
         ("ZeroPos", "zero_pos"),
         ("MeasPos", "meas_pos"),
@@ -183,6 +184,10 @@ def import_vb6_ini(config: AppConfig, path: str | Path) -> LegacyIniImportReport
         warnings.insert(0, f"SampleBottom changed from the tray survey value of {previous_bottom} counts "
                            f"to {config.motion.sample_bottom} counts from the INI.")
         config.motion.sample_bottom_source = {}
+    if config.motion.meas_pos_source and config.motion.meas_pos != previous_meas:
+        warnings.insert(0, f"MeasPos changed from the SQUID height survey value of {previous_meas} counts "
+                           f"to {config.motion.meas_pos} counts from the INI.")
+        config.motion.meas_pos_source = {}
 
     raw = _value(parser, motor_section, "SCoilPos")
     if raw is not None:

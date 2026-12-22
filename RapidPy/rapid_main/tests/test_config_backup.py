@@ -78,6 +78,24 @@ class ConfigBackupTests(unittest.TestCase):
                 self.assertEqual(AppConfig.load().motion.sample_bottom_source, {})
                 self.assertNotIn("from tray survey", panel._lift_positions.text())
 
+    def test_an_ini_that_undoes_the_height_survey_says_so(self):
+        panel = SettingsPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.config = AppConfig()
+        motion = panel.config.motion
+        motion.meas_pos, motion.meas_pos_source = -96549, dict(counts=-96549, survey="squid-height-x")
+        panel.load_from_config(panel.config)
+        self.assertIn("MeasPos -96549 counts, from SQUID height survey squid-height-x", panel._lift_positions.text())
+        with tempfile.TemporaryDirectory() as temporary:
+            ini = Path(temporary) / "station.ini"
+            ini.write_text("[SteppingMotor]\nMeasPos=-97500\n", encoding="utf-8")
+            with (patch.dict(os.environ, RAPID_CONFIG=str(ini.with_suffix(".json"))),
+                  patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(ini), "")),
+                  patch.object(QtWidgets.QMessageBox, "information") as summary):
+                panel._import_vb6_ini()
+                self.assertIn("MeasPos changed from the SQUID height survey value of -96549", summary.call_args.args[2])
+                self.assertEqual(AppConfig.load().motion.meas_pos_source, {})
+
     def test_holder_combo_round_trips_without_resetting_thresholds(self):
         config = AppConfig()
         config.squid.holder_drift_factor = 1.25

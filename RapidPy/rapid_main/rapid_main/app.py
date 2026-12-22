@@ -990,6 +990,7 @@ class MainWindow(QtWidgets.QMainWindow):
             autocal_service=self._autocal, close_with_config=self._restore_settings_and_close,
         )
         self._calibration_panel.set_height_data_root(self._height_survey_root)
+        self._calibration_panel.set_height_center(lambda: self.config.motion.meas_pos, self._apply_squid_center)
         self._calibration_panel.rod_scan_recovery_required.connect(self._on_rod_scan_recovery_required)
         self._calibration_panel.thermal_plan_recorded.connect(self._install_thermal_plan)
         self._calibration_panel.autocal_sweep_started.connect(self._advance_companion_run_epoch)
@@ -4089,6 +4090,66 @@ class MainWindow(QtWidgets.QMainWindow):
         root = Path(self.config.general.data_dir or Path.home() / 'RAPID_data').expanduser()
         return root / 'SIMULATED' if self.config.general.nocomm is True else root
 
+    def _apply_squid_center(self, source: dict, folder: Path | None) -> bool:
+        """Save a height survey's center as MeasPos, after the operator confirms the change."""
+        title = 'Apply the SQUID center'
+        new, old = source['counts'], self.config.motion.meas_pos
+
+        def refused() -> str:
+            motion = self.config.motion
+            if self.config.general.nocomm is True:
+                return 'Practice results are not saved to Settings. Turn No-Comm off first.'
+            if folder is None or 'SIMULATED' in (part.upper() for part in folder.parts):
+                return 'Choose a survey from the instrument.'
+            if source['counts_per_cm'] != self.config.motor_station.lift_counts_per_cm:
+                return 'The lift scale in Settings has changed since this survey. Run the survey again.'
+            limit = self.config.motor_station.lift_min_counts
+            if not motion.zero_pos < 0 or not new < motion.zero_pos or (limit and new <= limit):
+                return 'This height is outside the range RAPID can measure at.'
+            return self._operating_mode_change_blocker(False)
+
+        reason = refused()
+        if reason:
+            QtWidgets.QMessageBox.warning(self, title, reason)
+            return False
+        mm = (new - old) / (source['counts_per_cm'] / 10)
+        how = 'the fitted center' if source['method'] == 'fit' else 'a center chosen by hand'
+        buttons = QtWidgets.QMessageBox.StandardButton
+        answer = QtWidgets.QMessageBox.question(
+            self, title,
+            f'MeasPos {old:,d} → {new:,d} counts, {abs(mm):.1f} mm {"higher" if mm > 0 else "lower"}.\n'
+            f'This is {how} from {source["survey"]}.\n\n'
+            'Every sample will be measured at the new height. The SQUID calibration was made at the old one, '
+            'so check it with your standard before measuring samples.\n\nSave it to Settings?',
+            buttons.Yes | buttons.No, buttons.No)
+        if answer != buttons.Yes:
+            return False
+        reason = refused()
+        if reason or self.config.motion.meas_pos != old:
+            QtWidgets.QMessageBox.warning(self, title, reason or 'Settings changed meanwhile. Nothing was saved.')
+            return False
+        candidate = deepcopy(self.config)
+        candidate.motion.meas_pos = new
+        candidate.motion.meas_pos_source = {**source, 'previous_counts': old,
+                                            'set_at': datetime.now(timezone.utc).isoformat(),
+                                            'operator': self.config.general.operator.strip()}
+        try:
+            candidate.save()
+        except OSError as exc:
+            QtWidgets.QMessageBox.critical(self, title, f'Settings could not be saved. Nothing was changed.\n\n{exc}')
+            return False
+        self.config = candidate
+        self._on_nocomm_toggled(False)      # rebuilds the motor and measurement parts with the new height
+        self._settings_panel.show_lift_positions(candidate)
+        self.log_event(f'MeasPos changed from {old} to {new} counts, {source["method"]}, {source["survey"]}.')
+        self.set_status(f'MeasPos is now {new:,d} counts.')
+        controller = getattr(getattr(self._dc_motor_backend, '_client', None), 'config', None)
+        message = f'MeasPos is now {new:,d} counts. Check the SQUID calibration before measuring samples.'
+        if getattr(controller, 'meas_pos', None) != new:
+            message += '\n\nRestart RAPID Main before moving anything, so every motor routine uses it.'
+        QtWidgets.QMessageBox.information(self, title, message)
+        return True
+
     def _launch_squid_height_survey(self) -> None:
         self._nav_select(5)
         self._calibration_panel.set_procedure("squid_height")
@@ -4257,10 +4318,11 @@ class MainWindow(QtWidgets.QMainWindow):
             title, message = 'Survey the SQUID height', (
                 f'RAPID will home the motors, pick up {request.standard} from cup {request.tray_slot} and lower it through '
                 f'hole {station.nearest_empty(request.tray_slot)}.\n\n'
-                f'Lowest point: {plan.deepest_target:,d} counts, with the chip {request.past_mm:g} mm past the set '
-                f'measurement position ({plan.meas_pos:,d}).\n\nConfirm that:\n'
-                f'• the lift can travel to {plan.deepest_target:,d} counts\n'
-                f'• the chip lies flat in cup {request.tray_slot} and is the only sample on the tray path\n'
+                f'Lowest point: {plan.deepest_target:,d} counts, with the middle of the sample {request.past_mm:g} mm past '
+                f'the set measurement position ({plan.meas_pos:,d}). Its lower end reaches {plan.lowest_end_mm:.1f} mm past it.'
+                '\n\nConfirm that:\n'
+                f'• the lift can travel to {plan.deepest_target:,d} counts, with room for the sample below the tube\n'
+                f'• the sample stands flat in cup {request.tray_slot} and is the only sample on the tray path\n'
                 '• the glass tube is empty\n• you can reach the emergency stop\n\nStart?')
         else:
             title, message = 'Confirm empty rod and tray standard', (

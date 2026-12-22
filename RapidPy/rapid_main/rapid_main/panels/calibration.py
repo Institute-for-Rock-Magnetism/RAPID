@@ -96,7 +96,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
     def _build_ui(self) -> None:
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QtWidgets.QScrollArea()
+        self._scroll = scroll = QtWidgets.QScrollArea()
         scroll.setObjectName("calibrationScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
@@ -349,10 +349,14 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         rod_buttons.addWidget(self._rod_run)
         rod_buttons.addWidget(self._height_panel.finish_button)
         rod_buttons.addWidget(self._rod_stop)
+        rod_buttons.addWidget(self._height_panel.history_button)
+        self._height_panel.history_button.clicked.connect(self._show_height_history)
         self._scan_buttons = QtWidgets.QWidget()
         self._scan_buttons.setLayout(rod_buttons)
         fl.addRow(self._scan_buttons)
         fl.addRow(self._height_panel.plot)
+        fl.addRow(self._height_panel.center)
+        fl.addRow(self._height_panel.baseline_box)
         fl.addRow(self._height_panel.history_box)
         self._height_panel.opened.connect(lambda text: self._result.setPlainText(text))
 
@@ -513,8 +517,8 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
         self._thermal_box.setVisible(is_thermal)
         self._rod_box.setVisible(is_rod)
         self._channel_box.setVisible(is_channel)
-        for widget in (self._height_panel, self._height_panel.plot, self._height_panel.history_box,
-                       self._height_panel.finish_button):
+        for widget in (self._height_panel, self._height_panel.plot, self._height_panel.center, self._height_panel.baseline_box, self._height_panel.history_box,
+                       self._height_panel.finish_button, self._height_panel.history_button):
             widget.setVisible(is_height)
         if is_height:
             self._height_panel.refresh_history()
@@ -744,6 +748,20 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
                 self._status.setText(f"Reading {count} of about {plan.reading_budget}. "
                                      f"Lift at {readings[-1].position:,d} counts.")
 
+    def _show_height_history(self) -> None:
+        """Bring the list of earlier surveys onto the screen, newest marked."""
+        panel = self._height_panel
+        if panel.history.isEnabled():
+            panel.refresh_history()
+        self._scroll.ensureWidgetVisible(panel.history_box, 0, 20)
+        panel.history.setFocus()
+        if panel.history.topLevelItemCount() and panel.history.currentItem() is None:
+            panel.history.setCurrentItem(panel.history.topLevelItem(0), 0,
+                                         QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
+
+    def set_height_center(self, current, apply) -> None:
+        self._height_panel.center.current, self._height_panel.center.apply = current, apply
+
     def set_height_data_root(self, provider) -> None:
         self._height_panel.data_root = provider
 
@@ -766,6 +784,7 @@ class CalibrationCenterPanel(QtWidgets.QWidget):
             lines = [result.error]
         else:
             lines = self._height_panel.show_fit(job.plan, job.readings, result.fit)
+            self._height_panel.center.offer(job.plan, result.fit, result.artifact.parent)
             self._status.setText(f"{label} finished. {lines[0]}")
         self._result.setPlainText("\n".join([*lines, f"Saved in {result.artifact.parent}"]))
         if result.fit is None or result.fit.peak is None or result.fit.blocked_at is not None:

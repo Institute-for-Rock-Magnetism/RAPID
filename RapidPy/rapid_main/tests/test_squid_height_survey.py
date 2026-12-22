@@ -14,6 +14,7 @@ from rapid_main.app import MainWindow
 from rapid_main.config import AppConfig
 from rapid_main.hardware_contracts import config_fingerprint
 from rapid_main.panels.calibration import CalibrationCenterPanel
+from rapid_main.panels.height_survey import HeightSurveyPanel
 from rapid_main.queue_field_outputs import require_nrm_plan
 from rapid_main.signal_zone import fit_peak
 from rapid_main.squid_height_survey import (
@@ -141,8 +142,41 @@ class FitTests(unittest.TestCase):
         self.assertAlmostEqual(peak.zone_high_mm, max(near), delta=1.5)
         self.assertLess(peak.misfit_percent, .5)
 
+    def test_a_survey_that_ends_on_the_flat_top_offers_no_center(self):
+        # As on the station on 22 December 2026: 5 mm past was still on the plateau.
+        plan = make_plan(above_mm=100., past_mm=5., step_mm=1.)
+        def raw(position):
+            at = (position - 96 - plan.meas_pos) / plan.counts_per_mm
+            return (0., 0., math.exp(-.5 * ((at + 17) / 17) ** 2) + math.exp(-.5 * ((at - 17) / 17) ** 2))
+        rows = [HeightReading('baseline', plan.zero_pos, plan.zero_pos, (0., 0., 0.)) for _ in range(3)]
+        rows += [HeightReading('scan', p, p, raw(p)) for p in plan.positions]
+        fit = analyse(plan, rows, 192)
+        self.assertTrue(fit.peak.curve and fit.peak.zone_cut)
+        self.assertIsNone(fit.suggested_meas_pos)
+        text = ' '.join(describe(fit, plan))
+        self.assertIn('still on its flat top', text)
+        self.assertNotIn('Its middle is', text)
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        panel = HeightSurveyPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.show_fit(plan, rows, fit)
+        panel.center.offer(plan, fit, 'x')
+        self.assertEqual(panel.center.counts.value(), plan.meas_pos)
+        self.assertFalse(panel.center.fit_button.isEnabled())
+        self.assertFalse(panel.plot.peak_line.isVisible())
+        app.processEvents()
+
+    def test_a_core_that_stops_near_its_top_gets_no_guessed_edge(self):
+        # The station's core run: one smooth peak, but still above 99 % at the lowest reading.
+        x = [2. * n - 2 for n in range(40)]
+        y = [math.exp(-.5 * ((v - 1) / 26) ** 2) for v in x]
+        peak, place = fit_peak(x, y)
+        self.assertEqual(place, 'inside')
+        self.assertTrue(peak.zone_cut)
+        self.assertFalse(peak.center_known)
+
     def test_hover_reads_the_nearest_point_and_lines_can_be_switched_off(self):
-        from PySide6 import QtWidgets
+        from PySide6 import QtCore, QtWidgets
         from rapid_main.panels.height_plot import HINT, HeightPlot
         from rapid_main.squid_height_survey import height_points
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -155,6 +189,19 @@ class FitTests(unittest.TestCase):
         self.assertIn('Lift', plot.readout.text())
         self.assertIn('100.0 % of the peak', plot.readout.text())
         self.assertEqual(len(plot.marks.points()), 4)
+        plot.resize(800, 600)
+        plot.show()
+        app.processEvents()
+        point = plot.points[5]
+        plot._hover(plot._dot(point, 'Y'))
+        self.assertTrue(plot.tip.isVisible())
+        self.assertIn(f'{point.position:,d} counts', plot.tip.text())
+        self.assertIn(f'<b>{point.moment_emu[1]:.4e} emu</b>', plot.tip.text())
+        dot = plot._dot(point, 'Y')
+        plot._hover(dot + QtCore.QPointF(0, -60) if abs(plot._dot(point, 'Total').y() - dot.y() + 60) > 20
+                    else dot + QtCore.QPointF(0, 60))
+        self.assertIn('Lift', plot.readout.text())
+        self.assertTrue(plot.curves['X'].opts['antialias'])
         plot.switches['X'].setChecked(False)
         self.assertFalse(plot.curves['X'].isVisible())
         self.assertEqual(plot.readout.text(), HINT)
@@ -167,6 +214,44 @@ class FitTests(unittest.TestCase):
         plot.clear()
         self.assertFalse(plot.zone.isVisible())
         app.processEvents()
+
+    def test_the_baseline_is_subtracted_and_reported(self):
+        from rapid_main.squid_height_survey import HeightReading, baseline_axes, baseline_lines, height_points
+        plan = make_plan()
+        self.assertEqual((baseline_axes(plan, []), baseline_lines(plan, [])), ({}, []))
+        rows = [HeightReading('baseline', 0, plan.baseline_position, (1., 2., 15. + d)) for d in (-.01, 0, .01)]
+        rows.append(HeightReading('scan', 0, plan.meas_pos, (1., 2., 16.)))
+        self.assertAlmostEqual(height_points(plan, rows, 0)[0].moment_emu[2], plan.axis_factors_emu[2])
+        z = baseline_axes(plan, rows)['Z']
+        self.assertAlmostEqual(z.start, 15)
+        self.assertAlmostEqual(z.scatter, .01)
+        self.assertIsNone(z.change)
+        self.assertEqual(len(baseline_lines(plan, rows)), 1)
+        rows.append(HeightReading('baseline_end', 0, plan.baseline_position, (1., 2., 15.5)))
+        self.assertAlmostEqual(baseline_axes(plan, rows)['Z'].change, .5)
+        self.assertIn('Z +0.50000', baseline_lines(plan, rows)[1])
+
+    def test_the_survey_can_start_well_above_the_sensors(self):
+        plan = make_plan(above_mm=200., thickness_mm=25.4, step_mm=2.)
+        self.assertEqual(plan.positions[0], plan.center_target + 19220)
+        self.assertLess(plan.positions[0], plan.zero_pos)
+        make_plan(above_mm=400.)
+        for change in (dict(above_mm=401.), dict(above_mm=400., zero_pos=-60000)):
+            with self.assertRaises(ValueError):
+                make_plan(**change)
+
+    def test_a_one_inch_core_is_planned_with_its_lower_end(self):
+        plan = make_plan(thickness_mm=25.4, past_mm=10.)
+        self.assertAlmostEqual(plan.lowest_end_mm, 22.7, delta=.05)
+        self.assertAlmostEqual(make_plan(thickness_mm=2., past_mm=10.).lowest_end_mm, 11, delta=.05)
+        rows = readings_for(plan, center=5, width=30, thickness=25.4 * 96.1)
+        fit = analyse(plan, rows, 25.4 * 96.1)
+        self.assertAlmostEqual(fit.peak.offset_mm, 5, delta=.2)
+        text = ' '.join(describe(fit, plan))
+        self.assertIn('the flat peak is 8.5 mm long', text)
+        self.assertNotIn('A sample longer', text)
+        with self.assertRaises(ValueError):
+            make_plan(thickness_mm=31.)
 
     def test_a_poor_fit_is_pointed_out(self):
         x = [2. * n for n in range(-8, 9)]
@@ -512,7 +597,107 @@ class NoPulseRunTests(NativeTrayFixture, unittest.TestCase):
         self.assertIsNone(self.store.pending())
 
 
+class ApplyCenterTests(unittest.TestCase):
+    """The chosen center becomes MeasPos only for an instrument survey the operator confirms."""
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.file = Path(directory) / 'config.json'
+        self.enterContext(patch.dict('os.environ', RAPID_CONFIG=str(self.file)))
+        self.window = offline_main_window()
+        self.addCleanup(self.window.deleteLater)
+        config = self.window.config = AppConfig()
+        config.general.nocomm = False
+        config.motion.zero_pos, config.motion.meas_pos = -50000, -97500
+        config.motor_station.lift_counts_per_cm, config.motor_station.lift_min_counts = 961., -120000
+        self.enterContext(patch.object(self.window, '_on_nocomm_toggled'))
+        self.blocker = self.enterContext(patch.object(self.window, '_operating_mode_change_blocker', return_value=''))
+        self.said = self.enterContext(patch.object(QtWidgets.QMessageBox, 'information'))
+        self.warned = self.enterContext(patch.object(QtWidgets.QMessageBox, 'warning'))
+        self.folder = Path(directory) / 'squid-height-20261222-111024'
+        self.source = dict(counts=-96549, survey=self.folder.name, survey_meas_pos=-97500, fit_counts=-96549,
+                           method='fit', counts_per_cm=961.)
+
+    def apply(self, yes=True, folder=None, **changes):
+        buttons = QtWidgets.QMessageBox.StandardButton
+        with patch.object(QtWidgets.QMessageBox, 'question', return_value=buttons.Yes if yes else buttons.No) as self.ask:
+            return self.window._apply_squid_center({**self.source, **changes}, folder or self.folder)
+
+    def test_it_is_saved_with_where_it_came_from(self):
+        self.assertTrue(self.apply())
+        self.assertIn('-97,500 → -96,549', self.ask.call_args.args[2])
+        self.assertIn('9.9 mm higher', self.ask.call_args.args[2])
+        saved = AppConfig.load().motion
+        self.assertEqual((saved.meas_pos, self.window.config.motion.meas_pos), (-96549, -96549))
+        self.assertEqual((saved.meas_pos_source['previous_counts'], saved.meas_pos_source['survey']),
+                         (-97500, self.folder.name))
+        self.window._on_nocomm_toggled.assert_called_once_with(False)
+
+    def test_no_means_no(self):
+        self.assertFalse(self.apply(yes=False))
+        self.assertEqual(self.window.config.motion.meas_pos, -97500)
+        self.assertFalse(self.file.exists())
+
+    def test_refusals_come_before_the_question(self):
+        cases = [lambda: self.apply(folder=self.folder.parent / 'SIMULATED' / self.folder.name),
+                 lambda: self.apply(counts_per_cm=900.), lambda: self.apply(counts=-49000),
+                 lambda: self.apply(counts=-120000)]
+        for case in cases:
+            self.assertFalse(case())
+            self.ask.assert_not_called()
+        self.blocker.return_value = 'A run is active.'
+        self.assertFalse(self.apply())
+        self.ask.assert_not_called()
+        self.blocker.return_value = ''
+        self.window.config.general.nocomm = True
+        self.assertFalse(self.apply())
+        self.assertEqual(self.warned.call_count, 6)
+        self.assertEqual(self.window.config.motion.meas_pos, -97500)
+
+    def test_a_failed_save_changes_nothing(self):
+        with (patch.object(AppConfig, 'save', side_effect=OSError('disk full')),
+              patch.object(QtWidgets.QMessageBox, 'critical') as failed):
+            self.assertFalse(self.apply())
+        failed.assert_called_once()
+        self.assertEqual(self.window.config.motion.meas_pos, -97500)
+
+
 class DesktopTests(unittest.TestCase):
+    def test_the_center_can_be_edited_and_goes_back_to_the_fit(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        panel = HeightSurveyPanel()
+        self.addCleanup(panel.deleteLater)
+        plan = make_plan()
+        rows = readings_for(plan, center=5, width=30)
+        fit, center, asked = analyse(plan, rows, 192), panel.center, []
+        self.assertFalse(center.apply_button.isEnabled())
+        center.current = lambda: -97500
+        center.apply = lambda source, folder: asked.append((source, folder)) or True
+        panel.show_fit(plan, rows, fit)
+        center.offer(plan, fit, 'squid-height-x')
+        self.assertEqual(center.counts.value(), fit.suggested_meas_pos)
+        self.assertIn('Inside the optimal zone', center.note.text())
+        center.apply_button.click()
+        self.assertEqual((asked[0][0]['counts'], asked[0][0]['method']), (fit.suggested_meas_pos, 'fit'))
+        center.counts.setValue(-96700)
+        self.assertAlmostEqual(center.mm.value(), 800 / 96.1, delta=.01)
+        self.assertAlmostEqual(panel.plot.pick_line.value(), 800 / 96.1, delta=.01)
+        center.mm.setValue(2)
+        self.assertEqual(center.counts.value(), round(-97500 + 192.2))
+        panel.plot.picked.emit(3.)
+        self.assertEqual(center.source()['method'], 'chosen by hand')
+        self.assertEqual(center.counts.value(), round(-97500 + 288.3))
+        center.choose(-500000)                          # never below the lowest height measured
+        self.assertGreaterEqual(center.offset(center.counts.value()), panel.plot.points[0].offset_mm)
+        center.choose(-97500)
+        self.assertFalse(center.apply_button.isEnabled())   # already in Settings
+        center.fit_button.click()
+        self.assertEqual(center.counts.value(), fit.suggested_meas_pos)
+        panel.clear()
+        self.assertFalse(center.apply_button.isEnabled())
+        app.processEvents()
+
     def test_a_refused_start_pops_up(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
@@ -575,11 +760,16 @@ class DesktopTests(unittest.TestCase):
                 self.assertAlmostEqual(data['proposal']['peak']['offset_mm'], 3, delta=1)
                 self.assertTrue(panel._height_panel.plot.peak_line.isVisible())
                 history = panel._height_panel.history
+                self.assertFalse(panel._height_panel.history_button.isHidden())
+                panel._height_panel.history_button.click()
+                self.assertTrue(history.topLevelItem(0).isSelected() or history.currentItem() is not None)
                 self.assertEqual(history.topLevelItemCount(), 1)
                 panel._height_panel.clear()
                 history.topLevelItem(0).setSelected(True)
                 self.assertTrue(panel._height_panel.plot.points)
                 self.assertIn('Saved survey', panel._result.toPlainText())
+                self.assertIn('SQUID baseline at', panel._result.toPlainText())
+                self.assertIn('Change, emu', panel._height_panel.baseline.text())
             finally:
                 if panel.rod_scan_active:
                     panel.stop_rod_scan()

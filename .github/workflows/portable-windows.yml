@@ -42,7 +42,7 @@ jobs:
             if ($suite -eq 'rapid_main') { continue }  # the integration tests run below
             $log = "rapidpy-module-$suite.log"
             python -u tools/test_rapid_main.py --suite $suite --verbose --stall-trace > $log 2>&1
-            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; $failed += $suite }
+            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; python tools/ci_failures.py $log; $failed += $suite }
           }
           if ($failed) { Write-Output "::error::Failed: $($failed -join ', ')"; exit 1 }
       - name: Run the main-app regression suite in separate processes
@@ -65,7 +65,7 @@ jobs:
             }
             $log = "rapidpy-main-$($group.Name).log"
             python -u tools/test_rapid_main.py @testArguments > $log 2>&1
-            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; $failed += $group.Name }
+            if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 120; python tools/ci_failures.py $log; $failed += $group.Name }
           }
           if ($failed) { Write-Output "::error::Failed: $($failed -join ', ')"; exit 1 }
       - name: Run the Sequence layout checks on a desktop work area

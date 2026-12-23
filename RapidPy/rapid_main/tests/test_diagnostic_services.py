@@ -323,6 +323,15 @@ class TestDiagnosticServices(unittest.TestCase):
         self.assertEqual(backend.commands, [command])
         self.assertIn("reset", backend.reset_field().lower())
 
+    def test_simulated_vacuum_never_faults_by_itself(self) -> None:
+        cfg = VacuumConfig()
+        backend = VacuumNoCommBackend(cfg)
+        for pump in (False, True):
+            backend.set_pump(pump)
+            for _ in range(500):
+                backend._state.last_update -= 60  # long after the pump switched
+                require_vacuum_ready(backend, warn_threshold=cfg.warn_threshold)
+
     def test_vacuum_no_comm_pump_and_pressure_update(self) -> None:
         cfg = VacuumConfig(target_pressure=4.0, warn_threshold=5.0, poll_interval=0.1)
         backend = VacuumNoCommBackend(cfg)

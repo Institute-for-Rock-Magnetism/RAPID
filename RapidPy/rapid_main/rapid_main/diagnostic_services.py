@@ -843,7 +843,8 @@ class VacuumNoCommBackend(_BaseBackend, VacuumBackend):
         self._state = _VacuumPhysicsState(
             pump_on=bool(cfg.auto_pump),
             pressure_mtorr=cfg.target_pressure if cfg.target_pressure > 0 else 5.0,
-            ambient_pressure_mtorr=max(cfg.warn_threshold, 20.0),
+            # Below the limit: resting on it, the jitter alone would raise a fault.
+            ambient_pressure_mtorr=.9 * max(cfg.warn_threshold, 20.0),
             last_update=now,
         )
         self._rng = random.Random(0xA11)
@@ -869,17 +870,13 @@ class VacuumNoCommBackend(_BaseBackend, VacuumBackend):
         target = self._cfg.target_pressure if self._state.pump_on else self._state.ambient_pressure_mtorr
         delta = target - self._state.pressure_mtorr
         if abs(delta) > 0.0001:
-            # 1st-order relaxation + bounded jitter keeps pressure traces stable.
+            # 1st-order relaxation keeps pressure traces stable.
             tau = max(self._cfg.poll_interval, 1.0)
             blend = min(1.0, elapsed / (tau * 1.5))
             self._state.pressure_mtorr += delta * blend
 
         jitter = self._rng.uniform(-0.08, 0.08)
-        self._state.pressure_mtorr = max(
-            0.001,
-            self._state.pressure_mtorr + jitter,
-        )
-        return float(self._state.pressure_mtorr)
+        return max(0.001, float(self._state.pressure_mtorr) + jitter)
 
 
 class IrmArmNoCommBackend(_BaseBackend, IrmArmBackend):

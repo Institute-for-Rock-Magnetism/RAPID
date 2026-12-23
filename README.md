@@ -42,7 +42,7 @@ module's releases. See [docs/rapid-updates.md](docs/rapid-updates.md).
 |---|---|---|---|---|
 | Gaussmeter Control | Released | `RapidPy/gaussmeter_control` | `dist/RapidPy_Gaussmeter.exe` | [Manual](docs/gaussmeter-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#gaussmeter-control) |
 | VRM Decay Logger | Released | `RapidPy/vrm_logger` | `dist/RapidPyVRM.exe` | [Manual](docs/vrm-logger-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#vrm-decay-logger) |
-| ADwin Communications Tester | Released | `RapidPy/adwin_comms` | `dist/RapidPyADWin.exe` | [Manual](docs/adwin-comms-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#adwin-comms) |
+| ADwin Communications Tester | Pilot (v4.1.3) | `RapidPy/adwin_comms` | `dist/RapidPyADWin.exe` | [Manual](docs/adwin-comms-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#adwin-comms) |
 | COM Port Mapper | Released | `RapidPy/com_port_mapper` | `dist/RapidPyCOMMapper.exe` | [README](RapidPy/com_port_mapper/README.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#com-port-mapper) |
 | XYZ Control | Bench pilot · XY verified (v4.1.3) | `RapidPy/xyz_control` | `dist/RapidPy/RapidPyXYZ.exe` | [Manual](docs/xyz-control-user-manual.md) · [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#xyz-control) |
 | RapidPy DataViewer | Released utility | `RapidPy/data_viewer` | Source launcher today | [App page](https://institute-for-rock-magnetism.github.io/RAPID/apps/index.html#data-viewer) |

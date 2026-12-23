@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import json
+import logging
 import hashlib
 from copy import deepcopy
 import os
@@ -115,6 +116,7 @@ from .panels import (
     SettingsPanel,
 )
 from .queue_compiler import QueueCommand, QueueOptions, QueueSample, validate_average_count
+from .run_record import rows_for
 from .queue_command_worker import QueueCommandWorker
 from .queue_preparation import PreparedQueue, QueuePreparationWorker, heated_before_loading, prepare_queue
 from .package_launch import ToolUnavailableError, resolve_tool_launch
@@ -976,6 +978,7 @@ class MainWindow(QtWidgets.QMainWindow):
             busy=self._has_active_automation,
             place=self._place_files,
             message=self.set_status,
+            log_folder=lambda: log_directory() / "runs",
         ))
         queue = self._sample_queue
         queue.samples_changed.connect(lambda: self._instrument_panel.set_queue_cups(queue.changer_cups()))
@@ -983,6 +986,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sample_queue.sample_index_requested.connect(self._load_sample_from_index)
         self._sequence    = SequencePanel()
         self._measurement = MeasurementPanel()
+        self._run_record = queue.record
+        self._run_record.changed.connect(self._feed_step_monitor)
+        self._run_record.logged.connect(self._log_to_step_monitor)
+        self._measurement.attach_run(self._run_record)
         self._measurement.sample_run_finished.connect(self._on_queue_sample_finished)
         self._settings_panel    = SettingsPanel()
         self._calibration_panel = CalibrationCenterPanel(
@@ -1039,6 +1046,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._active_measurement_cup, sidebar,
             twin_reader=self._twin_reader, now=self._twin_now, pane_host=root,
         )
+        self._instrument_panel.follow_stage(self._sample_queue.stage)
+        self._measurement.attach_live(self._instrument_monitor, self._live_measurement_context,
+                                      self._instrument_panel)
+        self._measurement.use_settings(self._settings)
         # The small twins stay at the foot of the sidebar; XY and Z open as floating panes.
         sidebar_outer.addWidget(self._instrument_panel)
         layout.addWidget(splitter, 1)
@@ -1602,6 +1613,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return False
 
         self._queue_active = True
+        self._note_run('begin', rows_for(self._queue_plan, samples), operator=self.config.general.operator,
+                       simulated=bool(self.config.general.nocomm))
         self._companion_run_epoch += 1
         self._sync_twin_geometry(start="queue")
         self._queue_pos = 0
@@ -1610,8 +1623,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._queue_current_command = None
         self.set_status(f"Queue run started with {len(self._queue_plan)} commands.")
         self._save_queue_state()
+        self._show_measuring_page()
         self._run_next_queue_command()
         return True
+
+    def _show_measuring_page(self) -> None:
+        """Open the Measurement page when the changer starts, as VB6 opened its measurement window."""
+        try:
+            self._measurement.begin_queue_run()
+            self.navigate_to("measure")
+        except Exception:  # The motors may already be moving, so a display fault must not stop the run.
+            logging.getLogger(__name__).exception("Could not open the Measurement page")
 
     def _uses_native_queue(self):
         return self.config.general.nocomm is False and isinstance(self._measurement_backend, QueueHardwareBackend)
@@ -1705,9 +1727,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._queue_lease = self.acquire_devices(
                 ('measurement', 'changer', 'af_demag', 'vacuum', 'squid', 'susceptibility'), 'queue_workflow',
                 allow_reentrant=False)
-            if QtWidgets.QMessageBox.question(self, 'Confirm empty control rod',
-                    'Remove every specimen from the control rod and verify that the changer is mechanically clear.\n\n'
-                    'Confirm the rod is empty before native motor and vacuum startup?',
+            if QtWidgets.QMessageBox.question(self, *self._native_start_question(station, samples),
                     QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
                     QtWidgets.QMessageBox.StandardButton.No) != QtWidgets.QMessageBox.StandardButton.Yes:
                 self._release_queue_lease()
@@ -1742,6 +1762,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 empty_rod_confirmed=True, operator_window=self, **startup_options)
             self._queue_native_startup, self._queue_native_session = startup, startup.session
             self._queue_active = True
+            self._note_run('begin', rows_for(self._queue_plan, samples), operator=self.config.general.operator)
+            self._note_run('log', 'Homing the motors and centering the table' if station.use_xy_table
+                           else 'Homing the motors')
             self._companion_run_epoch += 1
             self._sync_twin_geometry(start="queue")
             self._queue_loaded_command = None
@@ -1749,14 +1772,35 @@ class MainWindow(QtWidgets.QMainWindow):
             self._save_queue_state()
             self._start_queue_command_worker(QueueCommand('NativeStartup'),
                 self._measurement_backend.start_queue_lifetime, [], recover_on_error=False)
+            self._show_measuring_page()
             return True
         except Exception as exc:
             self._queue_active = False
+            self._note_run('finish', 'error', 'Startup failed: ' + str(exc))
             self._release_queue_lease()
             self.set_flow_state('error')
             self.set_status('Native queue startup failed: ' + str(exc))
             QtWidgets.QMessageBox.critical(self, 'Native Queue Error', str(exc))
             return False
+
+    def _native_start_question(self, station, samples):
+        """The one question before the changer moves. VB6 homes, centers and measures from here."""
+        if not station.use_xy_table:
+            return ('Confirm empty control rod',
+                    'Remove every specimen from the control rod and verify that the changer is mechanically clear.\n\n'
+                    'Confirm the rod is empty before native motor and vacuum startup?')
+        arrows = ('arrows up' if all(sample.do_up for sample in samples)
+                  else 'arrows down' if not any(sample.do_up for sample in samples)
+                  else 'arrows up or down as each file is set')
+        text = ('RAPID will home the motors, center the table and start measuring. It will not stop to ask again.\n\n'
+                'Check that:\n'
+                f'• the samples are in their cups in the order listed, {arrows}\n'
+                f'• cup {station.nearest_empty(samples[0].hole) if samples else ""} is empty\n'
+                '• the glass tube is empty\n'
+                '• the tray is secured and your hands are clear')
+        if self.config.vacuum.output_only_approval():
+            text += '\n\n' + self._sample_queue.vacuum_note.text()
+        return 'Start changer', text + '\n\nStart?'
 
     def _confirm_heated_samples(self, samples):
         """Return the operator's confirmation for TT files, ``{}`` without any, or ``None`` if declined."""
@@ -1872,6 +1916,11 @@ class MainWindow(QtWidgets.QMainWindow):
             state = 'error'
             reason = (reason or 'Queue stopped') + '; original native queue ownership remains held for recovery.'
         self._save_queue_state()
+        self._note_run('finish', state, reason or '')
+        if state == 'complete':
+            announce = getattr(self._measurement, 'announce_done', None)
+            if callable(announce):
+                announce()
         if state:
             self.set_flow_state(state)
         if released and getattr(self, "_twin_run", None) == "queue":
@@ -1953,8 +2002,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def shutdown_interrupted_queue(self) -> bool:
         return self._start_interrupted_queue_recovery(shutdown=True)
 
-    def _start_interrupted_queue_recovery(self, *, shutdown=False):
+    def _start_interrupted_queue_recovery(self, *, shutdown=False, confirmed=None):
+        """``confirmed`` is the run whose shutdown checklist the operator has just completed."""
         from rapidpy_common.queue_safety import QueueSafetyStore
+        from .dialogs.shutdown_procedure import ShutdownProcedure
         from .queue_restart import QueueRestartRecovery, RestartShutdownAttestation, require_interrupted_native_queue
 
         session = self._queue_native_session
@@ -1987,15 +2038,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 require_interrupted_native_queue(state)
                 if not isinstance(operator, str) or not operator.strip():
                     raise ValueError('Sign in before confirming restart shutdown.')
-                answer = QtWidgets.QMessageBox.question(self, 'Confirm interrupted queue shutdown',
-                    f"Abort recorded queue {state['run_id']}?\n\n"
-                    'Confirm that all specimens are secured independently of vacuum, '
-                    'the control rod is empty, and the work area is clear. RAPID will stop the axes, '
-                    'verify field cutoff, raise the lift straight up to its top switch if it is down, '
-                    'and switch the gripper valve and pump OFF. The XY table will not move.',
-                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
-                    QtWidgets.QMessageBox.StandardButton.No)
-                if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+                if confirmed != state['token'] and ShutdownProcedure.ask(self, state) != 'shutdown':
                     return False
                 attestation = RestartShutdownAttestation.confirm(state, operator, specimen_secured=True,
                     empty_rod=True, work_area_clear=True)
@@ -2070,23 +2113,38 @@ class MainWindow(QtWidgets.QMainWindow):
             self._homing_after_recovery = False
             self._defer_window_callback(0, self._offer_startup_homing)
 
-    def _ask_queue_exit(self) -> str:
-        """An unfinished run holds the station. Return 'shutdown', 'leave' or 'cancel'."""
-        box = QtWidgets.QMessageBox(self)
-        box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
-        box.setWindowTitle('Station not shut down')
-        box.setText('An interrupted run still holds the station.')
-        box.setInformativeText('Shut Down Station raises the lift, switches the vacuum off and then quits.\n\n'
-                               'Quit Anyway leaves the lift, vacuum and motors as they are now. RAPID will ask you '
-                               'to recover the station next time.')
-        role = QtWidgets.QMessageBox.ButtonRole
-        shutdown = box.addButton('Shut Down Station…', role.AcceptRole)
-        leave = box.addButton('Quit Anyway', role.DestructiveRole)
-        cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(shutdown)
-        box.setEscapeButton(cancel)
-        box.exec()
-        return {shutdown: 'shutdown', leave: 'leave'}.get(box.clickedButton(), 'cancel')
+    def _run_to_shut_down(self):
+        """The recorded state of a stopped run that still needs the shutdown checklist, or None."""
+        from rapidpy_common.hardware_safety import HardwareSafetyError
+        from .queue_restart import require_interrupted_native_queue, restart_stage
+
+        if not self._uses_native_queue():
+            return None
+        try:
+            status = self._pending_hardware_status()
+            if status.kind != 'own' or status.owner.panel != 'Recover Interrupted Queue':
+                return None
+            require_interrupted_native_queue(status.state)
+        except (HardwareSafetyError, OSError, ValueError):
+            return None  # an unreadable record keeps its own message
+        try:
+            closing = restart_stage(status.state) == 'terminal_close'
+        except HardwareSafetyError:
+            closing = False  # it stopped between stages, so only the full shutdown settles it
+        return None if closing else status.state
+
+    def _ask_queue_exit(self) -> tuple[str, str | None]:
+        """An unfinished run holds the station. Return 'shutdown', 'leave' or 'cancel', and the run asked about."""
+        from rapidpy_common.queue_safety import QueueSafetyStore
+        from .dialogs.shutdown_procedure import ShutdownProcedure
+
+        state = QueueSafetyStore(self._measurement_backend._safety_store.path).read()
+        blocked = '' if self.config.general.operator.strip() else 'Sign in first to shut the station down.'
+        self._closeout_prompt_open = True
+        try:
+            return ShutdownProcedure.ask(self, state, quitting=True, blocked=blocked), state['token']
+        finally:
+            self._closeout_prompt_open = False
 
     def _run_next_queue_command(self) -> None:
         if self._queue_command_thread is not None:
@@ -2133,11 +2191,27 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if self._queue_current_command is None:
             return
+        self._note_run('start', self._queue_pos - 1)
 
         if self._queue_current_command.command_type == "Meas":
             self._run_measure_command()
         else:
             self._run_automation_command(self._queue_current_command)
+
+    def _live_measurement_context(self) -> dict:
+        """What the SQUID is reading now, for the Measurement page."""
+        backend = self._measurement_backend
+        command = self._queue_current_command if self._queue_active else None
+        holder = command is not None and command.command_type == 'Holder'
+        cup = self._active_measurement_cup()
+        scale = self.config.motor_station.lift_counts_per_cm
+        counts = getattr(backend, '_bracketed_sample_height', None)
+        measured = not holder and type(counts) in (int, float) and scale
+        return dict(name='Holder' if holder else self._measurement._current_sample, holder=holder,
+                    up=True if holder else bool(getattr(backend, '_direction_up', True)),
+                    cup='Empty hole' if holder else cup[0] if cup else None,
+                    cycles=command.avg_steps if command is not None else None,
+                    height_cm=abs(counts / scale) if measured else None)
 
     def _active_measurement_cup(self) -> tuple[int, str] | None:
         command = self._queue_current_command
@@ -2457,6 +2531,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._queue_worker_command = command
         self._queue_command_leases = list(leases)
         self.set_flow_state('positioning')
+        if command is None:
+            self._note_run('finishing')
         label = command.command_type if command is not None else 'terminal recovery'
         self.set_status(f'Queue {label} running; waiting for hardware completion.')
         thread.start()
@@ -2493,6 +2569,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._finalize_queue_run('error', reason=f'Queue {command.command_type} failed: {worker.error}', return_to_safe=False)
         else:
             if self._queue_native_session is not None:
+                if command.command_type == 'NativeStartup' and self.config.motor_station.use_xy_table:
+                    # The operator confirmed the loaded tray before anything moved.
+                    self._start_queue_command_worker(QueueCommand('NativeTrayReady'),
+                        lambda: self._measurement_backend.record_queue_tray_confirmation(
+                            'load', '', operator=self.config.general.operator), [], recover_on_error=False)
+                    return
                 if command.command_type == 'NativeStartup':
                     self._start_queue_command_worker(QueueCommand('NativeLoadPark'),
                         self._measurement_backend.park_queue_station, [], recover_on_error=False)
@@ -2601,6 +2683,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _set_queue_position_status(self, command_type: str, command: QueueCommand) -> None:
         self._publish_twin_workflow(detail=f"{command_type} command completed")
+        if command_type == 'NativeTrayReady':
+            self.set_position('Center')
+            self.set_status('Homed and centered. Starting to measure.')
+            return
         if self._queue_native_session is not None and command_type in {'Goto', 'NativeTrayConfirmed'}:
             self.set_position('Loading corner')
             self.set_status('Tray confirmation recorded.' if command_type == 'NativeTrayConfirmed'
@@ -2619,7 +2705,12 @@ class MainWindow(QtWidgets.QMainWindow):
             outcome = getattr(self._measurement_backend, "last_holder_outcome", None)
             if outcome and outcome.installed:
                 self.log_event(outcome.summary)
+                self._note_run('log', outcome.summary)
                 self._measurement.show_holder_status(self._measurement_backend.holder_status())
+                try:
+                    self._measurement.announce_holder(outcome)
+                except Exception:  # Only a message; the run goes on.
+                    logging.getLogger(__name__).exception("Could not show the holder message")
                 self.set_status(outcome.summary.replace("\n", " · "))
                 return
         self.set_status(f"{details} completed.")
@@ -3128,7 +3219,8 @@ class MainWindow(QtWidgets.QMainWindow):
         vm.addAction("Step &Monitor", self._launch_step_monitor)
         vm.addAction("&Data Review", self._launch_data_viewer)
         vm.addAction("&Debug Console", self._launch_debug_console)
-        vm.addAction("&Sample Queue Monitor", self._launch_step_monitor)
+        vm.addAction("Sample &Changer Master List", lambda: self._show_queue_page(1))
+        vm.addAction("Command &Queue", lambda: self._show_queue_page(2))
         vm.addAction("&Reset Layout", self._reset_layout)
         vm.addSeparator()
         vm.addAction("&Webcam Monitor", self._launch_webcam)
@@ -4565,14 +4657,18 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._shutdown_cleanup_requested:
             event.ignore()
             return
-        if (self._queue_native_session is not None and not self._queue_active
-                and self._queue_command_thread is None and not self._measurement.is_active()):
-            choice = self._ask_queue_exit()
+        stopped_run = (self._queue_native_session is None and self._settings_to_restore is None
+                       and not self._owned_dialog_leases and not self._has_active_automation()
+                       and self._run_to_shut_down() is not None)
+        if stopped_run or (self._queue_native_session is not None and not self._queue_active
+                           and self._queue_command_thread is None and not self._measurement.is_active()):
+            choice, run = self._ask_queue_exit()
             if choice != 'leave':
                 self._diagnostic_shutdown_blocked('Recover the original unfinished native queue before closing.')
                 event.ignore()
                 if choice == 'shutdown':
-                    self._close_after_queue_shutdown = self.shutdown_interrupted_queue()
+                    self._close_after_queue_shutdown = self._start_interrupted_queue_recovery(
+                        shutdown=True, confirmed=run)
                 return
             # The journal keeps the run pending, and the next launch can recover it.
             leaving = True
@@ -4585,7 +4681,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         self._shutdown_timer.stop()
-        if not self._confirm_pending_closeout():
+        # Leaving a stopped run was just decided; its record asks again at the next sign-in.
+        if not (stopped_run and leaving) and not self._confirm_pending_closeout():
             event.ignore()
             return
         self._save_layout_state()
@@ -4838,7 +4935,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 ratio=_SIDEBAR_RESTORE_RATIO,
             )
         self._main_splitter.setSizes([sidebar_target, max(1, self.width() - sidebar_target)])
-        self._restore_queue_state()
+        self._start_with_empty_queue()
 
     def _on_splitter_moved(self, *_args: int) -> None:
         """Persist manual sidebar width changes for the next launch."""
@@ -4909,40 +5006,22 @@ class MainWindow(QtWidgets.QMainWindow):
             self._settings.remove(_QSETTINGS_QUEUE_CURRENT_SAMPLE)
             self._settings.remove(_QSETTINGS_QUEUE_ACTIVE)
 
-    def _restore_queue_state(self) -> None:
-        # Pull settings written by another window/process before rebuilding the
-        # queue.  QSettings otherwise may retain a stale per-instance cache.
-        self._sync_settings()
-        raw = self._settings.value(_QSETTINGS_QUEUE_ROWS)
-        if not raw:
-            self._queue_current_sample = None
-            return
-        try:
-            rows = json.loads(raw) if isinstance(raw, str) else raw
-            if isinstance(rows, list):
-                self._sample_queue.load_rows(rows)
-                self._queue_resume_pos = int(
-                    self._settings.value(_QSETTINGS_QUEUE_RESUME_POS, 0, type=int)
-                )
-                self._queue_pos = int(
-                    self._settings.value(_QSETTINGS_QUEUE_PROGRESS, 0, type=int)
-                )
-                was_active = bool(
-                    self._settings.value(_QSETTINGS_QUEUE_ACTIVE, False, type=bool)
-                )
-                recovered = self._sample_queue.recover_interrupted_samples()
-                if recovered:
-                    self.set_status(
-                        f"Recovered {recovered} interrupted queue row(s) from last session. Choose Re-run, Skip, or Abort."
-                    )
-                elif was_active:
-                    self.set_status(
-                        "Previous queue run was interrupted. Review its status before starting another run."
-                    )
-                if self._queue_resume_pos > 0 and not was_active:
-                    self.set_status(f"Recovered queue progress index {self._queue_resume_pos}.")
-        except Exception:
-            return
+    def _start_with_empty_queue(self) -> None:
+        """Begin each session with no registered files and no changer list.
+
+        The tray may have changed since the last one. Saved results and any unfinished hardware
+        record stay as they are.
+        """
+        self._sync_settings()  # another window or process may have written these
+        interrupted = bool(self._settings.value(_QSETTINGS_QUEUE_ACTIVE, False, type=bool))
+        for key in (_QSETTINGS_QUEUE_ROWS, _QSETTINGS_QUEUE_PROGRESS, _QSETTINGS_QUEUE_RESUME_POS,
+                    _QSETTINGS_QUEUE_CURRENT_SAMPLE, _QSETTINGS_QUEUE_ACTIVE):
+            self._settings.remove(key)
+        self._sample_queue.start_empty()
+        self._queue_pos = self._queue_resume_pos = 0
+        self._queue_current_sample = None
+        if interrupted:
+            self.set_status("The last queue was interrupted. Check its saved results, then load the files again.")
 
     def _reset_layout(self) -> None:
         self._settings.remove("ui/window_geometry")
@@ -4952,6 +5031,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._settings.remove("ui/main_splitter_state")
         self._settings.remove(_QSETTINGS_TWIN_PANES)
         self._instrument_panel.reset_panes()
+        self._measurement.reset_panels()
         self._settings.remove(_QSETTINGS_QUEUE_ROWS)
         self._settings.remove(_QSETTINGS_QUEUE_PROGRESS)
         self._settings.remove(_QSETTINGS_QUEUE_CURRENT_SAMPLE)
@@ -4995,6 +5075,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._stop_companion_sharing()
         self.cancel_queue_run("New session started.")
         self._sample_queue._clear_table()
+        self._sample_queue.forget_edits()
         self._sequence.clear_for_new_session()
         if hasattr(self._measurement, "_clear_measurement_plot"):
             self._measurement._clear_measurement_plot()
@@ -5123,7 +5204,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._homing_after_recovery = self._pending_hardware_status().kind != "none"
         if self._homing_after_recovery:
-            return  # the safety banner says what to recover first, then homing is offered
+            # Recover first; homing is offered afterwards. A run that stopped, or a RAPID that was
+            # force-quit during one, starts with the shutdown checklist. The banner covers the rest.
+            if self._run_to_shut_down() is not None:
+                self.shutdown_interrupted_queue()
+            return
         try:
             reason = self._calibration_admission_reason()
             if reason:
@@ -5379,6 +5464,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not hasattr(self, "_step_dlg") or not self._step_dlg.isVisible():
             self._step_dlg = StepMonitorDialog(self)
             self._step_dlg.setModal(False)
+            self._feed_step_monitor()
         self._present_tool(self._step_dlg, "tool:step", "Step Monitor", icon="📟")
 
     def _launch_data_viewer(self) -> None:
@@ -5574,8 +5660,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return QueueStationGeometry("Standard tray", True, 1, 100, 46, 1.0)
 
     def _open_sample_loading(self) -> None:
+        self._show_queue_page(0)
+
+    def _show_queue_page(self, index: int) -> None:
         self._nav_select(1)
-        self._sample_queue.show_page(0)
+        self._sample_queue.show_page(index)
 
     def _tray_rows(self):
         from .panels.sample_queue import _parse_hole
@@ -5607,36 +5696,25 @@ class MainWindow(QtWidgets.QMainWindow):
                                       first, ascending=self._sample_queue._order_radios[0].isChecked())
             self._nav_select(1)
             self._sample_queue.show_page(1)
-            self.set_status(f"Placed {count} specimens. Review the assignments before loading the tray.")
+            if count:
+                self.set_status(f"Placed {count} specimens. Review the assignments before loading the tray.")
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Place Registry", str(exc))
 
     def _place_files(self, files, first: int, *, ascending: bool) -> int:
-        """Give every sample in ``files`` the next cup. Nothing is added unless all of them fit."""
-        from .data_model import SampleIndexRegistrations
-        from .tray_operations import place_registry
-
+        """Give the samples in ``files`` their cups and return how many were added."""
         if self._has_active_automation():
             raise ValueError("Wait for the run to finish before adding samples.")
-        rows, samples = self._tray_rows()
-        listed = {os.path.normcase(os.path.normpath(row["source_file"])) for row in rows if row.get("source_file")}
         planned = []
         for file in files:
-            source = str(file.path.resolve())
-            if os.path.normcase(source) in listed:
-                raise ValueError(f"{file.path.name} is already in the changer list.")
             treatment = file.defaults.resolve_treatment(" → ".join(self._sequence_labels) or "NRM")
-            options = dict(treatment=treatment, source_file=source, do_up=file.defaults.do_up,
+            options = dict(treatment=treatment, source_file=str(file.path.resolve()), do_up=file.defaults.do_up,
                            do_both=file.defaults.do_both, avg_steps=file.defaults.avg_steps)
             planned.extend((entry, options) for entry in file.registrations.entries)
-        placements = place_registry(SampleIndexRegistrations([entry for entry, _ in planned]),
-                                    self._loading_geometry(), first, ascending=ascending,
-                                    occupied={item.hole for item in samples})
-        for (slot, entry), (_, options) in zip(placements, planned):
-            self._sample_queue.add_sample(position=f"A{slot}", name=entry.specimen_name,
-                                          sample_set=entry.sample_set, **options)
-        self._save_queue_state()
-        return len(placements)
+        count = self._sample_queue.place_samples(planned, self._loading_geometry(), first, ascending=ascending)
+        if count:
+            self._save_queue_state()
+        return count
 
     def _shift_queue_slots(self) -> None:
         from .tray_operations import shift_assignments
@@ -5656,7 +5734,7 @@ class MainWindow(QtWidgets.QMainWindow):
             for row, old, new in zip(rows, samples, shifted):
                 if old.hole != new.hole:
                     row["position"] = f"A{new.hole}"
-            self._sample_queue.load_rows(rows)
+            self._sample_queue._edit(f"Moved cups {first} to {last} by {offset}", rows)
             self._save_queue_state()
             self._nav_select(1)
         except Exception as exc:
@@ -5720,7 +5798,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except ValueError as exc:
             QtWidgets.QMessageBox.warning(self, "Sample Index Defaults", str(exc))
             return False
-        default_position = f"A{self._sample_queue._table.rowCount() + 1}"
+        default_position = str(self._sample_queue.next_cup())
         position, accepted = QtWidgets.QInputDialog.getText(
             self,
             "Changer Position",
@@ -5743,6 +5821,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return False
 
         sample_set = record["formation"].strip() or record["location"].strip()
+        if not self._sample_queue.make_room(position, record["sample_name"], sample_set, source_file):
+            return False
         self._sample_queue.add_sample(
             position=position,
             name=record["sample_name"],
@@ -5865,8 +5945,41 @@ class MainWindow(QtWidgets.QMainWindow):
     def set_position(self, pos: str) -> None:
         self._sb_pos.setText(f"Pos: {pos}")
 
+    def _note_run(self, action: str, *args, **kwargs) -> None:
+        """Tell the command queue and run log. They only display, so a fault there never stops a run."""
+        record = getattr(self, '_run_record', None)
+        if record is None:
+            return
+        try:
+            getattr(record, action)(*args, **kwargs)
+        except Exception:
+            logging.getLogger(__name__).exception('Could not update the run log')
+
+    @QtCore.Slot()
+    def _feed_step_monitor(self) -> None:
+        dialog, record = getattr(self, '_step_dlg', None), self._run_record
+        if dialog is None or not shiboken6.isValid(dialog) or not record.rows:
+            return
+        row = record.rows[record.current] if record.current >= 0 else None
+        done = sum(state == 'Done' for state in record.states)
+        if row is None:
+            dialog.update_step(progress=done, total=len(record.rows))
+        else:
+            dialog.update_step(row.describe(), row.steps or '—', f'Cup {row.hole}' if row.hole.isdigit() else row.hole or '—',
+                               done, len(record.rows))
+
+    @QtCore.Slot(str)
+    def _log_to_step_monitor(self, line: str) -> None:
+        dialog = getattr(self, '_step_dlg', None)
+        if dialog is not None and shiboken6.isValid(dialog):
+            dialog.log(line.split('  ', 1)[-1])
+
     def set_flow_state(self, state: str) -> None:
         """Update the top-of-screen workflow label from a phase name."""
+        before = getattr(self, '_workflow_state', None)
+        if getattr(self, '_queue_active', False) and 'paused' in (before, state) and before != state:
+            if state == 'paused' or state in ('running', 'positioning', 'measuring'):
+                self._note_run('log', 'Paused' if state == 'paused' else 'Resumed')
         self._workflow_state = state
         self._publish_twin_workflow()
         retry_action = getattr(self, '_retry_queue_close_action', None)

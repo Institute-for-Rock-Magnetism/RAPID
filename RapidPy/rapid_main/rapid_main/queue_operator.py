@@ -109,6 +109,16 @@ class QueueOperatorStages:
             raise HardwareSafetyError('Record the original operator tray confirmation before selecting specimen orientation.')
         return copy.deepcopy(context['file_directions'])
 
+    def _home_pose(self, samples):
+        """The table still stands where startup homed it, on both positive edges."""
+        self.table._clearance(samples)
+        if self.coordinator.vacuum.is_valve_connected() is not False:
+            raise HardwareSafetyError('The original valve must remain OFF until the first pickup.')
+        state = self.coordinator.reference._switches('tray_loaded_at_home')
+        if any(value['positive'] != 0 for value in state['switches'].values()):
+            raise HardwareSafetyError('Both original positive XY edges must verify the homed table.')
+        return state
+
     def confirm(self, kind, file_id, *, operator):
         self._idle()
         if kind not in {'load', 'flip'} or not isinstance(operator, str) or not operator.strip():
@@ -116,7 +126,14 @@ class QueueOperatorStages:
         root = self.session.store._queue(self.session.token)
         stage = root['stage']
         import json
-        if (self.last_park is None or self._confirmed_park_id == self.last_park.record_id
+        # As in VB6, a tray loaded before Start needs no loading corner: the changer homes and measures.
+        home = (self.coordinator.reference.last_record if kind == 'load' and self.last_park is None
+                and self.table.geometry.use_xy_table else None)
+        if home is not None:
+            if (home.safe_state_confirmed is not True or stage['status'] != 'verified'
+                    or home.reference_context['connection_id'] != self.table.motor._connection_id):
+                raise HardwareSafetyError('Start measuring only from the original verified homing.')
+        elif (self.last_park is None or self._confirmed_park_id == self.last_park.record_id
                 or stage['status'] != 'verified' or stage['record'] != json.loads(json.dumps(self.last_park.to_dict()))
                 or self.last_park.operation['connection_id'] != self.table.motor._connection_id):
             raise HardwareSafetyError('Confirm only the latest original verified loading corner, once.')
@@ -132,7 +149,7 @@ class QueueOperatorStages:
         fields = self.coordinator.fields.verify_off(self.session)
         context = dict(schema='rapidpy.queue_tray_state.v1', queue_token=self.session.token,
             phase='confirmed', kind=kind, file_id=file_id, operator=operator.strip(),
-            file_directions=directions, park_record_id=self.last_park.record_id)
+            file_directions=directions, park_record_id=(home or self.last_park).record_id)
         operation = dict(action='confirm_original_tray_' + kind, operator_context=context,
             connection_id=self.table.motor._connection_id, field_outputs_proof=dict(fields))
         token = self.session.child_store.begin('motion', operation, self.table.profile)
@@ -141,7 +158,7 @@ class QueueOperatorStages:
         if not error:
             try:
                 self.table._check_cancel()
-                observations.append(self._park_pose(samples))
+                observations.append((self._park_pose if home is None else self._home_pose)(samples))
                 if self.table.motor._connection_id != operation['connection_id']:
                     raise HardwareSafetyError('Original motor connection changed during operator confirmation.')
             except Exception as exc:
@@ -154,5 +171,5 @@ class QueueOperatorStages:
         self.session.child_store.finish(token, self.table.profile, record)
         if error:
             raise HardwareSafetyError('Original tray confirmation remains pending: ' + error)
-        self._confirmed_park_id = self.last_park.record_id
+        self._confirmed_park_id = (home or self.last_park).record_id
         return record

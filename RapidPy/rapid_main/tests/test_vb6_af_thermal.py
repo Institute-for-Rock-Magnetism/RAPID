@@ -1,5 +1,6 @@
 from pathlib import Path
 import unittest
+from types import SimpleNamespace
 
 from rapid_main.af_thermal import AfThermalProtection
 from rapid_main.config import AppConfig
@@ -50,18 +51,20 @@ class AfThermalTest(unittest.TestCase):
         self.enterContext(confirmed_relay_wiring())
         protection, daq, sleeps, notices = self.make_protection([40, 20, 34, 36, 34, 34])
 
+        result = SimpleNamespace(adc_peak_v=1., ramp_peak_v=1.)
+
         class Controller:
             def test_version(self):
                 return 1
 
             def run_ramp(self, request, *, guard):
                 daq.events.append(("ramp", request))
-                return "complete"
+                return result
 
         adapter = AfDemagBackendAdapter(self.config, controller=Controller(), thermal=protection)
         self.assertEqual(daq.events, [])
         request = AdwinRampRequest(1., 1., .5, 100., .5, "axial", ramp_mode=2)
-        self.assertEqual(adapter._run_protected_ramp(request), "complete")
+        self.assertEqual(adapter._run_protected_ramp(request), result)
         self.assertEqual(daq.events, [
             ("write", 1, 2, True), ("verify", 1, 2),
             *[("read", 2, 100), ("read", 3, 100)] * 3,

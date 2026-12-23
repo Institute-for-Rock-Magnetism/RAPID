@@ -45,7 +45,7 @@ class TestCompletedUiActions(unittest.TestCase):
             "rapid_main.panels.measurement.print_widget_snapshot",
             return_value=True,
         ) as print_snapshot:
-            panel._print_btn.click()
+            panel._print_btn.trigger()
         print_snapshot.assert_called_once()
         self.assertIs(print_snapshot.call_args.args[0], panel)
         self.assertIs(print_snapshot.call_args.args[1], panel)
@@ -114,7 +114,8 @@ class TestCompletedUiActions(unittest.TestCase):
             def rowCount() -> int:
                 return 0
 
-        queue = SimpleNamespace(_table=_Table(), add_sample=Mock(), check_index_queue_settings=Mock())
+        queue = SimpleNamespace(_table=_Table(), add_sample=Mock(), check_index_queue_settings=Mock(),
+                                next_cup=lambda: 1, make_room=Mock(return_value=True))
         measurement = SimpleNamespace(set_specimen_context=Mock())
         controller = SimpleNamespace(
             _sample_queue=queue,

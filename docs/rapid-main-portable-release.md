@@ -105,8 +105,8 @@ start, recovery, and curve acceptance are performed at the desktop.
 1. Open Settings. Select No-Communication for practice and set the data folder.
    For supervised hardware testing, import the station INI and review ports,
    geometry, motion positions, enable flags, and calibration.
-2. In Sample Queue, load SAM files into the registry and fill the changer.
-   Review specimen names, cups, and orientations.
+2. In Sample Queue, add SAM files to the File Registry, fill the Changer List and
+   check the Command Queue. Review specimen names, cups, and orientations.
 3. Build/load a sequence, inspect its preview, save it, and select a specimen
    or queue. Live treatment plans are validated before ordinary preflight.
 4. Measure the holder before specimens. Rejected magnetic blocks or failed
@@ -183,9 +183,10 @@ start, recovery, and curve acceptance are performed at the desktop.
    leave the original queue latched until specimen support and vacuum are settled.
 8. To abort the interrupted queue and shut down the station, sign in and open
    **Diagnostics > Shut Down Interrupted Queue…**. This is available after the
-   original worker has exited or after restarting RAPID. Confirm only after all
-   specimens are secured independently of vacuum, the control rod is empty,
-   and the work area is clear. If the lift is down, for example after an
+   original worker has exited or after restarting RAPID. A checklist opens. At the
+   instrument, check and tick that the motors are powered on, the control rod is
+   empty, every specimen is accounted for without needing the vacuum, and the tray
+   and work area are clear. **Shut Down Station** works only when all are ticked. If the lift is down, for example after an
    interrupted pickup, RAPID raises it straight up to its top switch without
    moving the table. It requires fresh field cutoff, stopped axes, lift clearance, positive valve and pump OFF replies, and transport closure
    before recording the queue as aborted. With the original app session still
@@ -193,11 +194,15 @@ start, recovery, and curve acceptance are performed at the desktop.
    A failed check leaves the queue pending. Use **Retry Queue Shutdown** when
    RAPID had already recorded the original terminal connection closures as the
    remaining operation.
-   If you quit while an interrupted run still holds the station, RAPID offers to
-   shut the station down first or to quit and leave it as it is. The next launch
-   can still recover it.
+   The same checklist opens when you quit while a stopped run still holds the
+   station. If RAPID was force-quit or the PC restarted during a run, it opens at
+   the next sign-in. **Quit Without Shutdown** leaves the lift, vacuum and motors
+   as they are, and RAPID asks again at the next sign-in. Force-quitting doesn't
+   stop the motors or the vacuum. Use the emergency stop for that.
    Review interrupted rows after settling the station. Re-run starts a new
    acquisition, while Skip and Abort exclude the row.
+   If RAPID was closed, its lists start empty: check the saved results and load the
+   files again.
 9. To finish a single-step VB6 Up/Down pair from a saved Up acquisition, set the
    file's queue orientation to **Down** and enable **Both sides**. When starting the
    queue, select the original VB6 `.UP` for that file and step. Confirm that it
@@ -240,7 +245,7 @@ The review does not issue instrument commands or accept partial measurements.
 For a chain-drive queue, import the original profile with
 `XYTable.UseXYTableAPS=False`, the chain motor's port and address, slot range,
 empty-hole interval, counts per slot, and the accepted lift and turning
-calibration. Select **3 Start changer** in Sample Queue. After confirming the empty rod,
+calibration. Select **4 Start changer** in Sample Queue. After confirming the empty rod,
 enter the number physically marked on the chain slot under it. RAPID records
 this observation before connecting, then checks lift clearance and relabels the
 stopped chain controller. The chain has no independent absolute-slot sensor
@@ -261,7 +266,7 @@ Pickup and drop-off use the current verified specimen slot, with drop-off
 height calculated for the imported station mode. This panel moves motors.
 The native queue manages vacuum grip and specimen release.
 
-**3 Start changer** checks specimen files and output paths in the background.
+**4 Start changer** checks specimen files and output paths in the background.
 The Preflight status stays on while those checks run. **Halt** cancels the
 pending start. If you edit the queue, sequence, or settings during preflight,
 start the updated queue again. Native station confirmation follows a
@@ -420,7 +425,7 @@ Starting RAPID follows VB6: sign in, home the motors, then load the samples. RAP
 3. The **Sample Queue** page opens.
 
 Nothing moves until you answer **Yes**; VB6 raised the glass tube before asking. With
-**No**, RAPID opens without moving. **3 Start changer** homes the motors again before
+**No**, RAPID opens without moving. **4 Start changer** homes the motors again before
 every run, and **Diagnostics → DC Motors** can home them at any time.
 
 RAPID doesn't ask in No-Communication mode, before the station INI is imported, or while
@@ -553,21 +558,107 @@ No-Comm practice uses the same path under `SIMULATED`.
 
 ## Load samples and start the changer
 
-Sample Queue follows VB6's order: load SAM files, fill the changer, start.
+Sample Queue follows VB6's steps and uses its names: File Registry, Changer List, Command Queue,
+Start changer. **File Registry** is VB6's Sample Index Registry, and **Changer List** its Sample Settings.
 
-1. **1 Load SAM files.** Choose the data folder and a sample code, or use **Find
-   file…**. RAPID shows the locality, the sample names and the site coordinates.
+1. **1 File Registry.** Choose the data folder and a sample code, or use **Find
+   file…**. RAPID lists every `.sam` file in that folder and in the folders directly below
+   it. The file and its folder can have different names. VB6 needed them to match. RAPID shows the locality, the sample names and the site coordinates.
    Choose the type of demagnetization step, the directions to measure and the
    measurement blocks per cycle, then select **Add to registry**. **AF** and
    **Rockmag** take their levels from the Sequence page through **Set levels…**.
-   Click a file in the registry to change its settings. RAPID keeps the registry
-   between sessions.
-2. **2 Fill the changer.** Choose **[All]** or one file, the first cup and the load
-   order, then select **Add to changer list**. RAPID skips the open hole, refuses a
-   file that doesn't fit, and won't add the same file twice. Load the tray in the
-   order shown. The run options are VB6's: reload position, final position and how
-   often to measure the holder.
-3. **3 Start changer.**
+   Click a file in the registry to change its settings. The registry and the changer
+   list start empty each time RAPID opens, so load the files for the tray in front of you.
+   Adding a file again with other settings also updates its samples in the changer list. If some have
+   already run, RAPID asks whether to measure them again. Removing a file takes its samples off the list.
+2. **2 Changer List.** Choose **[All]** or one file, the first cup and the load
+   order, then select **Add to changer list**. RAPID skips the open hole. If a cup is
+   already in use, or the file doesn't fit, it asks first. Load the tray in the order shown.
+   The run options are VB6's: reload position, final position and how
+   often to measure the holder. Then select **Send list to command queue**.
+3. **3 Command Queue.** Check what will run, in order: **Holder**, **Meas**, **Goto**, **Flip** and
+   **Fin**, with the cup, sample and file. Point at a command to see what it does. Nothing moves yet,
+   and RAPID builds the list again when the changer starts. During a run each command shows whether
+   it is waiting, running or done.
+4. **4 Start changer.** On an XY tray, RAPID asks one question: are the samples in their
+   cups, the empty cup and the glass tube empty, the tray secured and your hands clear?
+   After **Yes** it homes, centers and starts measuring, as VB6 does. It doesn't go to the
+   load corner or ask again. A chain changer still stops for loading. This order has been
+   tested on simulated hardware, not yet on the instrument.
+
+The changer list shows every cup, as VB6's Hole Sample List did. Click a cup for its menu:
+
+| Menu | What it does |
+|---|---|
+| **Delete** | Empties the cup and leaves a gap. The Delete key does the same. |
+| **Insert Sample…** | Puts one registered sample in the cup. If the sample was in another cup, it moves. |
+| **Sample Info** | Shows the sample's step, status and file. |
+| **Delete this and next 9 cups** | Empties ten cups, as VB6's "Delete next 9 samples" did. |
+| **Delete without Gap** | Empties the cup and moves every later sample one cup back, in load order. |
+| **Skip this sample** | Keeps the sample in its cup but doesn't measure it. |
+| **Add files from this cup** | Sets **First sample in cup** to this cup. |
+
+The XY stage beside the list shows the same cups and has the same menu. Dashed rings mark the cups that
+**Add to changer list** would fill next. **XY stage** hides it, and it also gives way when the page is
+too small. A chain changer has no stage view.
+
+To change several cups together, drag across them, or use Ctrl-click and Shift-click, on the stage or in
+the list. Then right-click the selection, or press Delete. Ctrl+A selects every cup with a sample. One
+**Undo** reverts the whole change. You can also select several lines in **Details**, several files in the
+registry, and several commands in the Command Queue.
+
+**Undo** takes back the last changes, up to the start of a run. **Details** shows one line per sample.
+On the Command Queue page, **Delete** takes the selected samples out of the run and marks them Skipped.
+The registry and the list are locked while the changer runs.
+
+RAPID doesn't repeat these VB6 faults:
+
+- **Delete without Gap** left the last sample in two cups.
+- Adding a file again listed its samples twice, and adding over used cups replaced samples without asking.
+- A first cup on the open hole lost the first sample.
+- Closing **Insert Sample** without choosing hung the program, and **Sample Info** did nothing.
+- Clicking a registered file and then changing the form changed the registry before **Add to registry**.
+- Sending the list twice measured every sample twice, and samples deleted after sending stayed in the queue.
+
+This has been tested on simulated hardware, not yet on the instrument.
+
+**Live Measure** opens when the changer starts. It has the three columns of VB6's measurement
+window: the sample, the run buttons, the readings and averages on the left; the equal-area
+plot with the moment below it; then the Zijderveld plot, the coordinates and the range of the
+four positions. The small lift and tray at the bottom left follow the motors. **Digital Twin**
+opens both in a floating panel that you can drag and resize.
+
+Drag a panel by its title to move it, drop it on the middle of another to swap them, and drag
+a gap to resize. Double-click a title to enlarge that panel or put it back. RAPID remembers the
+arrangement. **More → Reset Panels** restores the default. The page shows:
+
+- **This Run**: the command that is running and the next one. **Commands**, **Log** and **Results** switch
+  between the command queue, a timed log and the finished steps. RAPID remembers the one you used.
+  Each day's log is also saved as a text file in the `logs\runs` folder; **Open log folder** on the
+  Command Queue page opens it.
+- each zero and position as the SQUID reads it: X, Y, Z, declination and inclination, with
+  the row being read marked. Zeros are as read. Positions have the baseline removed and are
+  turned back to 0°.
+- VB6's averages: the mean, the range of the four positions, that range divided by the
+  moment, signal/drift, signal/holder, signal/induced and the CSD. Ratios are green from
+  10, yellow from 1 and red below 1.
+- the holder's moment, its age, and whether it is subtracted from the samples. Once the
+  holder is accepted, a message at the top says why it is subtracted, or why it is too weak
+  and only the average of each sample's two zeros is used. The run doesn't wait for it.
+- **Change**: how far the moment and direction moved since the last step and since the first.
+  **Path** adds up every step-to-step turn. A sample's first step shows dashes
+- an equal-area plot, the sample's Zijderveld plot, its moment, and a table of every result
+  in the run
+
+The three plots include every step already in the sample's own file, then this run's. Point at
+a step to see its values and ring it on all three. To analyze finished data, choose
+**More → Open DataViewer**.
+
+Until a step finishes, the result is marked **so far, before holder**. **Core**,
+**Geographic** or **Bedding** applies to the equal-area plot, the Zijderveld plot, the result and
+the table together, also while a sample is being read. The holder is always in core coordinates.
+Signal/holder and the saved result appear when it finishes. The page only displays: it
+doesn't change how samples are measured or what is saved.
 
 On the real instrument **NRM**, **AF**, **TT** and **Rockmag** can be chosen. **MW**
 and **Other** work in No-Communication mode. A station with pulse IRM disabled runs
@@ -577,6 +668,11 @@ For **TT**, heat the samples in your oven and let them cool before loading them.
 only measures them. Enter the temperature, then load and start as usual. RAPID lists each
 file and its temperature and asks whether the samples were heated and have cooled. **No**
 stops before anything moves. Measure one temperature per run.
+
+Latitude and longitude in a `.sam` file can have any number of decimals, for example
+`44.97399 -93.23277   0.5`. Keep the magnetic declination after them. VB6 reads that line by
+column, so with longer numbers it takes a wrong declination and gives wrong geographic
+directions. Use one decimal in files that VB6 will also open.
 
 #### Where results are saved
 

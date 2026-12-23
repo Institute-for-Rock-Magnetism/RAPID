@@ -155,6 +155,7 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         self._twin_card.baseline_host.addStretch(1)
         self._twin_card.add_footer(self._status)
 
+        self._other_stages: list[StageMap] = []
         self._stage_tile_map = StageMap(self._presenter, compact=True)
         self.xy_tile = TwinTile("XY stage", self._stage_tile_map, "Open or close the XY stage view")
         self.z_tile = TwinTile("Z lift", self._twin_card.thumbnail, "Open or close the Z lift view")
@@ -183,10 +184,12 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         self.panes = {
             "xy": FloatingPane(host, "XY stage", self._build_xy_view(), minimum=(340, 360)),
             "z": FloatingPane(host, "Z lift", self._build_z_view(), minimum=(330, 440)),
+            "twin": FloatingPane(host, "Digital twin", self._build_twin_view(), minimum=(260, 380)),
         }
         for key, tile in (("xy", self.xy_tile), ("z", self.z_tile)):
             self.panes[key].visibility_changed.connect(tile.setChecked)
-            self._presenter.register_surface(self.panes[key])
+        for pane in self.panes.values():
+            self._presenter.register_surface(pane)
 
         self._presenter.tick_updated.connect(self._sync_dock)
         self._presenter.unavailable_changed.connect(lambda *_: self._sync_dock(self._presenter.view))
@@ -221,8 +224,20 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         layout.addWidget(self._twin_card)
         return body
 
+    def _build_twin_view(self) -> QtWidgets.QWidget:
+        """The lift above the tray, for watching a run."""
+        body = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(body)
+        layout.setContentsMargins(10, 8, 10, 10)
+        layout.setSpacing(6)
+        self._twin_tray = StageMap(self._presenter)
+        self._twin_tray.setMinimumSize(200, 150)
+        layout.addWidget(TwinCutawayWidget(self._presenter), 3)
+        layout.addWidget(self._twin_tray, 2)
+        return body
+
     def show_pane(self, key: str, visible: bool = True) -> FloatingPane:
-        """Open or close the floating ``"xy"`` or ``"z"`` view."""
+        """Open or close the floating ``"xy"``, ``"z"`` or ``"twin"`` view."""
         pane = self.panes[key]
         if visible:
             if not pane.placed:
@@ -236,6 +251,9 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
     def _default_rect(self, key: str) -> QtCore.QRect:
         """Z stands at the right edge, XY beside it, so both can stay open together."""
         area = self.panes[key].parentWidget().rect()
+        if key == "twin":  # the lower right corner, clear of the readings and the direction plots
+            width, height = 330, min(area.height() - 24, 560)
+            return QtCore.QRect(area.width() - width - 10, area.height() - height - 40, width, height)
         z_width = min(430, max(350, round(area.width() * .32)))
         if key == "z":
             height = min(area.height() - 24, 760)
@@ -264,9 +282,14 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         for pane in self.panes.values():
             pane.forget_place()
 
+    def follow_stage(self, stage) -> None:
+        """Keep a stage map on another page up to date with the live stage and the active cup."""
+        stage.attach_presenter(self._presenter)
+        self._other_stages.append(stage)
+
     def set_queue_cups(self, cups: dict[int, tuple[str, str]]) -> None:
-        """Show the queue's specimens on both stage maps."""
-        for stage in (self._stage_tile_map, self._stage_map):
+        """Show the queue's specimens on every stage map."""
+        for stage in (self._stage_tile_map, self._stage_map, self._twin_tray):
             stage.set_cups(cups)
 
     def _sync_dock(self, view) -> None:
@@ -370,7 +393,7 @@ class InstrumentMonitorPanel(QtWidgets.QFrame):
         cfg = self._config()
         phase, _ = self._workflow()
         reading, _ = self._monitor.snapshot()
-        for stage in (self._stage_tile_map, self._stage_map):
+        for stage in (self._stage_tile_map, self._stage_map, *self._other_stages):
             stage.show_state(self._source_cup(), phase, cfg.motor_station)
         stale = reading is not None and self._now() - reading[0] > 3
         state = (reading, stale)

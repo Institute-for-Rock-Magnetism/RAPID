@@ -59,12 +59,15 @@ class StageMap(StageScene):
 
     cup_clicked = QtCore.Signal(int)
     cup_activated = QtCore.Signal(int)
+    MARK_FILL: QtGui.QColor | None = QtGui.QColor("#FFE4AD")
+    MARK_PEN = QtGui.QPen(QtGui.QColor("#B7791F"), 2.5)
 
     def __init__(self, presenter: TwinPresenter | None, parent=None, *, compact: bool = False,
                  interactive: bool = False) -> None:
         super().__init__(1, TRAY_GRID_COLS * TRAY_GRID_ROWS, parent)
-        self._presenter, self._compact, self._interactive = presenter, compact, interactive and not compact
+        self._presenter, self._compact, self._interactive = None, compact, interactive and not compact
         self._selected: int | None = None
+        self._chosen: frozenset[int] = frozenset()
         self._marked: set[int] = set()
         self._texts: dict[int, str] = {}
         self._reading: tuple[float, float] | None = None
@@ -80,8 +83,7 @@ class StageMap(StageScene):
             self.setMinimumSize(280, 250)
             self.setAccessibleName("Sample changer plan view")
         if presenter is not None:
-            presenter.view_changed.connect(self._on_view_changed)
-            presenter.unavailable_changed.connect(lambda *_: self.update())
+            self.attach_presenter(presenter)
         if self._interactive:
             self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
 
@@ -95,6 +97,25 @@ class StageMap(StageScene):
         return -1
 
     # Data --------------------------------------------------------------------
+    def attach_presenter(self, presenter: TwinPresenter) -> None:
+        """Follow the live stage from now on."""
+        self._presenter = presenter
+        presenter.view_changed.connect(self._on_view_changed)
+        presenter.unavailable_changed.connect(self._on_unavailable)
+
+    def _on_unavailable(self, *_args) -> None:
+        self.update()
+
+    def chosen(self) -> frozenset[int]:
+        return self._chosen
+
+    def set_chosen(self, cups) -> None:
+        """Ring several selected cups."""
+        cups = frozenset(cups)
+        if cups != self._chosen:
+            self._chosen = cups
+            self.update()
+
     def set_cups(self, cups: dict[int, tuple[str, str]]) -> None:
         """Show queued specimens as ``{cup: (name, queue status)}``."""
         if cups != self._cups:
@@ -266,7 +287,7 @@ class StageMap(StageScene):
             elif hole in self._cups:
                 fill, color = _STATUS.get(self._cups[hole][1], (LOADED, INK))
             elif hole in self._marked:
-                fill = QtGui.QColor("#FFE4AD")
+                fill = self.MARK_FILL
 
         painter.save()
         if fill is not None:
@@ -275,8 +296,12 @@ class StageMap(StageScene):
             painter.drawEllipse(point, radius * .86, radius * .86)
         if hole in self._marked:
             painter.setBrush(QtCore.Qt.NoBrush)
-            painter.setPen(QtGui.QPen(QtGui.QColor("#B7791F"), 2.5))
+            painter.setPen(self.MARK_PEN)
             painter.drawEllipse(point, radius * .82, radius * .82)
+        if hole in self._chosen:
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.setPen(QtGui.QPen(SELECTED, 3.))
+            painter.drawEllipse(point, radius, radius)
         if hole == self._selected:
             painter.setBrush(QtCore.Qt.NoBrush)
             painter.setPen(QtGui.QPen(SELECTED, 3., QtCore.Qt.DashLine))

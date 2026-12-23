@@ -11,20 +11,38 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from rapidpy_common.flow_layout import FlowLayout
 
+from rapid_main.changer_list import cups_from, sample_key, tray_cups
+from rapid_main.panels.changer_edits import ChangerEdits, plural
+from rapid_main.panels.command_queue import CommandTable, RunLogView, RunSummary
 from rapid_main.panels.sample_loading import (
     LoadingHost, SamFilePage, caption, next_position, section_title, style_table,
 )
+from rapid_main.panels.stage_picker import CupViews
 from rapid_main.printing import print_widget_snapshot
-from rapid_main.queue_compiler import QueueOptions, QueueSample, parse_queue_sequence, validate_queue_samples, validate_average_count
+from rapid_main.queue_compiler import (QueueOptions, QueueSample, compile_queue, parse_queue_sequence, resolve_queue_samples,
+                                       validate_queue_samples, validate_average_count)
+from rapid_main.run_record import RunRecord, rows_for
 
 
 # Sample table column definitions
 _COLS = ["#", "Position", "Sample Name", "Sample Set", "Treatment Steps", "Status", "Index File", "Orientation", "Both Sides", "AvgSteps"]
 _HEADINGS = ["#", "Cup", "Sample", "Sample set", "Step", "Status", "File", "Starts", "Both sides", "Blocks"]
+_STAGE_KEY = "ui/changer_list_stage"
 _QUEUE_FILE_SCHEMA = "rapidpy.sample_queue.v1"
 
 
-class _FileNameDelegate(QtWidgets.QStyledItemDelegate):
+class _LockedDelegate(QtWidgets.QStyledItemDelegate):
+    """No cell can be typed over while a run is using the list."""
+
+    def __init__(self, parent, busy) -> None:
+        super().__init__(parent)
+        self._busy = busy
+
+    def createEditor(self, parent, option, index):
+        return None if self._busy() else super().createEditor(parent, option, index)
+
+
+class _FileNameDelegate(_LockedDelegate):
     """The index column holds the full path; show only the file name."""
 
     def displayText(self, value, locale) -> str:
@@ -64,11 +82,12 @@ class _Pages(QtWidgets.QStackedWidget):
         return super().sizeHint() if page is None else page.sizeHint()
 
 
-class SampleQueuePanel(QtWidgets.QWidget):
+class SampleQueuePanel(ChangerEdits, QtWidgets.QWidget):
     """Load samples and run the changer in VB6's order.
 
     Page 1 is VB6's Sample Index Registry, page 2 its Sample Settings and
-    changer list. Start changer, Pause and Halt stay in view above both.
+    changer list, page 3 its Command Queue with the run log. Start changer,
+    Pause and Halt stay in view above all three.
     """
 
     sample_index_requested = QtCore.Signal()
@@ -78,6 +97,9 @@ class SampleQueuePanel(QtWidgets.QWidget):
         super().__init__(parent)
         self._host = host or LoadingHost()
         self._full = False
+        self._first_typed = self._offering = False
+        self._undo: list[tuple[str, list[dict[str, str]]]] = []
+        self.record = RunRecord(self, folder=self._host.log_folder)
         self._changed = QtCore.QTimer(self)
         self._changed.setSingleShot(True)
         self._changed.timeout.connect(self._samples_settled)
@@ -89,6 +111,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._pages = _Pages()
         self._pages.addWidget(self._files)
         self._pages.addWidget(self._build_changer_page())
+        self._pages.addWidget(self._build_command_page())
         root.addWidget(self._build_toolbar())
         self.vacuum_note = QtWidgets.QLabel("Vacuum has no grip sensor - watch the first pickups")
         self.vacuum_note.setContentsMargins(16, 6, 16, 0)
@@ -106,17 +129,22 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._files.registry_changed.connect(self._refresh_sources)
         self._files.continue_requested.connect(lambda: self.show_page(1))
         self._files.clear_requested.connect(self._clear_registry)
+        self._files.file_registered.connect(self._follow_registry)
+        self._files.may_remove = self._may_remove_files
         self._files.refresh_registry()
         self._update_count()
         self.show_page(0)
 
     # Pages
     def show_page(self, index: int) -> None:
-        """Show the SAM file page (0) or the changer page (1)."""
+        """Show the SAM files (0), the changer list (1) or the command queue (2)."""
         self._pages.setCurrentIndex(index)
         self._step_buttons[index].setChecked(True)
         if index == 1:
             self._refresh_position()
+            self._refresh_grid()
+        elif index == 2:
+            self.refresh_commands()
         elif self.isVisible():
             self._files.start()
 
@@ -129,9 +157,12 @@ class SampleQueuePanel(QtWidgets.QWidget):
         """Follow a change of operating mode or station settings."""
         self._files.refresh_mode()
         self._refresh_position()
+        self._refresh_grid()
 
     def sequence_changed(self) -> None:
         self._files.sequence_changed()
+        if self._pages.currentIndex() == 2:
+            self.refresh_commands()
 
     @property
     def files(self) -> SamFilePage:
@@ -150,8 +181,9 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._steps = QtWidgets.QButtonGroup(self)
         self._step_buttons: list[QtWidgets.QPushButton] = []
         for index, (text, tip) in enumerate((
-                ("1  Load SAM files", "Find a SAM file, choose the step and add it to the registry."),
-                ("2  Fill the changer", "Give the registered samples their cups and set the run options."))):
+                ("1  File Registry", "VB6's Sample Index Registry: find a SAM file, choose the step and add it to the registry."),
+                ("2  Changer List", "VB6's Sample Settings: give the registered samples their cups and set the run options."),
+                ("3  Command Queue", "VB6's Command Queue: check what will run, and follow the run and its log."))):
             button = QtWidgets.QPushButton(text)
             button.setCheckable(True)
             button.setToolTip(tip)
@@ -166,12 +198,12 @@ class SampleQueuePanel(QtWidgets.QWidget):
             self._step_buttons.append(button)
             steps.layout().addWidget(button)
 
-        self._run_btn = QtWidgets.QPushButton("3  Start changer")
+        self._run_btn = QtWidgets.QPushButton("4  Start changer")
         self._run_btn.setObjectName("accent")
         self._run_btn.setMinimumHeight(34)
         self._run_btn.setToolTip("Measure every sample in the changer list.")
         self._run_btn.clicked.connect(self._on_run_queue)
-        steps.layout().addWidget(self._run_btn)
+        controls.layout().addWidget(self._run_btn)
 
         self._pause_btn = QtWidgets.QPushButton("Pause")
         self._halt_btn = QtWidgets.QPushButton("Halt")
@@ -212,7 +244,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._changer_columns.setContentsMargins(0, 0, 0, 0)
         self._changer_columns.setSpacing(12)
         self._changer_columns.addWidget(self._build_options_card(), 2)
-        self._changer_columns.addWidget(self._build_table_card(), 3)
+        self._changer_columns.addWidget(self._build_table_card(), 5)
         return page
 
     def resizeEvent(self, event) -> None:
@@ -222,6 +254,113 @@ class SampleQueuePanel(QtWidgets.QWidget):
         if self._changer_columns.direction() != wanted:
             self._changer_columns.setDirection(wanted)
             self._files.set_columns(wanted)
+            self._command_columns.setDirection(wanted)
+
+    # Command queue page
+    def _build_command_page(self) -> QtWidgets.QWidget:
+        page = QtWidgets.QWidget()
+        self._command_columns = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, page)
+        self._command_columns.setContentsMargins(0, 0, 0, 0)
+        self._command_columns.setSpacing(12)
+        for title, share in (("Command queue", 3), ("Run log", 2)):
+            card = QtWidgets.QFrame()
+            card.setObjectName("card")
+            column = QtWidgets.QVBoxLayout(card)
+            column.setContentsMargins(18, 14, 18, 16)
+            column.setSpacing(9)
+            column.addWidget(section_title(title))
+            self._command_columns.addWidget(card, share)
+            if share == 3:
+                self._command_note = RunSummary(self.record)
+                column.addWidget(self._command_note)
+                self._commands = CommandTable(self.record)
+                self._commands.setMinimumHeight(160)
+                column.addWidget(self._commands, 1)
+                self._commands.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+                self._commands.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+                self._delete_command_btn = QtWidgets.QPushButton("Delete")
+                self._delete_command_btn.setToolTip(
+                    "Don't measure the samples selected above. They stay in the changer list, marked Skipped.")
+                self._delete_command_btn.setEnabled(False)
+                self._delete_command_btn.clicked.connect(self.delete_commands)
+                delete = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Delete, self._commands)
+                delete.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+                delete.activated.connect(self.delete_commands)
+                self._commands.itemSelectionChanged.connect(self._command_selection_changed)
+                self.record.changed.connect(self._command_selection_changed)
+                row = QtWidgets.QHBoxLayout()
+                row.addWidget(self._delete_command_btn)
+                row.addStretch(1)
+                column.addLayout(row)
+                continue
+            self._run_log = RunLogView(self.record)
+            self._run_log.setMinimumHeight(120)
+            column.addWidget(self._run_log, 1)
+            actions = QtWidgets.QHBoxLayout()
+            self._log_folder_btn = QtWidgets.QPushButton("Open log folder")
+            self._log_folder_btn.setToolTip("Every run is saved to a text file, one per day.")
+            self._log_folder_btn.clicked.connect(self._open_log_folder)
+            self._log_folder_btn.setVisible(self._host.log_folder is not None)
+            actions.addWidget(self._log_folder_btn)
+            actions.addStretch(1)
+            column.addLayout(actions)
+        return page
+
+    def _selected_samples(self) -> list[int]:
+        """Changer list rows behind the selected Meas commands."""
+        found = set()
+        for index in self._commands.selectionModel().selectedRows():
+            command = self.record.rows[index.row()] if index.row() < len(self.record.rows) else None
+            if command is not None and command.command == "Meas":
+                found.update(row for row in self.rows_in(_parse_hole(command.hole)[0])
+                             if self._safe_cell(row, 2) == command.sample)
+        return sorted(found)
+
+    def _command_selection_changed(self) -> None:
+        self._delete_command_btn.setEnabled(
+            not self.record.active and not self.record.finished and bool(self._selected_samples()))
+
+    def delete_commands(self) -> int:
+        """VB6's Delete in the Command Queue. RAPID drops both directions of the sample together."""
+        rows = [] if self._busy() or self.record.active or self.record.finished else self._selected_samples()
+        if rows:
+            self._remember(f"Took {plural(len(rows))} out of the command queue")
+            for row in rows:
+                self._set_status(row, "Skipped")
+            self.refresh_commands()
+            self._host.message(f"{plural(len(rows))} won't be measured. Undo in the Changer List brings "
+                               f"{'it' if len(rows) == 1 else 'them'} back.")
+        return len(rows)
+
+    def _open_log_folder(self) -> None:
+        try:
+            folder = Path(self._host.log_folder())
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(self, "Run log", str(exc))
+            return
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(folder)))
+
+    def refresh_commands(self) -> None:
+        """List what Start changer would run now. It compiles the list again when it starts."""
+        if self.record.active:
+            return
+        samples, errors = _read_queue_rows(self._table)
+        if not samples and not errors and self._table.rowCount() and self.record.finished:
+            return  # everything is measured: keep showing the finished run
+        problem = "; ".join(errors)
+        rows = ()
+        if samples and not errors:
+            try:
+                samples = resolve_queue_samples(samples, self._host.sequence())
+                rows = rows_for(compile_queue(samples, self._run_options(self.window()), strict=True), samples)
+            except ValueError as exc:
+                problem = str(exc)
+        self.record.plan(rows)
+        if problem:
+            self._command_note.setText(f"Fix the changer list first: {problem}")
+        else:
+            self._command_note.refresh()
 
     def _build_options_card(self) -> QtWidgets.QFrame:
         card = QtWidgets.QFrame()
@@ -244,7 +383,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._first_spin = QtWidgets.QSpinBox()
         self._first_spin.setAccessibleName("Position of first sample")
         self._first_spin.setRange(1, 100)
-        self._first_spin.valueChanged.connect(self._describe_placement)
+        self._first_spin.valueChanged.connect(self._first_changed)
         grid.addWidget(caption("From file"), 0, 0)
         grid.addWidget(self._source_box, 0, 1)
         grid.addWidget(caption("First sample in cup"), 1, 0)
@@ -266,7 +405,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
 
         self._order_radios = choice(2, "Load order", ["Ascending", "Descending"])
         column.addLayout(grid)
-        self._order_radios[0].toggled.connect(self._refresh_position)
+        self._order_radios[0].toggled.connect(self._order_changed)
         self._placement = caption()
         self._placement.setWordWrap(True)
         column.addWidget(self._placement)
@@ -313,8 +452,44 @@ class SampleQueuePanel(QtWidgets.QWidget):
         heading = QtWidgets.QHBoxLayout()
         heading.addWidget(section_title("Changer list"))
         self._count_lbl = caption("0 samples")
+        self._count_lbl.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         heading.addWidget(self._count_lbl, 1)
+        self._cups_btn = QtWidgets.QPushButton("Cups")
+        self._cups_btn.setToolTip("Every cup and its sample, as in VB6. Click a cup to change it.")
+        self._details_btn = QtWidgets.QPushButton("Details")
+        self._details_btn.setToolTip("One line for each sample, with its step, status and file.")
+        self._view_group = QtWidgets.QButtonGroup(self)
+        for button in (self._cups_btn, self._details_btn):
+            button.setCheckable(True)
+            button.setStyleSheet("QPushButton { padding: 3px 12px; border-radius: 11px; font-size: 12px; }"
+                                 "QPushButton:checked { background: rgba(122,2,25,0.12); color: #7A0219;"
+                                 " border: 1.5px solid rgba(122,2,25,0.65); }")
+            self._view_group.addButton(button)
+            heading.addWidget(button)
+        self._cups_btn.setChecked(True)
+        self._stage_btn = QtWidgets.QPushButton("XY stage")
+        self._stage_btn.setCheckable(True)
+        self._stage_btn.setStyleSheet(self._cups_btn.styleSheet())
+        self._stage_btn.setToolTip("Show the tray beside the cups. It needs a wide or tall enough page.")
+        heading.insertWidget(2, self._stage_btn)
+        self._view_group.buttonClicked.connect(lambda _button: (self._refresh_grid(), self._show_selection()))
         cl.addLayout(heading)
+        self._outside = caption()
+        self._outside.setStyleSheet("color: #B91C1C; font-weight: 600; font-size: 12px; background: transparent;")
+        self._outside.setWordWrap(True)
+        self._outside.hide()
+        cl.addWidget(self._outside)
+        self._cup_views = CupViews()
+        self._grid, self.stage = self._cup_views.grid, self._cup_views.stage
+        self._cup_views.menu_requested.connect(self._show_cup_menu)
+        self._cup_views.room_changed.connect(self._stage_btn.setEnabled)
+        settings = self._host.settings
+        shown = settings is None or settings.value(_STAGE_KEY, True, type=bool)
+        self._stage_btn.setChecked(shown)
+        self._cup_views.set_stage_wanted(shown)
+        self._stage_btn.toggled.connect(self._stage_toggled)
+        self._grid.delete_requested.connect(self.empty_cups)
+        self._grid.itemSelectionChanged.connect(self._show_selection)
 
         self._table = QtWidgets.QTableWidget(0, len(_COLS))
         self._table.setAccessibleName("Changer list")
@@ -328,7 +503,8 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._table.horizontalHeaderItem(8).setToolTip('Adds a Down pass after Up for a one-step file. Starting Down runs only Down.')
         self._table.horizontalHeaderItem(9).setToolTip('Complete accepted acquisition blocks per treatment. The holder uses the largest file count.')
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.DoubleClicked)
-        self._table.setItemDelegateForColumn(6, _FileNameDelegate(self._table))
+        self._table.setItemDelegate(_LockedDelegate(self._table, self._host.busy))
+        self._table.setItemDelegateForColumn(6, _FileNameDelegate(self._table, self._host.busy))
         self._table.setMinimumHeight(160)
         style_table(self._table)
         self._table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -336,12 +512,26 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._table.model().rowsInserted.connect(self._update_count)
         self._table.model().rowsRemoved.connect(self._update_count)
         self._table.model().dataChanged.connect(lambda *_: self._changed.start())
-        cl.addWidget(self._table, 1)
+        self._list_views = QtWidgets.QStackedWidget()
+        self._list_views.addWidget(self._cup_views)
+        self._list_views.addWidget(self._table)
+        self._list_views.setCurrentIndex(1)
+        self._table.itemSelectionChanged.connect(self._show_selection)
+        delete = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Delete, self._table)
+        delete.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+        delete.activated.connect(lambda: self.delete_rows(self._selected_rows()))
+        cl.addWidget(self._list_views, 1)
 
         actions = QtWidgets.QWidget()
         row = FlowLayout(actions, margin=0, h_spacing=8, v_spacing=6)
         self._clear_btn = QtWidgets.QPushButton("Clear list")
         self._clear_btn.clicked.connect(self._ask_clear_list)
+        self._undo_btn = QtWidgets.QPushButton("Undo")
+        self._undo_btn.setEnabled(False)
+        self._undo_btn.clicked.connect(self.undo_edit)
+        undo = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Undo, card)
+        undo.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        undo.activated.connect(self.undo_edit)
         self._add_btn = QtWidgets.QPushButton("Add one sample")
         self._add_btn.clicked.connect(lambda: self._add_sample_dialog())
         self._load_index_btn = QtWidgets.QPushButton("Pick from a file")
@@ -355,10 +545,21 @@ class SampleQueuePanel(QtWidgets.QWidget):
         more.addAction("Save list to a file…", self._export_queue)
         more.addAction("Open a saved list…", self._import_queue)
         self._more_btn.setMenu(more)
-        for button in (self._clear_btn, self._add_btn, self._load_index_btn, self._print_btn, self._more_btn):
+        for button in (self._undo_btn, self._clear_btn, self._load_index_btn, self._add_btn, self._print_btn, self._more_btn):
             row.addWidget(button)
         cl.addWidget(actions)
+        self._send_btn = QtWidgets.QPushButton("Send list to command queue")
+        self._send_btn.setObjectName("accent")
+        self._send_btn.setMinimumHeight(36)
+        self._send_btn.setToolTip("Check the commands in order. Nothing moves until you press Start changer.")
+        self._send_btn.clicked.connect(lambda: self.show_page(2))
+        cl.addWidget(self._send_btn)
         return card
+
+    def _stage_toggled(self, shown: bool) -> None:
+        self._cup_views.set_stage_wanted(shown)
+        if self._host.settings is not None:
+            self._host.settings.setValue(_STAGE_KEY, shown)
 
     # Filling the changer
     def _refresh_sources(self) -> None:
@@ -379,20 +580,46 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._refresh_position()
 
     def _chosen_files(self) -> list[Path]:
+        """The files Add would place: with [All], only those with samples not in the list yet."""
         chosen = self._source_box.currentData()
         if chosen is None:
             return []
-        files = list(self._files.registered()) if chosen == "" else [Path(chosen)]
-        listed = {os.path.normcase(os.path.normpath(self._safe_cell(row, 6)))
-                  for row in range(self._table.rowCount()) if self._safe_cell(row, 6)}
-        return [path for path in files if os.path.normcase(str(path)) not in listed]
+        if chosen:
+            return [Path(chosen)]
+        return [path for path in self._files.registered() if self._missing(path) != 0]
+
+    def _missing(self, path: Path) -> int | None:
+        """How many of a file's samples are not in the changer list, or ``None`` if it can't be read."""
+        names = self._files.sample_names(path)
+        if names is None:
+            return None
+        listed = self._listed()
+        return sum(sample_key(str(path), "", name) not in listed for name in names)
 
     def _occupied(self) -> set[int]:
         holes = (_parse_hole(self._safe_cell(row, 1)) for row in range(self._table.rowCount()))
         return {hole for hole, error in holes if error is None}
 
+    def _offer(self, geometry) -> int | None:
+        """The cup after the last one in use, else the first empty one, else ``None``."""
+        ascending, used = self._order_radios[0].isChecked(), self._occupied()
+        first = next_position(geometry, used, ascending=ascending)
+        if first is None:
+            edge = geometry.slot_min if ascending else geometry.slot_max
+            first = next(iter(cups_from(geometry, edge, ascending=ascending, skip=used)), None)
+        return first
+
+    def _first_changed(self, *_args) -> None:
+        if not self._offering:
+            self._first_typed = True  # keep the operator's cup until it has been used
+        self._describe_placement()
+
+    def _order_changed(self, *_args) -> None:
+        self._first_typed = False
+        self._refresh_position()
+
     def _refresh_position(self, *_args) -> None:
-        """Offer the next free cup for the chosen load order."""
+        """Offer the next cup for the chosen load order, unless the operator chose one."""
         self._full = False
         if self._host.geometry is None:
             self._describe_placement()
@@ -403,44 +630,74 @@ class SampleQueuePanel(QtWidgets.QWidget):
             self._add_list_btn.setEnabled(False)
             self._placement.setText(f"The changer isn't calibrated: {exc}")
             return
-        first = next_position(geometry, self._occupied(), ascending=self._order_radios[0].isChecked())
-        self._first_spin.setRange(geometry.slot_min, geometry.slot_max)
+        first = self._offer(geometry)
         self._full = first is None
-        self._first_spin.setEnabled(not self._full)
-        if first is not None:
-            self._first_spin.setValue(first)
+        self._offering = True
+        try:
+            self._first_spin.setRange(geometry.slot_min, geometry.slot_max)
+            if first is not None and not self._first_typed:
+                self._first_spin.setValue(first)
+        finally:
+            self._offering = False
         self._describe_placement()
 
     def _describe_placement(self, *_args) -> None:
         files = self._chosen_files()
-        counts = [self._files.sample_count(path) for path in files]
-        ready = bool(files) and None not in counts and not self._full and self._host.place is not None
-        self._add_list_btn.setEnabled(ready)
+        counts = [self._missing(path) for path in files]
+        self._add_list_btn.setEnabled(bool(files) and None not in counts and self._host.place is not None)
+        first = self._first_spin.value()
+        self._preview_placement(files if None not in counts else [], first)
         if self._source_box.count() == 0:
             self._placement.setText("No files in the registry yet. Load SAM files first.")
         elif not files:
-            chosen = self._source_box.currentText()
-            self._placement.setText("Every registered file is in the changer list." if chosen == "[All]"
-                                    else f"{chosen} is in the changer list.")
+            self._placement.setText("Every registered file is in the changer list.")
         elif None in counts:
             self._placement.setText("A registered file is missing or can't be read. Check the registry.")
+        elif not sum(counts):
+            self._placement.setText(f"{files[0].stem} is in the changer list. Add it again to move it to cup {first}.")
         elif self._full:
             self._placement.setText("The changer is full.")
         else:
             total = sum(counts)
             way = "up" if self._order_radios[0].isChecked() else "down"
-            self._placement.setText(f"{total} sample{'s' if total != 1 else ''} from cup "
-                                    f"{self._first_spin.value()} {way}. The open hole is skipped.")
+            self._placement.setText(f"{plural(total)} from cup {first} {way}. The open hole is skipped.")
+
+    def _preview_placement(self, files, first: int) -> None:
+        """Mark on the stage the cups Add would fill, naming each sample in its tooltip."""
+        geometry = self._geometry() if files else None
+        listed = self._listed()
+        names = [name for path in files for name in self._files.sample_names(path) or ()
+                 if sample_key(str(path), "", name) not in listed]
+        if geometry is None or not names:
+            self.stage.set_marked(())
+            return
+        cups = cups_from(geometry, first, ascending=self._order_radios[0].isChecked())
+        held = self.changer_cups()
+        self.stage.set_marked((cup for cup, _name in zip(cups, names)), {
+            cup: f"Cup {cup} · next: {name}" + (f" · now {held[cup][0]}" if cup in held else "")
+            for cup, name in zip(cups, names)})
 
     def add_to_list(self) -> bool:
         """Give the chosen files' samples their cups."""
+        if self._busy():
+            return False
+        chosen = self._chosen_files()
         try:
-            files = [self._files.load_registered(path) for path in self._chosen_files()]
+            if self._full and any(self._missing(path) for path in chosen):
+                if self._choose("Changer full", "Every cup has a sample. Clear the changer list?", ["Clear list"]) == 0:
+                    self._first_typed = False
+                    self._edit("Cleared the changer list", [])
+                return False
+            files = [self._files.load_registered(path) for path in chosen]
             count = self._host.place(files, self._first_spin.value(), ascending=self._order_radios[0].isChecked())
-        except (OSError, ValueError, csv.Error) as exc:
+        except (OSError, RuntimeError, ValueError, csv.Error) as exc:
             QtWidgets.QMessageBox.warning(self, "Add to changer list", str(exc))
             return False
-        self._host.message(f"Added {count} samples. Load the tray in this order, then start the changer.")
+        if not count:
+            return False
+        self._first_typed = False
+        self._refresh_position()
+        self._host.message(f"Added {plural(count)}. Load the tray in this order, then send the list to the command queue.")
         return True
 
     def _clear_registry(self) -> None:
@@ -451,8 +708,15 @@ class SampleQueuePanel(QtWidgets.QWidget):
                 self, "Clear registry", "This also clears the changer list. Clear both?",
         ) != QtWidgets.QMessageBox.StandardButton.Yes:
             return
+        self.start_empty()
+
+    def start_empty(self) -> None:
+        """Clear the registry and the changer list without asking, for a new session."""
         self._clear_table()
+        self.forget_edits()
+        self._first_typed = False
         self._files.clear_registry()
+        self._refresh_grid()
 
     def _busy(self) -> bool:
         if not self._host.busy():
@@ -467,7 +731,8 @@ class SampleQueuePanel(QtWidgets.QWidget):
         if rows and QtWidgets.QMessageBox.question(
                 self, "Clear list", f"Remove all {rows} samples from the changer list? Saved data is kept.",
         ) == QtWidgets.QMessageBox.StandardButton.Yes:
-            self._clear_table()
+            self._first_typed = False
+            self._edit("Cleared the changer list", [])
 
     def _samples_settled(self) -> None:
         waiting = len(self.interrupted_sample_names())
@@ -477,6 +742,9 @@ class SampleQueuePanel(QtWidgets.QWidget):
         failed = any(self._safe_cell(row, 5) == "Error" for row in range(self._table.rowCount()))
         self._rerun_btn.setVisible(failed)
         self._refresh_position()
+        self._refresh_grid()
+        if self._pages.currentIndex() == 2 and not self.record.finished or not self._table.rowCount():
+            self.refresh_commands()
         self.samples_changed.emit()
 
     def changer_cups(self) -> dict[int, tuple[str, str]]:
@@ -540,11 +808,12 @@ class SampleQueuePanel(QtWidgets.QWidget):
         self._renumber_rows()
 
     def _add_sample_dialog(self, *, insert_at: int | None = None) -> bool:
-        row = self._table.rowCount() if insert_at is None else int(insert_at)
+        if self._busy():
+            return False
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle("Add queue sample")
         form = QtWidgets.QFormLayout(dialog)
-        position = QtWidgets.QLineEdit(f"A{row + 1}")
+        position = QtWidgets.QLineEdit(str(self.next_cup()))
         name = QtWidgets.QLineEdit()
         sample_set = QtWidgets.QLineEdit()
         treatment = QtWidgets.QLineEdit("NRM")
@@ -579,6 +848,9 @@ class SampleQueuePanel(QtWidgets.QWidget):
                 "Changer position and sample name are required.",
             )
             return False
+        if not self.make_room(position.text(), name.text().strip(), sample_set.text().strip(), source_file.text().strip()):
+            return False
+        row = self._table.rowCount() if insert_at is None else int(insert_at)
         self._insert_sample_row(
             row,
             position=position.text().strip(),
@@ -644,6 +916,8 @@ class SampleQueuePanel(QtWidgets.QWidget):
                                  'Update the existing queue rows or select matching defaults.')
 
     def _make_positions_sequential(self) -> bool:
+        if self._busy():
+            return False
         if self._table.rowCount() == 0:
             QtWidgets.QMessageBox.information(self, "Sequential positions", "The queue is empty.")
             return False
@@ -657,13 +931,25 @@ class SampleQueuePanel(QtWidgets.QWidget):
         )
         if not accepted:
             return False
-        self.apply_sequential_positions(start)
+        before = self.row_snapshot()
+        try:
+            self.apply_sequential_positions(start)
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self, "Sequential positions", str(exc))
+            return False
+        self._undo.append(("Numbered the cups in order", before))
+        self._show_undo()
         return True
 
     def apply_sequential_positions(self, start: int = 1, prefix: str = "A") -> None:
         """Assign deterministic changer positions while preserving queue content."""
-        for row in range(self._table.rowCount()):
-            self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(f"{prefix}{start + row}"))
+        rows, geometry = self._table.rowCount(), self._geometry()
+        cups = (range(start, start + rows) if geometry is None
+                else [cup for cup in tray_cups(geometry) if cup >= start][:rows])
+        if len(cups) < rows:
+            raise ValueError(f"Only {plural(len(cups), 'cup')} from cup {start} on, for {plural(rows)}.")
+        for row, cup in enumerate(cups):
+            self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(f"{prefix}{cup}"))
         self._renumber_rows()
 
     def _export_queue(self) -> Path | None:
@@ -684,6 +970,8 @@ class SampleQueuePanel(QtWidgets.QWidget):
         return path
 
     def _import_queue(self) -> Path | None:
+        if self._busy():
+            return None
         filename, _selected = QtWidgets.QFileDialog.getOpenFileName(
             self,
             "Import sample queue",
@@ -698,7 +986,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             QtWidgets.QMessageBox.critical(self, "Import sample queue", str(exc))
             return None
-        self.load_rows(rows)
+        self._edit(f"Opened {path.name}", rows)
         return path
 
     def _clear_table(self) -> None:
@@ -707,8 +995,9 @@ class SampleQueuePanel(QtWidgets.QWidget):
 
     def _update_count(self) -> None:
         n = self._table.rowCount()
-        self._count_lbl.setText(f"{n} sample{'s' if n != 1 else ''}")
+        self._show_selection()
         self._run_btn.setEnabled(n > 0)
+        self._send_btn.setEnabled(n > 0)
         self._clear_btn.setEnabled(n > 0)
         self._changed.start()
 
@@ -716,27 +1005,35 @@ class SampleQueuePanel(QtWidgets.QWidget):
         row = self._table.rowAt(pos.y())
         if row < 0:
             return
-        menu = QtWidgets.QMenu(self)
+        point = self._table.viewport().mapToGlobal(pos)
+        chosen = self._selected_rows()
+        if len(chosen) > 1 and row in chosen:
+            cups = sorted({hole for hole, error in (_parse_hole(self._safe_cell(line, 1)) for line in chosen) if not error})
+            menu = self.group_menu(chosen, cups)
+            menu.exec(point)
+            menu.deleteLater()
+            return
+        cup, geometry = _parse_hole(self._safe_cell(row, 1))[0], self._geometry()
+        if geometry is not None and cup in tray_cups(geometry) and self.rows_in(cup) == [row]:
+            self._show_cup_menu([cup], point)
+            return
+        menu = QtWidgets.QMenu(self)  # no usable cup, or a cup with two samples: act on this line only
+        menu.addAction("Delete", lambda: self.delete_row(row)).setEnabled(not self._host.busy())
         menu.addAction("Sample Info", lambda: self._show_sample_info(row))
-        menu.addSeparator()
-        menu.addAction("Insert Sample Above", lambda: self._add_sample_dialog(insert_at=row))
-        menu.addAction("Delete", lambda: self._table.removeRow(row))
-        menu.addAction("Delete without Gap", lambda: self._table.removeRow(row))
-        menu.addSeparator()
-        menu.addAction("Mark Pending", lambda: self._set_status(row, "Pending"))
-        menu.addAction('File settings…', lambda: self.edit_file_settings(row))
-        menu.addAction("Mark Done", lambda: self._set_status(row, "Done"))
-        menu.addAction("Mark Skipped", lambda: self._set_status(row, "Skipped"))
-        menu.addAction("Mark Error", lambda: self._set_status(row, "Error"))
-        if self._safe_cell(row, 5) == "Interrupted":
-            menu.addSeparator()
-            menu.addAction("Re-run interrupted sample", lambda: self.apply_recovery_to_row(row, "rerun"))
-            menu.addAction("Skip interrupted sample", lambda: self.apply_recovery_to_row(row, "skip"))
-            menu.addAction("Abort interrupted sample", lambda: self.apply_recovery_to_row(row, "abort"))
-        menu.addAction("Delete next 9 samples", lambda: self._delete_row_span(row, 10))
-        menu.exec(self._table.viewport().mapToGlobal(pos))
+        for action in self._add_row_actions(menu, row):
+            action.setEnabled(not self._host.busy())
+        menu.exec(point)
+        menu.deleteLater()
+
+    def _selected_rows(self) -> list[int]:
+        return sorted(index.row() for index in self._table.selectionModel().selectedRows())
+
+    def delete_row(self, row: int) -> bool:
+        return bool(self.delete_rows([row]))
 
     def _show_sample_info(self, row: int) -> None:
+        if not 0 <= row < self._table.rowCount():
+            return
         QtWidgets.QMessageBox.information(
             self,
             "Queue sample",
@@ -748,7 +1045,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
 
     def edit_file_settings(self, row: int) -> bool:
         """Apply orientation settings to every queued row of the selected file."""
-        if not 0 <= row < self._table.rowCount():
+        if self._busy() or not 0 <= row < self._table.rowCount():
             return False
         def identity(index):
             source = self._safe_cell(index, 6)
@@ -780,17 +1077,11 @@ class SampleQueuePanel(QtWidgets.QWidget):
         form.addRow(buttons)
         if dialog.exec() != QtWidgets.QDialog.Accepted:
             return False
+        self._remember("Changed the file settings")
         for index in range(self._table.rowCount()):
             if identity(index) == key:
                 self._set_file_settings(index, self._safe_cell(index, 6), orientation.currentText(), 'Yes' if both.isChecked() else 'No', str(averages.value()))
         return True
-
-    def _delete_row_span(self, start: int, count: int) -> None:
-        for _ in range(max(0, int(count))):
-            if start >= self._table.rowCount():
-                break
-            self._table.removeRow(start)
-        self._renumber_rows()
 
     def _on_run_queue(self) -> None:
         rows, errors = _read_queue_rows(self._table)
@@ -870,6 +1161,8 @@ class SampleQueuePanel(QtWidgets.QWidget):
             QtWidgets.QMessageBox.information(self, "Halt", "No active run to halt.")
 
     def _on_rerun_failed(self) -> None:
+        if self._busy():
+            return
         count = self.rerun_failed_samples()
         if count == 0:
             QtWidgets.QMessageBox.information(self, "Rerun Failed", "No failed samples to rerun.")
@@ -899,6 +1192,8 @@ class SampleQueuePanel(QtWidgets.QWidget):
                 hole, error = _parse_hole(self._safe_cell(row, 1))
                 matches = error is None and hole == command.hole and identity == command.file_id and self._safe_cell(row, 2) == command.sample_name
             if matches:
+                if self._undo:
+                    self.forget_edits()
                 self._set_status(row, status)
                 return True
         return False
@@ -1097,7 +1392,7 @@ class SampleQueuePanel(QtWidgets.QWidget):
     def _print_queue(self) -> bool:
         return print_widget_snapshot(
             self,
-            self._table,
+            self._list_views.currentWidget(),
             title="RAPID sample queue",
         )
 

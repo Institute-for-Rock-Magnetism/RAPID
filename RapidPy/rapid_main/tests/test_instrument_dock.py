@@ -97,6 +97,12 @@ class InstrumentDockTests(unittest.TestCase):
             panel.z_tile.click()
             self.assertIs(panel.panes["z"].parentWidget(), window.centralWidget())
             self.assertTrue(panel._record.isVisible() and panel.idle_watch.isVisible())
+            twin, button = panel.panes["twin"], window._measurement._twin_button
+            self.assertTrue(twin.isHidden())
+            button.click()
+            self.assertFalse(twin.isHidden())
+            twin.close_pane()
+            self.assertFalse(button.isChecked())
             panel.panes["xy"].close_pane()
             self.assertFalse(panel.xy_tile.isChecked())
             place = panel.panes["z"].geometry()

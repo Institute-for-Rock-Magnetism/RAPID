@@ -50,6 +50,16 @@ class TwinAppTests(unittest.TestCase):
         window._observe_idle_squid()
         self.assertIsNotNone(window._twin_reader.snapshot().squid.moment_emu)
 
+    def test_measuring_page_opens_at_start_and_cannot_stop_the_run(self):
+        window = self.window
+        window.navigate_to("queue")
+        with patch.object(window, "navigate_to", wraps=window.navigate_to) as opened:
+            window._show_measuring_page()
+            opened.assert_called_once_with("measure")
+        with (patch.object(window._measurement, "begin_queue_run", side_effect=RuntimeError("paint")),
+              self.assertLogs("rapid_main.app", "ERROR")):
+            window._show_measuring_page()
+
     def test_standalone_admission_binds_before_start_and_freezes_geometry(self):
         window = self.window
         read = window._twin_reader.snapshot
@@ -120,6 +130,37 @@ class TwinAppTests(unittest.TestCase):
         self.assertFalse(feed.emit("late", lambda stamp: WorkflowReading(stamp, phase="measuring"),
                                    kind=ValueKind.OBSERVED))
         self.assertIsNone(snapshot.squid)
+
+    def test_start_asks_once_then_homes_centers_and_measures(self):
+        window = self.window
+        window.config.motor_station.use_xy_table = True
+        station = SimpleNamespace(use_xy_table=True, nearest_empty=lambda _hole: 46)
+        title, text = window._native_start_question(station, [SimpleNamespace(hole=1, do_up=True)])
+        self.assertEqual(title, "Start changer")
+        for part in ("center the table and start measuring", "arrows up", "cup 46 is empty", "glass tube is empty"):
+            self.assertIn(part, text)
+        window._queue_native_session = object()
+        window._queue_command_worker = SimpleNamespace(ok=True, error="")
+        window._queue_worker_command = QueueCommand("NativeStartup")
+        original, backend = window._measurement_backend, Mock()
+        window._measurement_backend = backend
+        try:
+            with (patch.object(window, "_start_queue_command_worker") as start,
+                  patch.object(QtWidgets.QMessageBox, "question", side_effect=AssertionError("asked again"))):
+                window._queue_command_settled()
+                command, action = start.call_args.args[:2]
+                self.assertEqual(command.command_type, "NativeTrayReady")
+                action()
+                backend.record_queue_tray_confirmation.assert_called_once()
+                backend.park_queue_station.assert_not_called()
+                window._queue_command_worker = SimpleNamespace(ok=True, error="")
+                window._queue_worker_command = command
+                with patch.object(window, "_save_queue_state"), patch.object(window._queue_advance_timer, "start") as advance:
+                    window._queue_command_settled()
+                advance.assert_called_once_with(0)
+        finally:
+            window._queue_native_session = None
+            window._measurement_backend = original
 
     def test_native_queue_binds_epoch_before_startup_worker(self):
         window = self.window

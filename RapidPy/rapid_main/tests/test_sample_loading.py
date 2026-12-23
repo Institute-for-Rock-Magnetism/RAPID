@@ -55,6 +55,21 @@ class SamFilePageTests(unittest.TestCase):
             self.assertIn(text, self.page.info.text())
         self.assertEqual(self.page.form_settings(), IndexQueueDefaults("NRM", True, True, 1))
 
+    def test_a_sam_file_can_have_another_name_than_its_folder(self):
+        other = self.data / "Trip 2026" / "north.sam"
+        other.parent.mkdir()
+        other.write_text("CIT\nNorth\n44.97399 -93.23277   0.5\nN-1\n", encoding="ascii")
+        top = self.data / "loose.SAM"
+        top.write_text("L-1\n", encoding="ascii")
+        self.page.set_folder(self.data)
+        self.assertEqual(find_sample_codes(self.data), [self.first, self.second, top, other])
+        self.assertEqual(self.page.code_box.itemText(3), "north  (in Trip 2026)")
+        self.page.code_box.activated.emit(3)
+        for text in ("1 sample: N-1", "44.97399", "-93.23277", "0.5"):
+            self.assertIn(text, self.page.info.text())
+        self.page.set_folder(other.parent)
+        self.assertEqual(self.page.code_box.count(), 1, "the file's own folder can be chosen too")
+
     def test_add_to_registry_keeps_order_and_a_click_restores_the_settings(self):
         self.page.open_file(self.second)
         self.page.up.setChecked(False)
@@ -151,7 +166,7 @@ class SamFilePageTests(unittest.TestCase):
         self.page.set_folder(self.folder / "absent")
         self.assertIn("Couldn't open this folder", self.page.status.text())
         self.page.set_folder(self.data / "notes")
-        self.assertIn("No sample sets here", self.page.status.text())
+        self.assertIn("No .sam files here", self.page.status.text())
 
     def test_missing_registered_file_is_marked(self):
         self.page.add_button.click()
@@ -233,9 +248,9 @@ class ChangerPageTests(unittest.TestCase):
         self.queue.files.add_button.click()
         self.queue.show_page(1)
         self.queue._first_spin.setValue(96)
-        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+        with patch.object(self.queue, "_choose", return_value=-1) as choose:
             self.assertFalse(self.queue.add_to_list())
-        self.assertIn("does not fit", warning.call_args.args[2])
+        self.assertIn("3 samples won't fit", choose.call_args.args[1])
         self.assertEqual(self.queue.row_snapshot(), [])
 
     def test_clearing_the_registry_also_clears_the_list_after_asking(self):

@@ -16,7 +16,8 @@ class TransitionEntry:
 
 TRANSITION_ENTRIES: tuple[TransitionEntry, ...] = (
     TransitionEntry("frmMagnetometerControl / modFlow", "View system state and control flow", "Dashboard", "dashboard", "Software-ready; hardware acceptance pending"),
-    TransitionEntry("frmSampleIndexRegistry / frmChanger* / frmSampleSelect", "Load SAM files, fill the changer and start it", "Sample Queue", "queue", "Integrated; physical changer acceptance pending"),
+    TransitionEntry("frmSampleIndexRegistry / frmChanger* / frmSampleSelect", "File Registry, Changer List and Start changer", "Sample Queue", "queue", "Integrated; physical changer acceptance pending"),
+    TransitionEntry("frmSampleQueueMonitor", "Check the command queue and follow the run log", "View → Command Queue", "queue", "Integrated; physical changer acceptance pending"),
     TransitionEntry("frmProgram / frmRockmagRoutine", "Create, import, and save treatment sequences", "Sequence", "sequence", "Software-ready; treatment hardware acceptance pending"),
     TransitionEntry("frmMeasure / frmStats / frmPlots", "Run measurements and review live statistics/plots", "Live Measurement", "measure", "Code-complete core; physical acceptance pending"),
     TransitionEntry("frmSettings* / frmOptions / frmINIConverter", "Configure ports, paths, timing, and import VB6 INI", "Settings", "settings", "Integrated with backup/restore"),

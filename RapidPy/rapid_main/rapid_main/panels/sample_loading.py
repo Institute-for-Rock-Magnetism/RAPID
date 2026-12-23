@@ -39,6 +39,7 @@ class LoadingHost:
     busy: Callable[[], bool] = lambda: False
     place: Callable[..., int] | None = None
     message: Callable[[str], None] = lambda _text: None
+    log_folder: Callable[[], Path] | None = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ class SamFilePage(QtWidgets.QWidget):
     registry_changed = QtCore.Signal()
     continue_requested = QtCore.Signal()
     clear_requested = QtCore.Signal()
+    file_registered = QtCore.Signal(object)
 
     def __init__(self, host: LoadingHost, parent=None) -> None:
         super().__init__(parent)
@@ -131,7 +133,8 @@ class SamFilePage(QtWidgets.QWidget):
         self._registrations: SampleIndexRegistrations | None = None
         self._registered: dict[Path, IndexQueueDefaults] = {}
         self._memory: dict[Path, IndexQueueDefaults] = {}  # used when no operator settings are available
-        self._counts: dict[Path, tuple[int, int]] = {}
+        self._counts: dict[Path, tuple[int, tuple[str, ...]]] = {}
+        self.may_remove: Callable[[list[Path]], bool] = lambda _paths: True
         self._saved_steps: tuple[str, ...] | None = None
         self._columns = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, self)
         self._columns.setContentsMargins(0, 0, 0, 0)
@@ -312,13 +315,16 @@ class SamFilePage(QtWidgets.QWidget):
         self.table.setAccessibleName("SAM file registry")
         self.table.setHorizontalHeaderLabels(["Sample set", "Step", "Directions", "Blocks", "Samples", "File"])
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         style_table(self.table)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         header.setStretchLastSection(True)
         self.table.setMinimumHeight(150)
-        self.table.cellClicked.connect(lambda row, _column: self.reload_row(row))
+        self.table.cellClicked.connect(self._row_clicked)
+        delete = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Delete, self.table)
+        delete.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+        delete.activated.connect(self.remove_selected)
         self.table.itemSelectionChanged.connect(self._update_actions)
         column.addWidget(self.table, 1)
         actions = QtWidgets.QHBoxLayout()
@@ -326,7 +332,7 @@ class SamFilePage(QtWidgets.QWidget):
         self.remove_button.clicked.connect(self.remove_selected)
         self.clear_button = QtWidgets.QPushButton("Clear registry")
         self.clear_button.clicked.connect(self.clear_requested.emit)
-        self.next_button = QtWidgets.QPushButton("Next: fill the changer")
+        self.next_button = QtWidgets.QPushButton("Next: Changer List")
         self.next_button.setObjectName("accent")
         self.next_button.setMinimumHeight(36)
         self.next_button.clicked.connect(self.continue_requested.emit)
@@ -367,14 +373,19 @@ class SamFilePage(QtWidgets.QWidget):
             self._say(f"Couldn't open this folder: {exc.strerror or exc}", "error")
             return
         for path in codes:
-            self.code_box.addItem(path.stem, str(path))
+            self._list_code(path)
         if not codes:
-            self._say("No sample sets here. RAPID looks for folders like BH12 that hold BH12.sam. "
-                      "Use Find file for anything else.", "warning")
+            self._say("No .sam files here or in the folders directly below. "
+                      "Use Find file to open one from anywhere else.", "warning")
             return
         if self._host.settings is not None:
             self._host.settings.setValue(_LAST_FOLDER, text)
         self.open_file(codes[0])
+
+    def _list_code(self, path: Path) -> None:
+        """Name the folder too when it differs from the file's name."""
+        same = path.stem.casefold() == path.parent.name.casefold()
+        self.code_box.addItem(path.stem if same else f"{path.stem}  (in {path.parent.name or path.parent})", str(path))
 
     def _folder_typed(self) -> None:
         if self.folder_edit.text().strip() != self.folder_edit.toolTip():
@@ -404,7 +415,7 @@ class SamFilePage(QtWidgets.QWidget):
         index = next((row for row in range(self.code_box.count())
                       if Path(self.code_box.itemData(row)).resolve() == path), -1)
         if index < 0:
-            self.code_box.addItem(path.stem, str(path))
+            self._list_code(path)
             index = self.code_box.count() - 1
         self.code_box.setCurrentIndex(index)
         self._show_file(path, registrations, site)
@@ -602,7 +613,7 @@ class SamFilePage(QtWidgets.QWidget):
 
     # Registry actions ----------------------------------------------------------------
     def add_to_registry(self) -> bool:
-        if self._file is None:
+        if self._file is None or self._locked():
             return False
         try:
             defaults = self.form_settings()
@@ -617,7 +628,15 @@ class SamFilePage(QtWidgets.QWidget):
             self._saved_steps = self._steps()  # later Sequence edits must not change this file by themselves
         self.refresh_registry(select=self._file)
         self._update_summary()
+        self.file_registered.emit(self._file)
         return True
+
+    def _locked(self) -> bool:
+        """VB6 also refused registry changes while the changer was running."""
+        if self._host.busy():
+            self._say("Wait for the run to finish before changing the registry.", "warning")
+            return True
+        return False
 
     def refresh_registry(self, *, select: Path | None = None) -> None:
         if self._host.settings is None:
@@ -649,16 +668,21 @@ class SamFilePage(QtWidgets.QWidget):
         self._update_actions()
         self.registry_changed.emit()
 
-    def sample_count(self, path: Path) -> int | None:
-        """Number of samples in a registered file, read again only when the file changes."""
+    def sample_names(self, path: Path) -> tuple[str, ...] | None:
+        """The samples in a registered file, read again only when the file changes."""
         try:
             stamp = path.stat().st_mtime_ns
             known = self._counts.get(path)
             if known is None or known[0] != stamp:
-                known = self._counts[path] = (stamp, len(read_checked_sample_index(path).entries))
+                entries = read_checked_sample_index(path).entries
+                known = self._counts[path] = (stamp, tuple(entry.specimen_name for entry in entries))
             return known[1]
         except (OSError, RuntimeError, ValueError, CsvError):
             return None
+
+    def sample_count(self, path: Path) -> int | None:
+        names = self.sample_names(path)
+        return None if names is None else len(names)
 
     def registered(self) -> dict[Path, IndexQueueDefaults]:
         return dict(self._registered)
@@ -670,6 +694,10 @@ class SamFilePage(QtWidgets.QWidget):
         item = self.table.item(row, 0)
         return None if item is None else Path(item.data(QtCore.Qt.ItemDataRole.UserRole))
 
+    def _row_clicked(self, row: int, _column: int) -> None:
+        if len(self.table.selectionModel().selectedRows()) == 1:  # don't break up a wider selection
+            self.reload_row(row)
+
     def reload_row(self, row: int) -> None:
         """Show a registered file's settings in the form, as clicking it did in VB6."""
         path = self._path_at(row)
@@ -678,14 +706,15 @@ class SamFilePage(QtWidgets.QWidget):
 
     def remove_selected(self) -> None:
         rows = self.table.selectionModel().selectedRows()
-        path = self._path_at(rows[0].row()) if rows else None
-        if path is None:
+        paths = [path for path in (self._path_at(index.row()) for index in rows) if path is not None]
+        if not paths or self._locked() or not self.may_remove(paths):
             return
         try:
-            if self._host.settings is None:
-                self._memory.pop(path, None)
-            else:
-                remove_registered_index(self._host.settings, path)
+            for path in paths:
+                if self._host.settings is None:
+                    self._memory.pop(path, None)
+                else:
+                    remove_registered_index(self._host.settings, path)
         except OSError as exc:
             self._say(str(exc), "error")
             return
@@ -701,4 +730,5 @@ class SamFilePage(QtWidgets.QWidget):
             self._say(str(exc), "error")
             return
         self.refresh_registry()
+        self._apply(IndexQueueDefaults("NRM", True, True, 1))  # VB6 put the form back to its defaults
         self._update_summary()

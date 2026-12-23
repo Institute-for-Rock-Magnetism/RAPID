@@ -26,7 +26,7 @@ EXPECTED_TABS = {
     "dac_adc": ("Direct DAC / ADC",
                 ["_combo_drive_mode", "_spin_drive_limit", "_spin_dac_direct", "_spin_dac_v",
                  "_btn_write_dac", "_spin_adc_direct", "_btn_read_adc"]),
-    "sine": ("Sine Loopback Test",
+    "sine": ("Loopback Test",
              ["_spin_freq", "_spin_amp", "_spin_dur", "_spin_iorate", "_spin_dac_sig", "_spin_adc_sig",
               "_btn_run_sig", "_lbl_sig_status"]),
     "device_scan": ("Device # Diagnostics", ["_btn_diag_scan", "_btn_diag_apply", "_tbl_diag"]),

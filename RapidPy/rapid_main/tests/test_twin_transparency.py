@@ -190,7 +190,7 @@ def af_run(feed, *, fails=False):
     controller = fixture.controller()
     controller.board = AdwinBoardConfig.for_station()
     journal = Mock()
-    controller.get_data_long = Mock(side_effect=lambda number, start, count: [32768] * count)
+    controller.get_data_long = Mock(side_effect=lambda number, start, count: [32768 + 3277, *[32768] * (count - 1)])
     for name in ("boot_board", "set_af_relays", "clear_all_processes", "load_process", "set_fpar",
                  "set_par", "get_par", "get_data_long"):
         journal.attach_mock(getattr(controller, name), name)

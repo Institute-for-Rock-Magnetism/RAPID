@@ -268,7 +268,7 @@ class StartupOrderTests(unittest.TestCase):
         values = dict(
             config=SimpleNamespace(general=SimpleNamespace(nocomm=False)), _shutdown_cleanup_requested=False,
             _startup_safety_running=False, _dc_motor_backend=backend,
-            _pending_hardware_status=lambda: SimpleNamespace(kind='none'),
+            _pending_hardware_status=lambda: SimpleNamespace(kind='none'), _run_to_shut_down=lambda: None,
             _calibration_admission_reason=lambda: '', set_status=lambda text: self.calls.append(('status', text)),
             log_event=lambda text: None, notify=lambda *args: self.calls.append(('mail', args[0])),
             _run_owned_dialog=lambda resource, owner, factory: self.calls.append((resource, owner)))

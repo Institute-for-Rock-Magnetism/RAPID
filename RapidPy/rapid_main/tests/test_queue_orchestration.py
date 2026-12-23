@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import json
+from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 from unittest.mock import patch
@@ -86,6 +87,9 @@ class _MeasurementStub:
         self.started_samples: list[tuple[str, bool]] = []
         self._run_finished: list[tuple[bool, str]] = []
         self._last_error = False
+
+    def begin_queue_run(self) -> None:
+        return
 
     def start_measurement_for_sample(self, sample: str, *, queue_run: bool = False) -> bool:
         self.started_samples.append((sample, queue_run))
@@ -561,53 +565,34 @@ class QueueOrchestrationTest(unittest.TestCase):
         self.assertEqual(restored._queue_pos, 0)
         self.assertEqual(restored._queue_resume_pos, 0)
 
-    def test_restore_queue_state_recovers_running_rows_and_flags_resume(self) -> None:
+    def test_new_session_starts_with_no_files_and_no_changer_list(self) -> None:
+        from tempfile import TemporaryDirectory
+        from rapid_main.sample_index_registry import (IndexQueueDefaults, read_registered_indexes,
+                                                      save_registered_index)
+
         settings = QtCore.QSettings("RAPID", "RapidPy-rapid_main")
-        interrupted_rows = [
-            {
-                "position": "1",
-                "sample_name": "HBK-INT-1",
-                "sample_set": "set-A",
-                "treatment": "NRM",
-                "status": "Running",
-            },
-            {
-                "position": "2",
-                "sample_name": "HBK-INT-2",
-                "sample_set": "set-B",
-                "treatment": "AF50",
-                "status": "Done",
-            },
-            {
-                "position": "3",
-                "sample_name": "HBK-INT-3",
-                "sample_set": "set-C",
-                "treatment": "SUSC",
-                "status": "Running",
-            },
-        ]
-        settings.setValue(_QSETTINGS_QUEUE_ROWS, json.dumps(interrupted_rows))
+        settings.setValue(_QSETTINGS_QUEUE_ROWS, json.dumps([{
+            "position": "1", "sample_name": "OLD-1", "sample_set": "old", "treatment": "NRM", "status": "Running"}]))
         settings.setValue(_QSETTINGS_QUEUE_PROGRESS, 3)
         settings.setValue(_QSETTINGS_QUEUE_RESUME_POS, 3)
-        settings.setValue(_QSETTINGS_QUEUE_ACTIVE, False)
+        settings.setValue(_QSETTINGS_QUEUE_ACTIVE, True)
+        with TemporaryDirectory() as folder:
+            index = Path(folder) / "old.sam"
+            index.write_text("CIT\n", encoding="ascii")
+            save_registered_index(settings, index, IndexQueueDefaults())
+            settings.sync()
+            self.assertTrue(read_registered_indexes(settings)[0])
 
-        captured: list[str] = []
-        with patch.object(MainWindow, "set_status", lambda self, text: captured.append(text)):
-            restored = MainWindow()
+            captured: list[str] = []
+            with patch.object(MainWindow, "set_status", lambda self, text: captured.append(text)):
+                window = MainWindow()
 
-        rows = restored._sample_queue.row_snapshot()
-        statuses = {row["sample_name"]: row["status"] for row in rows}
-
-        self.assertEqual(statuses.get("HBK-INT-1"), "Interrupted")
-        self.assertEqual(statuses.get("HBK-INT-2"), "Done")
-        self.assertEqual(statuses.get("HBK-INT-3"), "Interrupted")
-        self.assertEqual(restored._queue_pos, 3)
-        self.assertEqual(restored._queue_resume_pos, 3)
-        self.assertEqual(
-            restored._sample_queue.interrupted_sample_names(),
-            ["HBK-INT-1", "HBK-INT-3"],
-        )
-        self.assertTrue(any("Choose Re-run, Skip, or Abort" in msg for msg in captured))
+            self.assertEqual(window._sample_queue.row_snapshot(), [])
+            self.assertEqual(window._sample_queue._files.registered(), {})
+            self.assertEqual(read_registered_indexes(settings)[0], {})
+            self.assertTrue(index.exists())
+        self.assertEqual((window._queue_pos, window._queue_resume_pos), (0, 0))
+        self.assertTrue(any("load the files again" in text for text in captured))
 
 
 if __name__ == "__main__":

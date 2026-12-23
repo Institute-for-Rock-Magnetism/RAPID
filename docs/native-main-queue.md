@@ -6,14 +6,17 @@ changer, AF/field, vacuum, SQUID and susceptibility resources for the whole run.
 The ownership manager reserves the group atomically; conflicts leave existing
 ownership intact, and releasing a group twice cannot consume another reservation.
 
-The named operator confirms an empty control rod before preparation. The durable
+The named operator confirms, before preparation, an empty control rod. On an XY
+table the same question covers the loaded tray, the empty cup and clear hands. The durable
 parent queue then captures commands, samples, table options and explicit per-file
-initial orientations. Startup runs in the original queue command worker. After
-verified startup, a bounded negative-edge XY sweep parks the empty, clear rod's
-table at the VB6 loading corner, without zeroing the XY reference or rotating the
-rod. The operator confirms loading and clearing their hands. Fresh field cutoff,
-four-axis stop/clearance, both negative limit edges and valve OFF evidence precede
-publication of the operator confirmation.
+initial orientations. Startup runs in the original queue command worker.
+
+On an XY table the first command follows verified homing directly, as in VB6. The
+tray confirmation is published against the verified homing record (both positive
+limit edges, valve OFF) with fresh field cutoff and four-axis stop/clearance. The
+table doesn't visit the loading corner and nothing more is asked. This order has been
+tested on simulated hardware only. A chain changer still parks at its origin, and the
+operator confirms loading there.
 
 InitUp remains the VB6 preprocessing marker and issues no motor command. Holder
 resolves the calibrated empty hole, records a distinct zero-height blank pose,

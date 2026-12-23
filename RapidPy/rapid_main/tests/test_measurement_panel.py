@@ -6,9 +6,10 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from rapid_main.data_model import MeasurementStep, SpecimenMeta
 from rapid_main.io.specimen_writer import write_header
@@ -375,9 +376,9 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         step = MeasurementStep('NRM', gdec=150., ginc=10., sdec=175., sinc=20., moment=2.,
             error_angle=0., crdec=30., crinc=0., sdx=2., sdy=0., sdz=0., core_orientation_available=True)
         panel._on_step_complete(StepResult(step, 0., 0, 1))
-        self.assertEqual(panel._calc_dec.text(), '30.0')
+        self.assertEqual(panel._avg_dec.text(), '30.0 deg')
         panel._coord_geo.click()
-        self.assertEqual((panel._calc_dec.text(), panel._avg_inc.text()), ('150.0', '10.0 deg'))
+        self.assertEqual((panel._avg_dec.text(), panel._avg_inc.text()), ('150.0 deg', '10.0 deg'))
         self.assertEqual(list(panel._plot_traces['dec']), [150.])
         panel._coord_bed.click()
         self.assertEqual(list(panel._plot_traces['inc']), [20.])
@@ -399,6 +400,201 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         self.assertFalse(panel._coord_geo.isEnabled())
         self.assertFalse(panel._coord_bed.isEnabled())
 
+    def _live_panel(self, context):
+        from rapid_main.instrument_monitor import InstrumentMonitor
+        panel, monitor = self._panel(), InstrumentMonitor()
+        self.addCleanup(panel.deleteLater)
+        panel.attach_live(monitor, lambda: context)
+        return panel, monitor
+
+    @staticmethod
+    def _read(monitor, role, vector, range_factor=1e-5):
+        monitor.observation(SimpleNamespace(
+            role=role, completed_iso='', calibrated_vector=vector,
+            axes=tuple(SimpleNamespace(dvm=0.) for _ in range(3))), range_factor)
+
+    def test_live_block_fills_in_reading_by_reading_like_vb6(self):
+        from rapid_main.live_block import ROLES
+        from rapid_main.magnetometer import BracketedMeasurementBlock, reduce_bracketed_measurement
+        context = dict(name='S1', holder=False, up=True, cup=3, cycles=2, height_cm=2.5)
+        panel, monitor = self._live_panel(context)
+        vectors = ((.001, 0., .002), (1., 2., 3.), (-2., 1., 3.01), (-1., -2., 3.), (2., -1., 2.99), (.003, .001, .002))
+        table = panel._block_table
+        self._read(monitor, ROLES[0], vectors[0])
+        panel._live.poll()
+        self.assertEqual(table.cells[0][0].text(), '1.000e-08')
+        self.assertEqual((table.cells[1][0].text(), table._active, panel._avg_moment.text()), ('', 1, '—'))
+        self.assertEqual((panel._meas_cup.text(), panel._meas_block.text(), panel._meas_height.text()),
+                         ('3', '1 / 2', '2.5 cm'))
+        self._read(monitor, ROLES[1], vectors[1])
+        panel._live.poll()
+        self.assertNotEqual(table.cells[1][3].text(), '')
+        self.assertNotEqual(panel._avg_moment.text(), '—')
+        self.assertEqual(panel._sig_drift.text(), '—')  # needs the second zero
+        for role, vector in zip(ROLES[2:], vectors[2:]):  # a slow page still gets every reading
+            self._read(monitor, role, vector)
+        panel._live.poll()
+        saved = reduce_bracketed_measurement(BracketedMeasurementBlock(
+            vectors[0], vectors[1:5], vectors[5], range_factor=1e-5))
+        self.assertEqual(panel._squid_x.text(), f'{saved.moment_emu[0]:.3e}')
+        self.assertEqual(panel._sig_drift.text(), f'{saved.sig_drift:.2f}')
+        self.assertEqual(panel._avg_csd.text(), f'{saved.fischer_sd_deg:.2f} deg')
+        self.assertEqual(panel._tiles['_sig_drift'].property('quality'), 'good')
+        self.assertEqual(table._active, -1)
+        self._read(monitor, ROLES[0], vectors[0])
+        panel._live.poll()
+        self.assertEqual((panel._meas_block.text(), table.cells[1][0].text()), ('2 / 2', ''))
+
+    def test_live_holder_fills_the_holder_card(self):
+        from rapid_main.live_block import ROLES
+        panel, monitor = self._live_panel(dict(name='Holder', holder=True, up=True, cup='Empty hole', cycles=1))
+        for role in ROLES:
+            self._read(monitor, role, (0., 0., 0. if 'zero' in role else .5))
+        panel._live.poll()
+        self.assertIn('Z 5.000e-06', panel._holder_card.axes.text())
+        self.assertEqual((panel._meas_sample.text(), panel._result_title.text()), ('Holder', 'HOLDER RESULT'))
+
+    def test_holder_message_says_which_background_the_samples_use(self):
+        from rapid_main.panels.live_measurement import holder_message
+        def fit(moment, decision, drift=5.9e-8, sigma=1e-8, model="moment"):
+            return SimpleNamespace(holder_model=model, decision=decision, magnitude_emu=moment, drift_factor=1.,
+                                   drift_scale=drift, sigma_factor=3., uncertainty=sigma)
+
+        title, detail = holder_message(fit(2e-8, "ignored"), 1)
+        self.assertIn("too weak to subtract", title)
+        self.assertIn("2.0e-08 emu is within the drift (5.9e-08)", detail)
+        self.assertIn("only the average of their two zeros", detail)
+        self.assertIn("First try repeated", detail)
+        self.assertIn("its scatter (3.0e-07)", holder_message(fit(1e-7, "ignored", sigma=1e-7))[1])
+        title, detail = holder_message(fit(4e-7, "subtracted"))
+        self.assertEqual(title, "Holder accepted and subtracted.")
+        self.assertNotIn("repeated", detail)
+
+        panel = self._panel()
+        self.addCleanup(panel.deleteLater)
+        self.assertTrue(panel._holder_notice.isHidden())
+        panel.announce_holder(SimpleNamespace(correction=SimpleNamespace(fit=fit(2e-8, "ignored")), recovery_attempts=0))
+        self.assertFalse(panel._holder_notice.isHidden())
+        panel.begin_queue_run()
+        self.assertTrue(panel._holder_notice.isHidden())
+
+    def test_saved_steps_join_the_plots_and_changes_use_moment_not_moment_per_volume(self):
+        from rapid_main.data_model import SpecimenMeta
+        from rapid_main.step_history import angle_between
+        from rapidpy_common.io.specimen_writer import append_step, write_header
+        def step(label, moment, dec, inc, second):
+            return MeasurementStep(label, dec, inc, dec, inc, moment, 1., dec, inc, moment, 0., 0., "YZ",
+                                   datetime(2026, 12, 22, 12, 0, second), intensity_emu_per_cm3=moment / 11.)
+
+        panel = self._panel()
+        self.addCleanup(panel.deleteLater)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "S1"
+            write_header(path, SpecimenMeta("S1", volume=11.))
+            append_step(path, step("NRM", 1.1e-4, 0., 0., 1))
+            append_step(path, step("AF100", 8.8e-5, 10., 0., 2))
+            before = path.read_bytes()
+            panel._load_step_history(Path(folder), "S1")
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(panel._changes.cells[0][0].text(), "—")
+            self.assertEqual((len(panel._zijderveld.vectors), panel._zijderveld.saved), (2, 2))
+            panel._on_step_complete(StepResult(step("AF200", 4.4e-5, 0., 0., 3), 0., 0, 1))
+        cells = [[cell.text() for cell in row] for row in panel._changes.cells]
+        self.assertEqual(cells, [["-50.0 %", "10.0°", "10.0°"], ["-60.0 %", "0.0°", "20.0°"]])
+        self.assertIn("NRM", panel._changes.names[1].text())
+        self.assertEqual((len(panel._zijderveld.vectors), len(panel._net.path), panel._net.earlier), (3, 2, []))
+        if hasattr(panel, "_plot_graph"):
+            self.assertEqual(len(panel._plot_curves["moment"].getData()[0]), 3)
+
+        # Pointing at a step names it and rings it on every plot.
+        for plot in (panel._net, panel._zijderveld):
+            plot.resize(300, 300)
+            plot.grab()
+            where = next(mark for mark, place in plot._marks if place == 1)
+            self.assertEqual(plot.step_at(where), 1)
+            self.assertIn("AF100\nMoment 8.800e-05 emu", plot.texts[1])
+            self.assertEqual(plot.step_at(QtCore.QPointF(-90., -90.)), -1)
+        panel._net.pointed.emit(1)
+        self.assertEqual((panel._net.lit, panel._zijderveld.lit), (1, 1))
+
+        # Continuing a run whose first step is already in the file must not count it twice.
+        panel._completed_steps.clear()
+        panel._load_saved_steps([step("AF100", 8.8e-5, 10., 0., 2)])
+        self.assertEqual([item.demag_label for item in panel._sample_steps()], ["NRM", "AF100"])
+
+        # The next sample starts with its own history; this one turns gray.
+        panel._clear_measurement_plot()
+        self.assertEqual((panel._sample_steps(), len(panel._other_steps())), ([], 1))
+        panel._load_step_history(None, "S2")
+        self.assertAlmostEqual(angle_between(step("a", 1., 350., 0., 1), step("b", 1., 10., 0., 2)), 20.)
+
+    def test_coordinate_choice_turns_both_plots_even_while_a_sample_is_read(self):
+        from rapid_main.data_model import SpecimenMeta
+        from rapid_main.live_block import ROLES
+        from rapid_main.specimen_orientation import specimen_directions
+        panel, monitor = self._live_panel(dict(name="S1", holder=False, up=True, cup=1, cycles=1))
+        panel._meta = SpecimenMeta("S1", core_plate_strike=40., core_plate_dip=30., bedding_strike=10., bedding_dip=20.)
+        old = MeasurementStep("NRM", 100., 10., 120., 20., 1e-5, 1., 80., 30., 0., 0., 0., "YZ", datetime.now())
+        panel._saved_steps = [old]
+        for role, vector in zip(ROLES, ((0., 0., 0.), (1., 2., 3.), (-2., 1., 3.), (-1., -2., 3.), (2., -1., 3.))):
+            self._read(monitor, role, vector)
+        panel._live.poll()
+        found = specimen_directions(panel._live.block.mean(), panel._meta)
+        for choice, live, saved in ((panel._coord_geo, found.geographic, (100., 10.)),
+                                    (panel._coord_bed, found.structural, (120., 20.)),
+                                    (panel._coord_core, found.core, (80., 30.))):
+            before = list(panel._zijderveld.vectors)
+            choice.setChecked(True)
+            self.assertAlmostEqual(panel._net.current[0], live.dec)
+            self.assertAlmostEqual(panel._net.current[1], live.inc)
+            self.assertEqual(panel._net.path, [saved])
+            self.assertNotEqual(panel._zijderveld.vectors, before)
+            for key in ("live_equal_area", "live_zijderveld"):
+                self.assertTrue(panel._panels.title(key).text().endswith(choice.text().upper()))
+
+    def test_panel_arrangement_is_remembered_and_can_be_reset(self):
+        from rapid_main.panels.live_panels import DEFAULT, SETTINGS_KEY
+        with tempfile.TemporaryDirectory() as folder:
+            settings = QtCore.QSettings(str(Path(folder) / "layout.ini"), QtCore.QSettings.Format.IniFormat)
+            first, second, third = self._panel(), self._panel(), self._panel()
+            for panel in (first, second, third):
+                self.addCleanup(panel.deleteLater)
+            first.use_settings(settings)
+            first._panels.save()
+            self.assertIsNone(settings.value(SETTINGS_KEY))  # the default isn't pinned
+            first._panels.dock("live_moment", "live_holder", "right")
+            first._panels.save()
+            second.use_settings(settings)
+            self.assertEqual(second._panels.tree().to_dict(), first._panels.tree().to_dict())
+            self.assertNotEqual(second._panels.tree().to_dict(), DEFAULT)
+            second.reset_panels()
+            self.assertEqual(second._panels.tree().to_dict(), DEFAULT)
+            self.assertIsNone(settings.value(SETTINGS_KEY))
+            settings.setValue(SETTINGS_KEY, "{damaged")
+            third.use_settings(settings)
+            self.assertEqual(third._panels.tree().to_dict(), DEFAULT)
+
+    def test_panels_leave_the_main_workspaces_drags_alone(self):
+        from rapidpy_common.tiling import TILE_MIME
+        panel = self._panel()
+        self.addCleanup(panel.deleteLater)
+        for key, taken in ((b"live_moment", True), (b"dashboard", False)):
+            data = QtCore.QMimeData()
+            data.setData(TILE_MIME, key)
+            event = QtGui.QDragEnterEvent(QtCore.QPoint(5, 5), QtCore.Qt.DropAction.MoveAction, data,
+                                          QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+            panel._panels.dragEnterEvent(event)
+            self.assertEqual(event.isAccepted(), taken)
+
+    def test_live_baseline_jump_is_explained(self):
+        from rapid_main.live_block import ROLES
+        panel, monitor = self._live_panel(dict(name='S1'))
+        for index, role in enumerate(ROLES):
+            self._read(monitor, role, (float(index == 5) * 50, 0., 1.))
+        panel._live.poll()
+        self.assertIn('baseline jumped', panel._block_note.text())
+        self.assertFalse(panel._block_note.isHidden())
+
     def test_collection_quality_overrides_last_block_and_resets_for_tuple_steps(self):
         from rapid_main.block_statistics import block_collection_statistics
         from rapid_main.magnetometer import BracketedMeasurementBlock
@@ -411,9 +607,9 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         panel._on_step_complete(StepResult(step, 0., 0, 1, collection_stats=collection))
         self.assertEqual(panel._avg_csd.text(), f'{collection.fischer_sd_deg:.2f} deg')
         self.assertIn('8 positions', panel._avg_csd.toolTip())
-        self.assertEqual(panel._sig_holder.text(), f'{collection.sig_holder:.2f}')
+        self.assertEqual(panel._sig_holder.text(), f'{collection.sig_holder:.1e}')
         self.assertEqual(panel._sig_induced.text(), f'{collection.sig_induced:.2f}')
-        self.assertEqual(panel._sig_drift.text(), f'{collection.sig_drift:.2f}')
+        self.assertEqual(panel._sig_drift.text(), f'{collection.sig_drift:.1e}')  # no drift at all
         panel._on_step_complete(StepResult(step, 0., 0, 1))
         self.assertEqual(panel._sig_holder.text(), 'N/A')
         self.assertEqual(panel._sig_induced.text(), 'N/A')

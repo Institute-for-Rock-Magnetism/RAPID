@@ -9,25 +9,6 @@ from .io.specimen_reader import read_specimen
 from .specimen_paths import contained_path, specimen_run_directory
 
 
-def place_registry(registrations, geometry, first_slot, *, ascending, occupied=()):
-    if not geometry.slot_min <= first_slot <= geometry.slot_max:
-        raise ValueError("The starting slot is outside the accepted tray.")
-    step = 1 if ascending else -1
-    limit = geometry.slot_max + 1 if ascending else geometry.slot_min - 1
-    slots = list(range(first_slot, limit, step))
-    if not geometry.use_xy_table:
-        wrap = geometry.slot_min if ascending else geometry.slot_max
-        slots.extend(range(wrap, first_slot, step))
-    available = [slot for slot in slots if not geometry.is_empty(slot)]
-    entries = registrations.entries
-    if len(available) < len(entries):
-        raise ValueError("The registry does not fit within the available tray positions.")
-    targets = available[:len(entries)]
-    if set(targets).intersection(occupied):
-        raise ValueError("The placement would overwrite an assigned slot.")
-    return tuple(zip(targets, entries))
-
-
 def shift_assignments(samples, geometry, first_slot, last_slot, offset):
     ordered = [slot for slot in range(geometry.slot_min, geometry.slot_max + 1) if not geometry.is_empty(slot)]
     positions = {slot: index for index, slot in enumerate(ordered)}

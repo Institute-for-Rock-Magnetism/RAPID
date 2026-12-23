@@ -531,6 +531,7 @@ class RelayWizardTests(unittest.TestCase):
         self.click("Select Transverse AF")
         self.assertEqual(self.fake.word, 5)
         self.click("Yes")
+        self.click("Yes, all disconnected")
         self.assertFalse(relay_wiring_path().exists())
         self.click("Test IRM bit 3")
         self.assertEqual(self.fake.word, 8)
@@ -555,7 +556,7 @@ class RelayWizardTests(unittest.TestCase):
 
         with (patch("rapid_main.diagnostic_services.run_observed", side_effect=fire),
               patch.object(adapter, "validate_ramp_guard"), patch.object(adapter, "cooling", side_effect=nullcontext)):
-            self.assertEqual(adapter._run_protected_ramp(SimpleNamespace(active_coil="axial")), 19)
+            self.assertEqual(adapter._run_protected_ramp(SimpleNamespace(active_coil="axial", ramp_mode=3)), 19)
         self.assertIsNot(main.controller.board, board)
         self.assertIn(call(19, 1), main.dll.Set_Digout.call_args_list)
         main.dll.ADB_Start.assert_called_once()
@@ -571,6 +572,9 @@ class RelayWizardTests(unittest.TestCase):
             self.click(f"Select {coil} AF")
             self.assertEqual(self.fake.word, expected)
             self.click("Yes")
+        self.assertEqual(self.fake.word, 6)
+        self.assertFalse(relay_wiring_path().exists())
+        self.click("Yes, all disconnected")
         for bit in range(3, 6):
             self.assertEqual(self.fake.word, 6)
             self.click(f"Test unused bit {bit}")
@@ -584,6 +588,24 @@ class RelayWizardTests(unittest.TestCase):
         self.assertTrue(saved.confirmed)
         self.assertEqual(saved.active_low, (1, 2))
         self.assertEqual(saved.roles[1:3], ("transverse", "axial"))
+
+    def test_coils_still_connected_when_off_are_not_saved(self):
+        # Both coil selections look right with this wiring. Only "off" is wrong.
+        self.start("Confirm current wiring")
+        for coil in ("Axial", "Transverse"):
+            self.click(f"Select {coil} AF")
+            self.click("Yes")
+        self.assertEqual(self.fake.word, 0)
+        self.click("No, something is still connected")
+        self.assertIn("connect when their signal is LOW", self.dialog._error.text())
+        self.assertTrue(self.dialog.outputs_verified_off)
+        self.assertFalse(relay_wiring_path().exists())
+        for bit, role in [(1, "transverse"), (2, "axial")]:
+            combo = self.dialog._table.cellWidget(bit, 1)
+            combo.setCurrentIndex(combo.findData(role))
+            self.dialog._table.cellWidget(bit, 2).setCurrentIndex(1)
+        self.start("Confirm current wiring")
+        self.assertEqual(self.fake.word, 6)
 
     def test_proposed_low_bits_reject_stuck_zero_and_keep_setup_pending(self):
         for bit in (1, 2):
@@ -622,6 +644,7 @@ class RelayWizardTests(unittest.TestCase):
         self.click("Yes")
         self.click("Select Transverse AF")
         self.click("Yes")
+        self.click("Yes, all disconnected")
         self.click("Test IRM bit 3")
         self.assertEqual(self.fake.word, 8)
         self.assertTrue(any("Did ONLY the IRM relay switch (no AF coil relay)?" in label.text()
@@ -640,6 +663,7 @@ class RelayWizardTests(unittest.TestCase):
         self.click("Yes")
         self.click("Select Transverse AF")
         self.click("Yes")
+        self.click("Yes, all disconnected")
         self.click("Test unused bit 3")
         self.assertEqual(self.fake.word, 8)
         self.click("Yes")

@@ -28,6 +28,7 @@ from functools import wraps
 from dataclasses import dataclass, asdict
 from typing import Mapping, Protocol, runtime_checkable
 
+from rapidpy_common.af_drive_cap import cap_guard, shortfall
 from rapidpy_common.af_history import coil_calibration, run_observed
 from rapidpy_common.af_readback_guard import AfCommissioningGuard, AfCommissioningSession, accepted_guard, simulate_guarded_peak
 from rapidpy_common.relay_wiring import load_relay_wiring, require_confirmed_wiring
@@ -1169,6 +1170,9 @@ class AfDemagBackendAdapter(_BaseBackend, AfDemagBackend):
                 warning=self._report_history_warning, guard=guard,
                 capture_waveform=history_operation != "clean_coils", **options,
             )
+        problem = shortfall(request, result, guard)
+        if problem:
+            raise HardwareError(problem)
         times = getattr(self._controller, "last_ramp_times", None)
         if isinstance(times, tuple) and len(times) == 2:
             from .legacy_reports import af_ramp_xml
@@ -1181,7 +1185,9 @@ class AfDemagBackendAdapter(_BaseBackend, AfDemagBackend):
 
     def validate_ramp_guard(self, request, confirm=None):
         guard = self.admit_ramp_guard(request.active_coil, request.sine_freq_hz, confirm)
-        guard.register_limits(request, getattr(self._cfg, f"{request.active_coil}_ramp_max_v"))
+        limit_v = getattr(self._cfg, f"{request.active_coil}_ramp_max_v")
+        guard = cap_guard(guard, request, limit_v)
+        guard.register_limits(request, limit_v)
         return guard
 
     def admit_ramp_guard(self, coil, frequency_hz, confirm=None):

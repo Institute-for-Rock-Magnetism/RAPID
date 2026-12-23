@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from rapidpy_common.hardware import HardwareError
 from rapidpy_common import af_history
 from rapidpy_common.adwin_af import (
     AdwinAFController, AdwinBoardConfig, AdwinCoilLimits, AdwinDenseCaptureRequest, AdwinRampCancelled, AdwinRampRequest,
@@ -311,6 +312,15 @@ class AfReadbackGuardTests(unittest.TestCase):
               patch("rapidpy_common.adwin_af.time.monotonic", side_effect=lambda: board.now),
               patch.object(af_history, "_WRITER", writer),
               patch.dict(os.environ, {"RAPID_AF_HISTORY_DISABLED": "1"})):
+            # A dead monitor must fail the treatment, with the drive capped at 1.5 times its starting value.
+            with self.assertRaisesRegex(HardwareError, "full field was not applied"):
+                adapter._run_protected_ramp(self.request)
+            self.assertAlmostEqual(board.fpars[36], min(.8, 1.5 * self.request.ramp_peak_voltage))
+            board = RampFake(1.)
+            board.controller._dac_values, board.controller._dac_revisions = {}, {}
+            adapter._controller = board.controller
+            board.controller.get_data_long = lambda number, first, count: [
+                32768 + round(.5 * 3276.8), *board.get_data(number, first, count)[1:]]
             adapter._run_protected_ramp(self.request)
         self.assertEqual(writer.submit.call_args.args[0].metadata["guard_mode"], "commissioning")
         self.assertEqual([read[0] for read in board.bulk_reads], [31, 32])

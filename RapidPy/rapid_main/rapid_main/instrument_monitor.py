@@ -1,5 +1,6 @@
 """Read-only telemetry shared by the instrument view and the baseline writer."""
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import csv
@@ -9,6 +10,7 @@ from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 import time
 
+from rapid_main.live_block import LiveReading
 from rapidpy_common.sample_tray import TRAY_CENTER_DROP_HOLE
 
 
@@ -79,6 +81,8 @@ class InstrumentMonitor:
         self._lock = Lock()
         self._points = {}
         self._sample = None
+        self._readings = deque(maxlen=240)  # latched block readings for the measuring page
+        self._reading_count = 0
         self.recording = None
         self.idle_error = ""
         self._simulated_scales = None
@@ -105,7 +109,16 @@ class InstrumentMonitor:
         with self._lock:
             self._points[axis.name] = counts
 
+    def readings_since(self, serial):
+        """Block readings after ``serial``, oldest first. The page can fall behind without missing one."""
+        with self._lock:
+            return [reading for reading in self._readings if reading.serial > serial]
+
     def observation(self, observation, range_factor, *, simulated=False):
+        with self._lock:
+            self._reading_count += 1
+            self._readings.append(LiveReading(self._reading_count, observation.role,
+                                              tuple(observation.calibrated_vector), float(range_factor)))
         self.publish(observation.role, simulated=simulated, timestamp=observation.completed_iso,
                      volts=tuple(axis.dvm for axis in observation.axes),
                      moment=tuple(component * range_factor for component in observation.calibrated_vector))

@@ -244,9 +244,13 @@ class RawRelayTests(unittest.TestCase):
         self.click("Save")
         self.assertEqual(self.fake.word, 8)
         dialog.findChild(QtWidgets.QLineEdit).setText("Operator")
-        for action in ("Select Axial AF", "Select Transverse AF", "Test IRM bit 3"):
+        for action in ("Select Axial AF", "Select Transverse AF"):
             self.click(action)
             self.click("Yes")
+        self.assertEqual(self.fake.word, 8)
+        self.click("Yes, all disconnected")
+        self.click("Test IRM bit 3")
+        self.click("Yes")
         for bit in (4, 5):
             self.assertEqual(load_relay_wiring(), self.saved)
             self.click(f"Test unused bit {bit}")

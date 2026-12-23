@@ -80,15 +80,20 @@ in a `SIMULATED` folder that isn't sent.
 
 ## The run
 
-1. **Sample Queue → 1 Load SAM files**: choose the sample code. Keep **NRM**, untick **Down**,
+1. **Sample Queue → 1 File Registry**: choose the sample code. Keep **NRM**, untick **Down**,
    leave **Measurement blocks per cycle** at 1, then select **Add to registry**.
-2. **2 Fill the changer**: for a single sample use **Pick from a file** and type its cup. For the
+2. **2 Changer List**: for a single sample use **Pick from a file** and type its cup. For the
    whole file set **First sample in cup** and select **Add to changer list**. Put the samples in
-   the cups the list shows.
-3. **3 Start changer**. Confirm the empty rod, then that the pulse IRM supply is off.
+   the cups the list shows, then select **Send list to command queue**.
+3. **3 Command Queue**: check the order of Holder, Meas and Goto. Nothing has moved yet. Then select
+   **4 Start changer** and answer the one question about the tray, the empty cup and the glass tube.
 4. RAPID homes the lift, then X and Y, and measures the holder with its baselines.
 5. It moves to the cup, picks up the sample, measures its height and moves it to the SQUID.
 6. Afterwards it returns the sample to its cup and switches the vacuum off.
+
+**Live Measure** opens when the changer starts. **This Run** shows the command that is running, the
+next one, and a timed log. The log is also saved to one text file per day; **Open log folder** on the
+Command Queue page shows it.
 
 Watch for:
 

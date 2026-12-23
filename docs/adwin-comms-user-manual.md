@@ -324,7 +324,7 @@ For example, the proposed bench wiring assigns bit 0 to active-high AF common, b
 | **Select Axial AF** | 0 and 2 | 0x03 |
 | **Select Transverse AF** | 0 and 1 | 0x05 |
 
-**Power loss or an unbooted board drives the outputs to zero. This connects active-low relays.** Software cannot prevent that interval. Keep amplifier drive disabled during setup and verify the relay box before use. After each boot or process load, the tester writes and checks the station's off word before proceeding. A board indication cannot prove contact position.
+**Power loss or an unbooted board drives the outputs to zero. This connects active-low relays.** Software cannot prevent that interval. Keep amplifier drive disabled during setup and verify the relay box before use. When shutting the station down, switch the AF amplifier off before the ADwin, because its outputs drop to zero when it loses power. After each boot or process load, the tester writes and checks the station's off word before proceeding. A board indication cannot prove contact position.
 
 Before engaging a relay, the tester requires both DACs acknowledged at 0 V and all ten process slots stopped or empty. **Recover Outputs Off** stops processes, zeros both DACs and verifies the full off word. With unconfirmed wiring, only off and single logical bits are available outside setup. Direct DAC tests and Sine Loopback can run with relays verified off. Coil firing requires confirmed wiring.
 
@@ -336,7 +336,7 @@ Before engaging a relay, the tester requires both DACs acknowledged at 0 V and a
 2. Turn on **Raw relay test**. It starts disarmed. The tester takes the hardware lease, checks for pending work, verifies the saved off word, checks all ten process slots and requires acknowledgments for both DAC zeros. Resolve any refusal before testing.
 3. For each bit from 0 to 5, press **LOW** and **HIGH** separately. Watch and listen at the relay box. Compare **Commanded** and **Read back** for the entire six-bit word. A mismatch stops testing. Switching bits first releases the previous output and checks the off word. Unchecked lines retain their saved off level while you identify them.
 4. In **Observed relay**, choose **Engaged (up/connected) when HIGH** or **Engaged when LOW**. Assign **AF common**, **Axial AF**, **Transverse AF**, **IRM relay** or **Unused**. Only unused lines may remain **Not checked**. The logical state uses the last readback and your current choice. The safe-off column shows the level each bit needs for release. Press **All released** to apply and verify those levels. Check the box physically.
-5. Choose **Save**, review the safe-off, axial, transverse and IRM words, then enter your name. Confirm axial alone and transverse alone. For each IRM bit, confirm only its IRM relay switches. For each unused bit, confirm no coil relay or LED changes. After the last check the tester verifies the new off word and saves the roles, polarity, operator and UTC time. **Verify all relays are released at the hardware before enabling drive.**
+5. Choose **Save**, review the safe-off, axial, transverse and IRM words, then enter your name. Confirm axial alone and transverse alone. Then confirm that every coil is disconnected with all relays off. If something stays connected, answer **No**. Nothing is saved, and the relays that stayed connected need **Engaged when LOW**. For each IRM bit, confirm only its IRM relay switches. For each unused bit, confirm no coil relay or LED changes. After the last check the tester verifies the new off word and saves the roles, polarity, operator and UTC time. **Verify all relays are released at the hardware before enabling drive.**
 
 **Identify each output** and **Confirm current wiring** retain the guided checks. Review the proposed engagement levels before starting either path. Check the prefilled operator name before confirming.
 
@@ -382,16 +382,40 @@ Use this card for simple channel sanity checks such as:
 - read the matching ADC channel,
 - confirm the measurement is close.
 
-## 8.5 Sine Loopback Test
+## 8.5 Loopback Test
 
-This card configures the dense ADwin-side waveform test.
+**Test** chooses what the board plays:
+
+- **AF ramp, calibrated (peak field)**: VB6's Calibrated Ramp. Enter the peak field in mT. The coil's calibration table in RAPID main turns it into the ADC voltage to reach.
+- **AF ramp, uncalibrated (peak ADC voltage)**: VB6's Uncalibrated Ramp. Enter the ADC voltage to reach.
+- **Constant sine**: a fixed amplitude for a set time, for jumpered loopback and wiring checks.
+
+### AF ramps (pilot)
+
+Ramps ran on the instrument on 22 and 23 December 2026. Some, on both coils, showed sudden jumps in the ADC curve. The cause is not confirmed. After every ramp, check that both sides of the ADC curve are smooth. Don't treat samples with AF until repeated ramps are clean.
+
+A ramp needs **Axial AF** or **Transverse AF**. It rises until the ADC reaches its target, holds briefly and falls to zero. Frequency, ramp speeds, hold time and calibration come from RAPID main's **Settings → AF Demag**, and the ramp is planned by the same code as an AF step in RAPID main.
+
+As in VB6, the drive is not fixed. The board starts from a calculated drive and raises it until the ADC reaches the target. If the monitor signal fails, that search could otherwise run up to the coil's full voltage. So each ramp has its own cap: 50% over the drive it should need, never above the coil's ramp limit or the **Amplifier cap**. RAPID main uses the same cap, with the coil's ramp limit as its maximum.
+
+The drive it should need comes from the ADC/drive ratio of the coil's recent good runs in the AF history. With no good run saved, the cap is 50% over VB6's starting drive, which is usually too low to reach the target. Run **Constant sine** on that coil once to measure it, and again after changing the amplifier gain. The line above **Run AF Ramp** shows the target, the expected drive, the cap and the approximate time.
+
+After the ramp the status line gives the ADC peak, the field it stands for, and the drive it took:
+
+- **Reached the target**: the monitor got there.
+- **Stopped short at this run's drive cap**: the monitor read less than expected. Check its signal and the amplifier.
+- **Ended below the target before the drive cap**: check the monitor signal and its cable.
+
+The field is calculated from the ADC voltage and the saved table. Only a gaussmeter measures the real field. Start with a low peak such as 5 mT. The whole ramp appears on the signal plot and in **Run History**. In RAPID main, an AF step that stops short is reported as failed, because the sample did not get the full field. **Stop Capture** ends a ramp at once with both DACs at 0 V.
+
+### Constant sine
 
 Parameters:
 
-- Frequency
+- Frequency. Selecting a coil sets and locks it to that coil's frequency from RAPID main's **Settings → AF Demag**. A run at any other frequency is refused. With **None**, the frequency is free.
 - Amplitude
 - Duration
-- IO Rate
+- IO Rate. Selecting a coil raises it when it is too slow for the coil's frequency.
 - DAC channel
 - ADC channel
 - **Coil** — **None (relays released)**, **Axial AF** or **Transverse AF**. The adjacent hex word shows the expected physical output, including active-low bits. The last relay readback selects a coil only if it matches the complete saved pattern for that coil. Otherwise the choice defaults to **None**. Changing the choice prepares the next run. It does not switch the relays immediately.
@@ -429,11 +453,15 @@ The tester starts in **Amplifier connected** mode on every launch. In **Direct D
 
 For a jumpered bench test with the station cable unplugged and the amplifier disconnected or switched off, select **Loopback only - full range (amplifier unplugged)** and confirm **Use full range**. The tester releases any held coil and verifies outputs off before unlocking full range. This mode locks **Coil** to **None** and allows up to 9.999 V of sine amplitude and ±10 V on a direct DAC write. The mode stays visible above the controls. If a held DAC output exceeds a newly selected cap, the tester verifies the outputs off before applying the change.
 
+### Run history
+
+Every loopback run is saved with its full DAC and ADC waveforms. Open **Run History** beside the console log to list past runs with their time, test, coil, frequency, drive, ADC level and ratio. Select a run to show it on the signal plot, where the same zoom, curve switches, **Save Plot** and **Save CSV** apply. Looking at old runs never changes the board outputs. A new run replaces the saved one on the plot. **AF Tuner → History** compares runs from all RAPID apps.
+
 ## 8.6 Loopback Signal Plot
 
 ![Dense loopback waveform example](images/adwin-comms-plot-waveform.png)
 
-Maroon shows the DAC drive and teal shows the ADC monitor. The voltage range follows the samples visible on the time axis. At wide zoom, the plot preserves the minimum and maximum of each displayed sample block.
+Maroon shows the DAC drive and teal shows the ADC monitor. Tick or untick **DAC out** and **ADC in** above the plot to show either curve alone where they overlap. The voltage range then fits the curve that is shown. The voltage range follows the samples visible on the time axis. At wide zoom, the plot preserves the minimum and maximum of each displayed sample block.
 
 - Scroll over the plot or time axis to zoom in time around the cursor. Hold **Ctrl** while scrolling over the plot, or scroll over the voltage axis, to zoom in voltage.
 - Left- or middle-drag to pan. Drag an axis to pan only that axis. Right-drag or **Shift**+left-drag to box-zoom both axes. Voltage zoom, voltage pan, and box zoom hold the voltage range until you reset.
@@ -535,7 +563,7 @@ Suggested first test:
 Procedure:
 
 1. Fit the loopback jumpers (section 9.0).
-2. Select **None (relays released)** and enter the loopback parameters.
+2. Set **Test** to **Constant sine**, select **None (relays released)** and enter the loopback parameters.
 3. Click Run Sine Loopback.
 4. Wait for completion.
 5. Inspect the returned waveform shape.
@@ -550,7 +578,7 @@ Expected outcomes:
 ### Station coil check (bench-untested)
 
 1. Use the station connection with **no loopback jumpers**. Keep the amplifier off and select **Amplifier connected**. Coil selection requires confirmed relay wiring.
-2. In **Loopback**, check **Coil** and the expected word against **Relays → Read State**, or choose **Axial AF** or **Transverse AF**. Use a peak amplitude within the lowest of 0.8 V, the configured amplifier cap and the selected coil’s ramp limit.
+2. In **Loopback**, set **Test** to **Constant sine**. Check **Coil** and the expected word against **Relays → Read State**, or choose **Axial AF** or **Transverse AF**. Use a peak amplitude within the lowest of 0.8 V, the configured amplifier cap and the selected coil’s ramp limit.
 3. Click **Run Sine Loopback** with the amplifier off. Expect a DAC sine trace and an ADC trace near zero. Each run releases held outputs during initialization, then selects and verifies the requested coil with both DACs at zero.
 4. After **Done**, check that the tester reports both DACs at 0 V and the intended coil held. Verify the relay box before enabling the amplifier. Repeat the run with the amplifier on to see the monitor signal on the ADC trace.
 5. A completed run or clean **Stop Capture** leaves the verified coil engaged. Use **Recover Outputs Off** when finished. Closing the tester also releases the relays. On error the tester attempts full release. If verification fails, keep drive disabled and recover the outputs before continuing.

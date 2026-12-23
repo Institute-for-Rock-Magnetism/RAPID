@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from rapid_main.dialogs.shutdown_procedure import ShutdownProcedure
 from rapid_main.app import MainWindow
 from rapid_main.device_ownership import DeviceOwnershipError
 from rapid_main.queue_compiler import QueueSample, QueueOptions
@@ -143,7 +144,7 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
             self.holders.append(marker)
             self.holder_averages.append(averaging_cycles)
         self.backend.measure_queue_holder = measure_holder
-        self.window._measurement = SimpleNamespace(is_active=lambda: False, halt_run=lambda: None,
+        self.window._measurement = SimpleNamespace(begin_queue_run=lambda: None, is_active=lambda: False, halt_run=lambda: None,
             start_measurement_for_sample=self.start_measurement)
         self.backend._operator, self.backend._treatment_label = '', ''
         self.backend._backend_errors = []
@@ -332,7 +333,7 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
         self.assertFalse(self.window._release_queue_lease())
         yes = patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes)
         event = QtCore.QEvent(QtCore.QEvent.Close)
-        with yes, patch.object(self.window, '_ask_queue_exit', return_value='cancel'):
+        with yes, patch.object(self.window, '_ask_queue_exit', return_value=('cancel', None)):
             self.window.closeEvent(event)
         self.assertFalse(event.isAccepted())
         self.assertFalse(self.window._shutdown_cleanup_requested)
@@ -340,7 +341,7 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
 
         pending = self.store.pending()
         event = QtGui.QCloseEvent()
-        with yes, patch.object(self.window, '_ask_queue_exit', return_value='leave'), \
+        with yes, patch.object(self.window, '_ask_queue_exit', return_value=('leave', None)), \
                 patch.object(self.window, '_confirm_pending_closeout', return_value=True):
             self.window.closeEvent(event)
         self.assertTrue(event.isAccepted())             # quitting is always possible
@@ -376,7 +377,7 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
         self.assertEqual(button, 'Fix Now…')
         self.assertIsNotNone(self.store.pending())
         self.lift_serial().position, self.lift_serial().status = -4875, 0
-        with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes):
+        with patch.object(ShutdownProcedure, 'ask', return_value='shutdown'):
             self.click_error(press=True)
             self.wait_for(lambda: self.window._queue_command_thread is None)
         self.assertIsNone(self.store.pending(), self.window._sb_status.text())
@@ -401,13 +402,14 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
         self.lift_serial().position, self.lift_serial().status = -4875, 0
         event = QtGui.QCloseEvent()
         with (patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes),
-              patch.object(self.window, '_ask_queue_exit', return_value='shutdown'),
+              patch.object(ShutdownProcedure, 'ask', return_value='shutdown') as ask,
               patch.object(self.window, 'close') as close):
             self.window.closeEvent(event)
             self.assertFalse(event.isAccepted())
             self.wait_for(lambda: self.window._queue_command_thread is None)
             self.assertIsNone(self.store.pending(), self.window._sb_status.text())
             self.wait_for(lambda: close.called)
+            ask.assert_called_once()  # the checklist isn't shown a second time
 
     def test_wrong_table_mode_is_rejected_before_startup_or_operator_prompt(self):
         before = self.store.read(), len(self.commands)
@@ -530,6 +532,31 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
         with self.store.operation_lease():
             self.assertIn('still requires station recovery', self.window._sb_status.text())
 
+    def test_force_quit_run_shows_the_checklist_at_sign_in_and_when_quitting(self):
+        startup = self.prepare()
+        startup.session.release()  # as after the process was killed: only the record is left
+        self.backend._safety_store = self.store
+        self.backend._queue_startup = None
+        self.backend._queue_instruments = None
+        original = self.store.pending()
+        before = list(self.commands), list(self.vacuum_serial.writes)
+        with patch.object(ShutdownProcedure, 'ask', return_value='cancel') as ask:
+            self.window._offer_startup_homing()
+        ask.assert_called_once()
+        self.assertTrue(self.window._homing_after_recovery)
+
+        yes = patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes)
+        for choice, closes in (('cancel', False), ('leave', True)):
+            event = QtGui.QCloseEvent()
+            with yes, patch.object(ShutdownProcedure, 'ask', return_value=choice) as ask, \
+                    patch('rapid_main.app.ask_close_unverified') as second:
+                self.window.closeEvent(event)
+            self.assertTrue(ask.call_args.kwargs['quitting'])
+            second.assert_not_called()
+            self.assertEqual(event.isAccepted(), closes)
+        self.assertEqual((self.commands, self.vacuum_serial.writes), before)
+        self.assertEqual(self.store.pending(), original)
+
     def test_restart_shutdown_requires_confirmation_and_settles_original_queue(self):
         startup = self.prepare()
         startup.session.release()
@@ -538,12 +565,12 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
         self.backend._queue_instruments = None
         original = self.store.pending()
         before = list(self.commands), list(self.vacuum_serial.writes)
-        with patch.object(QtWidgets.QMessageBox, 'question', lambda *args: QtWidgets.QMessageBox.StandardButton.No):
+        with patch.object(ShutdownProcedure, 'ask', return_value='cancel'):
             self.assertFalse(self.window.shutdown_interrupted_queue())
         self.assertEqual((self.commands, self.vacuum_serial.writes), before)
         self.assertEqual(self.store.pending(), original)
 
-        with patch.object(QtWidgets.QMessageBox, 'question', lambda *args: QtWidgets.QMessageBox.StandardButton.Yes):
+        with patch.object(ShutdownProcedure, 'ask', return_value='shutdown'):
             self.assertTrue(self.window.shutdown_interrupted_queue(), self.window._sb_status.text())
         self.assertTrue(all(self.window._ownership.owner_of(key) == 'queue_restart_recovery' for key in RESOURCES))
         self.wait_for(lambda: self.window._queue_command_thread is None)
@@ -563,12 +590,12 @@ class NativeQueueWindowTests(startup_fixture.QueueStartupFixture, unittest.TestC
         self.window._finalize_queue_run('error', reason='Interrupted test acquisition', return_to_safe=False)
         pending = self.store.pending()
         before = len(self.commands), list(self.vacuum_serial.writes)
-        with patch.object(QtWidgets.QMessageBox, 'question', lambda *args: QtWidgets.QMessageBox.StandardButton.No):
+        with patch.object(ShutdownProcedure, 'ask', return_value='cancel'):
             self.assertFalse(self.window.shutdown_interrupted_queue())
         self.assertEqual((len(self.commands), self.vacuum_serial.writes), before)
         self.assertEqual(self.store.pending(), pending)
 
-        with patch.object(QtWidgets.QMessageBox, 'question', lambda *args: QtWidgets.QMessageBox.StandardButton.Yes):
+        with patch.object(ShutdownProcedure, 'ask', return_value='shutdown'):
             self.assertTrue(self.window.shutdown_interrupted_queue(), self.window._sb_status.text())
         self.assertIs(self.window._queue_native_session, session)
         self.assertTrue(all(self.window._ownership.owner_of(key) == 'queue_workflow' for key in RESOURCES))

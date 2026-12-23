@@ -34,6 +34,7 @@ class TrayPortTests(unittest.TestCase):
     def test_tray_option_never_constructs_the_auto_sweeping_window(self):
         with (patch.object(mapper.sys, 'argv', ['main.py', '--tray-ports']),
               patch.object(mapper.QtWidgets, 'QApplication'),
+              patch('rapidpy_common.gui_gc.install'),
               patch.object(mapper, 'apply_window_bounds_guard'),
               patch.object(mapper, 'apply_glassmorphism_theme'),
               patch.object(mapper, 'set_app_icon'),

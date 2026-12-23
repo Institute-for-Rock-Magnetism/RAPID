@@ -43,18 +43,17 @@ class StartupGuideDialog(QtWidgets.QDialog):
         layout.addWidget(title)
 
         guidance = QtWidgets.QLabel(
-            "Confirm instrument settings, prepare the sample queue, then start the "
-            "measurement sequence. Use No-Comm mode when training or reviewing data "
-            "without connected hardware."
+            "The same steps as in VB6. Use No-Comm mode to practise without hardware."
         )
         guidance.setWordWrap(True)
         guidance.setObjectName("guidanceText")
         layout.addWidget(guidance)
 
         steps = QtWidgets.QLabel(
-            "1. Review ports and hardware status in Settings.\n"
-            "2. Load specimens and organize the measurement queue.\n"
-            "3. Select a sequence and begin the controlled run."
+            "1. File Registry: add the SAM file and its step.\n"
+            "2. Changer List: give the samples their cups.\n"
+            "3. Command Queue: check what will run.\n"
+            "4. Start changer: home, center and measure."
         )
         steps.setObjectName("dialogSubtitle")
         steps.setWordWrap(True)

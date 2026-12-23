@@ -24,7 +24,15 @@ from rapidpy_common.io.sample_files import PENDING_DIRECTORY, SampleFiles
 from rapid_main.measurement_worker import MeasurementWorker, StepResult
 from rapid_main.measurement_checkpoint import discard_checkpoint, pending_checkpoint
 from rapid_main.manual_run_recovery import acknowledge_interruption, reconcile_manual_run
+from rapid_main.live_block import LiveBlock, direction, quality
+from rapid_main.panels.live_measurement import (AXIS_COLORS, BlockTable, ChangeTable, HolderCard, HolderNotice, LiveMeasurement,
+                                                NoteLabel, PositionPlot, ResultsTable, Stereonet, Tile, Zijderveld, sci)
+from rapid_main.panels.command_queue import RunTabs
+from rapid_main.panels.live_panels import LivePanels
+from rapid_main.run_record import RunRecord
 from rapid_main.printing import print_widget_snapshot
+from rapid_main.specimen_orientation import specimen_directions
+from rapid_main.step_history import read_saved_steps, same_step, step_changes
 from rapidpy_common.hardware_safety import HardwareSafetyError
 
 try:
@@ -143,12 +151,12 @@ class MeasurementPanel(QtWidgets.QWidget):
 
     Maps to: frmMeasure (Measurement Window) in VB6.
 
-    Layout:
-        Top strip  — current sample, depth, step, coordinates selector
-        Col A (22%) — flow controls, coordinate frame selector
-        Col B (42%) — live SQUID readings card + measurement stats card
-        Col C (36%) — live moment and direction quicklook
-        Bottom     — quality warning banners (hidden until data arrives)
+    Layout, after VB6's window:
+        Top strip  — sample, cup, step, direction, block, height
+        Left       — live twin: lift cutaway and sample tray
+        Middle     — the block being read, then VB6's averages and signal ratios
+        Right      — directions, this sample's steps, and the run's results
+        Bottom     — flow controls and quality warnings
     """
 
     sample_run_finished = QtCore.Signal(bool, str)
@@ -178,287 +186,388 @@ class MeasurementPanel(QtWidgets.QWidget):
             "susceptibility": deque(maxlen=self._TRACE_LIMIT),
         }
         self._completed_steps: list[MeasurementStep] = []
+        self._meta = None  # orientation of the sample being measured
+        self._shown_block: tuple[LiveBlock, bool] | None = None
+        self._saved_steps: list[MeasurementStep] = []  # earlier steps from the sample's own file
         self._plot_curves: dict[str, object] = {}
         self._plot_graph: object | None = None
         self._plot_fallback: MeasurementTraceWidget | None = None
         self._last_run_error = False
+        self._live_context = dict
+        self._run_steps: list[MeasurementStep] = []  # every finished step since the changer started
+        self._live_shown = False
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_sample_strip())
+        self._holder_notice = HolderNotice()
+        notice = QtWidgets.QHBoxLayout()
+        notice.setContentsMargins(14, 0, 14, 0)
+        notice.addWidget(self._holder_notice)
+        root.addLayout(notice)
 
-        body = QtWidgets.QHBoxLayout()
-        body.setContentsMargins(14, 10, 14, 10)
-        body.setSpacing(10)
-        body.addWidget(self._build_controls_card(), 22)
-        body.addWidget(self._build_readings_card(), 42)
-        body.addWidget(self._build_plot_card(), 36)
-        root.addLayout(body, 1)
+        self._live = LiveMeasurement(self)
+        self._live.block_changed.connect(self._show_live_block)
+        # VB6's Measurement Window: readings and averages, the equal-area plot, then the Zijderveld plot.
+        # Each part is a panel the operator can move and resize.
+        self._panels = LivePanels()
+        self._build_readings_panels()
+        self._build_direction_panels()
+        self._build_zijderveld_panels()
+        self._panels.reset()
+        root.addWidget(self._panels, 1)
 
         root.addWidget(self._build_warning_strip())
         self._backups.pending_changed.connect(self._set_pending_backups)
         QtCore.QTimer.singleShot(0, self, self._backups.refresh_pending)
 
-    # ── Sample info strip ─────────────────────────────────────────────────────
-    def _build_sample_strip(self) -> QtWidgets.QFrame:
-        strip = QtWidgets.QFrame()
-        strip.setObjectName("header")
-        strip.setFixedHeight(44)
-        hl = QtWidgets.QHBoxLayout(strip)
-        hl.setContentsMargins(18, 0, 18, 0)
-        hl.setSpacing(16)
+    # ── Sample, controls, readings, averages, holder ──────────────────────────
+    def _build_readings_panels(self) -> None:
+        column = self._panels.add("live_sample", "SAMPLE")
+        column.addLayout(self._build_sample_grid())
+        column.addLayout(self._build_controls())
+        column.addStretch(1)
 
-        def _pill(name: str, default: str) -> QtWidgets.QLabel:
-            lbl = QtWidgets.QLabel(default)
-            lbl.setObjectName("valuePill")
-            setattr(self, name, lbl)
-            return lbl
+        column = self._panels.add("live_readings", "READINGS")
+        self._block_title = self._panels.title("live_readings")
+        self._block_table = BlockTable()
+        self._block_table.setToolTip("Zeros are as read. Positions have the baseline removed and are turned back to 0°. "
+                                     "The holder is subtracted in the result below.")
+        column.addWidget(self._block_table, 1)
+        self._squid_x, self._squid_y, self._squid_z = self._block_table.mean
+        self._block_note = NoteLabel()
+        self._block_note.setObjectName("warnOrange")
+        self._block_note.hide()
+        column.addWidget(self._block_note)
 
-        for label_text, attr, default in [
-            ("Sample:", "_meas_sample", "—"),
-            ("Depth:",  "_meas_depth",  "—"),
-            ("Step:",   "_meas_step",   "— / —"),
-            ("Treatment:", "_meas_treat", "—"),
-        ]:
-            hl.addWidget(QtWidgets.QLabel(label_text))
-            hl.addWidget(_pill(attr, default))
-        hl.addStretch()
-        return strip
+        column = self._panels.add("live_result", "RESULT")
+        self._result_title = self._panels.title("live_result")
+        tiles = QtWidgets.QGridLayout()
+        tiles.setSpacing(6)
+        self._tiles = {}
+        for row, place, span, caption_text, attr, tip in (
+                (0, 0, 5, "Moment", "_avg_moment", "Mean moment"),
+                (0, 5, 2, "Dec", "_avg_dec", "Declination in the chosen coordinates"),
+                (0, 7, 2, "Inc", "_avg_inc", "Inclination in the chosen coordinates"),
+                (0, 9, 3, "CSD", "_avg_csd", "Circular standard deviation of the four positions"),
+                (1, 0, 4, "Signal / Drift", "_sig_drift", "Moment divided by the change between the two zeros"),
+                (1, 4, 4, "Signal / Holder", "_sig_holder", "Moment divided by the holder's moment"),
+                (1, 8, 4, "Signal / Induced", "_sig_induced",
+                 "Moment divided by the part that does not turn with the sample")):
+            tile = Tile(caption_text, tip, size=16)
+            tiles.addWidget(tile, row, place, 1, span)
+            self._tiles[attr] = tile
+            setattr(self, attr, tile.value)
+        for place in range(12):
+            tiles.setColumnStretch(place, 1)
+        column.addLayout(tiles)
+        column.addStretch(1)
 
-    # ── Controls ──────────────────────────────────────────────────────────────
-    def _build_controls_card(self) -> QtWidgets.QFrame:
-        card = QtWidgets.QFrame()
-        card.setObjectName("card")
-        cl = QtWidgets.QVBoxLayout(card)
-        cl.setContentsMargins(14, 14, 14, 14)
-        cl.setSpacing(8)
+        column = self._panels.add("live_holder", "HOLDER")
+        self._holder_card = HolderCard()
+        self._holder_id = self._holder_card.identity.value
+        self._holder_moment = self._holder_card.moment.value
+        self._holder_age = self._holder_card.age.value
+        self._holder_summary = self._holder_card.summary
+        column.addWidget(self._holder_card)
+        column.addStretch(1)
 
-        hdr = QtWidgets.QLabel("CONTROLS")
-        hdr.setObjectName("sectionHdr")
-        cl.addWidget(hdr)
+    def _build_sample_grid(self) -> QtWidgets.QGridLayout:
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(3)
 
+        def field(name: str, attr: str, row: int, place: int, span: int = 1) -> None:
+            label = QtWidgets.QLabel(name)
+            label.setStyleSheet("font-size: 12px; color: #6b5a5e;")
+            value = QtWidgets.QLabel("—")
+            value.setStyleSheet("font-size: 13px; font-weight: 700;")
+            value.setAccessibleName(name.rstrip(":"))
+            value.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+            grid.addWidget(label, row, 2 * place)
+            grid.addWidget(value, row, 2 * place + 1, 1, span)
+            setattr(self, attr, value)
+
+        field("Sample:", "_meas_sample", 0, 0)
+        field("Block:", "_meas_block", 0, 1)
+        field("Demag:", "_meas_treat", 0, 2)
+        field("File path:", "_meas_file", 1, 0, 5)
+        field("Measuring:", "_meas_direction", 2, 0)
+        field("Step:", "_meas_step", 2, 1)
+        field("Height:", "_meas_height", 2, 2)
+        field("Cup #:", "_meas_cup", 3, 0)
+        field("Depth:", "_meas_depth", 3, 1)
+        for place, stretch in ((1, 4), (3, 3), (5, 3)):
+            grid.setColumnStretch(place, stretch)
+        return grid
+
+    def _build_controls(self) -> QtWidgets.QGridLayout:
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(6)
         self._start_btn = QtWidgets.QPushButton("▶  Start / Resume")
         self._start_btn.setObjectName("accent")
+        self._halt_btn = QtWidgets.QPushButton("■  Halt Run")
         self._pause_btn = QtWidgets.QPushButton("⏸  Pause Run")
-        self._halt_btn  = QtWidgets.QPushButton("■  Halt Run")
         self._save_run_btn = QtWidgets.QPushButton("Save and Stop After Step")
         self._save_run_btn.setEnabled(False)
-        self._continue_run_btn = QtWidgets.QPushButton("Continue Saved Run")
-        self._review_run_btn = QtWidgets.QPushButton('Review Interrupted Run')
         self._halt_btn.setStyleSheet(
             "QPushButton { color: #b91c1c; }"
             "QPushButton:hover { background: rgba(220,38,38,0.10); }"
         )
-        self._print_btn = QtWidgets.QPushButton("🖨  Print")
-        self._print_btn.clicked.connect(self._print_current_view)
-        self._plots_btn = QtWidgets.QPushButton("📈  Show Plots")
-        self._plots_btn.clicked.connect(self._show_plots)
         self._start_btn.clicked.connect(self._on_start)
         self._pause_btn.clicked.connect(self._on_pause)
         self._halt_btn.clicked.connect(self._on_halt)
         self._save_run_btn.clicked.connect(self._request_checkpoint)
-        self._continue_run_btn.clicked.connect(self._continue_saved_run)
-        self._review_run_btn.clicked.connect(self._review_interrupted_run)
 
-        for btn in (self._start_btn, self._pause_btn, self._halt_btn, self._save_run_btn, self._continue_run_btn,
-                    self._review_run_btn,
-                    self._print_btn, self._plots_btn):
-            cl.addWidget(btn)
+        self._twin_button = QtWidgets.QPushButton("Digital Twin")
+        self._twin_button.setCheckable(True)
+        self._twin_button.setToolTip("Open or close a floating view of the lift and tray. Drag it anywhere in the window.")
+        self._twin_button.hide()  # shown once the instrument panel is attached
 
-        cl.addSpacing(10)
+        more = QtWidgets.QToolButton()
+        more.setText("More")
+        more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        more.setMinimumHeight(30)
+        more.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        menu = QtWidgets.QMenu(more)
+        self._continue_run_btn = menu.addAction("Continue Saved Run", self._continue_saved_run)
+        self._review_run_btn = menu.addAction("Review Interrupted Run", self._review_interrupted_run)
+        menu.addSeparator()
+        self._plots_btn = menu.addAction("Show Plots", self._show_plots)
+        self._print_btn = menu.addAction("Print", self._print_current_view)
+        menu.addAction("Open DataViewer", lambda: getattr(self.window(), "_launch_data_viewer", lambda: None)())
+        menu.addSeparator()
+        menu.addAction("Reset Panels", self.reset_panels)
+        menu.addAction("Back to Dashboard", lambda: self._goto("dashboard"))
+        more.setMenu(menu)
+        for button, row, place, span in (
+                (self._start_btn, 0, 0, 2), (self._halt_btn, 0, 2, 2), (self._pause_btn, 0, 4, 2),
+                (self._save_run_btn, 1, 0, 3), (self._twin_button, 1, 3, 2), (more, 1, 5, 1)):
+            grid.addWidget(button, row, place, 1, span)
+        for place in range(6):
+            grid.setColumnStretch(place, 1)
+        return grid
 
-        # Coordinate frame
-        coord_hdr = QtWidgets.QLabel("COORDINATES")
-        coord_hdr.setObjectName("sectionHdr")
-        cl.addWidget(coord_hdr)
+    def _axis_rows(self, rows) -> QtWidgets.QGridLayout:
+        """X, Y and Z values under one another, as on VB6's window."""
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(2)
+        for place, (axis, color) in enumerate(zip("XYZ", AXIS_COLORS), start=1):
+            head = QtWidgets.QLabel(axis)
+            head.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            head.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {color};")
+            grid.addWidget(head, 0, place)
+        for row, (title, prefix, tip) in enumerate(rows, start=1):
+            name = QtWidgets.QLabel(title)
+            name.setMinimumWidth(62)
+            name.setStyleSheet("font-size: 12px; font-weight: 600; color: #6b5a5e;")
+            grid.addWidget(name, row, 0)
+            for place, axis in enumerate("xyz", start=1):
+                value = QtWidgets.QLabel("—")
+                value.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+                value.setStyleSheet("font-size: 12px;")
+                value.setToolTip(tip)
+                grid.addWidget(value, row, place)
+                grid.setColumnStretch(place, 1)
+                setattr(self, f"{prefix}{axis}", value)
+        return grid
 
-        self._coord_core = QtWidgets.QRadioButton("Core")
-        self._coord_geo  = QtWidgets.QRadioButton("Geographic")
-        self._coord_bed  = QtWidgets.QRadioButton("Bedding")
-        self._coord_core.setChecked(True)
-        for rb in (self._coord_core, self._coord_geo, self._coord_bed):
-            cl.addWidget(rb)
-            rb.toggled.connect(self._on_coordinate_changed)
-
-        cl.addSpacing(10)
-        disp_hdr = QtWidgets.QLabel("DISPLAY")
-        disp_hdr.setObjectName("sectionHdr")
-        cl.addWidget(disp_hdr)
-        self._chk_susc   = QtWidgets.QCheckBox("Susceptibility")
-        self._chk_moment = QtWidgets.QCheckBox("Moment magnitude")
-        self._chk_moment.setChecked(True)
-        cl.addWidget(self._chk_susc)
-        cl.addWidget(self._chk_moment)
-
-        cl.addStretch()
-
-        hide_btn = QtWidgets.QPushButton("↩  Back to Dashboard")
-        hide_btn.clicked.connect(lambda: self._goto("dashboard"))
-        cl.addWidget(hide_btn)
-        return card
-
-    # ── Live readings + stats ─────────────────────────────────────────────────
-    def _build_readings_card(self) -> QtWidgets.QFrame:
-        outer = QtWidgets.QFrame()
-        outer.setObjectName("card")
-        ov = QtWidgets.QVBoxLayout(outer)
-        ov.setContentsMargins(14, 14, 14, 14)
-        ov.setSpacing(10)
-
-        # ── Raw SQUID ──
-        squid_hdr = QtWidgets.QLabel("RAW SQUID  (A/m × 10⁻⁷)")
-        squid_hdr.setObjectName("sectionHdr")
-        ov.addWidget(squid_hdr)
-
-        squid_grid = QtWidgets.QGridLayout()
-        squid_grid.setSpacing(6)
-        for col, axis in enumerate(("X", "Y", "Z")):
-            lbl = QtWidgets.QLabel(axis)
-            lbl.setObjectName("readLbl")
-            lbl.setAlignment(QtCore.Qt.AlignCenter)
-            val = QtWidgets.QLabel("—")
-            val.setObjectName("valueMonospace")
-            val.setAlignment(QtCore.Qt.AlignCenter)
-            val.setMinimumWidth(90)
-            squid_grid.addWidget(lbl, 0, col)
-            squid_grid.addWidget(val, 1, col)
-            setattr(self, f"_squid_{axis.lower()}", val)
-        ov.addLayout(squid_grid)
-
-        ov.addWidget(_hline())
-
-        # ── Calculated ──
-        calc_hdr = QtWidgets.QLabel("CALCULATED VALUES")
-        calc_hdr.setObjectName("sectionHdr")
-        ov.addWidget(calc_hdr)
-
-        calc_grid = QtWidgets.QGridLayout()
-        calc_grid.setSpacing(6)
-        calc_fields = [
-            ("Dec (°)",       "_calc_dec"),
-            ("Inc (°)",       "_calc_inc"),
-            ("Moment (A·m²)", "_calc_moment"),
-            ("CSD",           "_calc_csd"),
-        ]
-        for i, (label, attr) in enumerate(calc_fields):
-            r, c = divmod(i, 2)
-            lbl = QtWidgets.QLabel(label)
-            lbl.setObjectName("readLbl")
-            val = QtWidgets.QLabel("—")
-            val.setObjectName("valueMonospace")
-            val.setAlignment(QtCore.Qt.AlignCenter)
-            calc_grid.addWidget(lbl, r * 2,     c)
-            calc_grid.addWidget(val, r * 2 + 1, c)
-            setattr(self, attr, val)
-        ov.addLayout(calc_grid)
-
-        ov.addWidget(_hline())
-
-        # ── Stats ──
-        stats_hdr = QtWidgets.QLabel("MEASUREMENT STATS")
-        stats_hdr.setObjectName("sectionHdr")
-        ov.addWidget(stats_hdr)
-
-        stats_grid = QtWidgets.QGridLayout()
-        stats_grid.setSpacing(4)
-        stats_grid.setColumnMinimumWidth(1, 80)
-        stats_grid.setColumnMinimumWidth(3, 80)
-
-        def _stat(r: int, c: int, label: str, attr: str) -> None:
-            lbl = QtWidgets.QLabel(label)
-            lbl.setObjectName("readLbl")
-            val = QtWidgets.QLabel("—")
-            val.setObjectName("valuePill")
-            val.setAlignment(QtCore.Qt.AlignCenter)
-            stats_grid.addWidget(lbl, r, c)
-            stats_grid.addWidget(val, r, c + 1)
-            setattr(self, attr, val)
-
-        # 4-Position deltas
-        for col, axis in enumerate(("X", "Y", "Z")):
-            stats_grid.addWidget(_axis_hdr(f"Δ{axis} (emu)"), 0, col * 2, 1, 2)
-        for col, axis in enumerate(("X", "Y", "Z")):
-            _stat(1, col * 2, "", f"_delta_{axis.lower()}")
-        for col, axis in enumerate(("X", "Y", "Z")):
-            stats_grid.addWidget(_axis_hdr(f"Δ{axis}/M"), 2, col * 2, 1, 2)
-        for col, axis in enumerate(("X", "Y", "Z")):
-            _stat(3, col * 2, "", f"_ratio_{axis.lower()}")
-
-        stats_grid.addWidget(_hline_w(), 4, 0, 1, 6)
-
-        _stat(5, 0, "Avg Moment", "_avg_moment")
-        _stat(5, 2, "Avg Dec",    "_avg_dec")
-        _stat(5, 4, "Avg Inc",    "_avg_inc")
-        _stat(6, 0, "CSD",        "_avg_csd")
-        _stat(7, 0, "Sig/Drift",  "_sig_drift")
-        _stat(7, 2, "Sig/Holder", "_sig_holder")
-        _stat(7, 4, "Sig/Induced","_sig_induced")
-        _stat(8, 0, "Holder",     "_holder_id")
-        _stat(8, 2, "Holder |M|", "_holder_moment")
-        _stat(8, 4, "Holder age", "_holder_age")
-        self._holder_summary = QtWidgets.QLabel()
-        self._holder_summary.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        self._holder_summary.setWordWrap(True)
-        stats_grid.addWidget(self._holder_summary, 9, 0, 1, 6)
-
-        ov.addLayout(stats_grid)
-        ov.addStretch()
-        return outer
-
-    # ── Live plot ─────────────────────────────────────────────────────────────
-    def _build_plot_card(self) -> QtWidgets.QFrame:
-        card = QtWidgets.QFrame()
-        card.setObjectName("card")
-        cl = QtWidgets.QVBoxLayout(card)
-        cl.setContentsMargins(14, 14, 14, 14)
-        cl.setSpacing(8)
-
-        hdr = QtWidgets.QLabel("MOMENT vs. TREATMENT STEP")
-        hdr.setObjectName("sectionHdr")
-        cl.addWidget(hdr)
-
+    # ── Equal-area plot, moment ───────────────────────────────────────────────
+    def _build_direction_panels(self) -> None:
+        column = self._panels.add("live_equal_area", "EQUAL AREA, CORE")
+        self._net = Stereonet()
+        self._net.pointed.connect(self._light_step)
+        column.addWidget(self._net, 1)
+        key = QtWidgets.QLabel("Filled: down. Open: up. Point at a step for its values.")
+        key.setStyleSheet("font-size: 11px; color: #6b5a5e;")
+        key.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        key.setToolTip("Red: the mean direction, with its CSD circle. Pink: this sample's earlier steps, in order. "
+                       "Blue: the positions in the block being read. Gray: other samples in this run.")
+        column.addWidget(key)
+        column = self._panels.add("live_moment", "MOMENT")
         if pg is None:
             self._plot_fallback = MeasurementTraceWidget()
-            self._plot_fallback.setToolTip(
-                "Built-in live quicklook. Install pyqtgraph for interactive pan and zoom."
-            )
-            cl.addWidget(self._plot_fallback, 1)
+            column.addWidget(self._plot_fallback, 1)
         else:
-            self._plot_graph = pg.GraphicsLayoutWidget()
-            self._plot_graph.setBackground("#fffdf8")
-            self._plot_graph.setMinimumHeight(310)
-            moment_plot = self._plot_graph.addPlot(row=0, col=0, title="Moment trace")
-            zij_plot = self._plot_graph.addPlot(row=1, col=0, title="Live Zijderveld")
-            moment_plot.showGrid(x=True, y=True, alpha=0.16)
-            zij_plot.showGrid(x=True, y=True, alpha=0.16)
-            moment_plot.setLabel("left", "Moment", units="A·m²")
-            moment_plot.setLabel("bottom", "Step")
-            zij_plot.setLabel("left", "Inc", units="°")
-            zij_plot.setLabel("bottom", "Dec", units="°")
-            moment_plot.addLegend(offset=(8, 8))
-            zij_plot.addLegend(offset=(8, 8))
-            self._plot_curves["moment"] = moment_plot.plot(
-                pen=pg.mkPen("#7a0219", width=2),
-                name="Moment",
-            )
-            self._plot_curves["susceptibility"] = moment_plot.plot(
-                pen=pg.mkPen("#d69f00", width=1, style=QtCore.Qt.PenStyle.DotLine),
-                name="Susceptibility",
-            )
-            self._plot_curves["zij"] = zij_plot.plot(
-                pen=pg.mkPen("#31566d", width=2),
-                symbol="+",
-                symbolSize=8,
-                symbolPen=pg.mkPen("#0f766e"),
-                symbolBrush=pg.mkBrush("#0f766e"),
-            )
-            cl.addWidget(self._plot_graph, 1)
+            self._plot_graph = pg.PlotWidget()
+            self._plot_graph.setMinimumSize(200, 130)
+            self._plot_graph.setBackground(None)
+            self._plot_graph.setStyleSheet("background: transparent; border: none;")
+            self._plot_graph.setAntialiasing(True)
+            self._plot_graph.showGrid(x=True, y=True, alpha=0.16)
+            self._plot_graph.setLabel("left", "Moment, A·m²")
+            self._plot_curves["moment"] = self._plot_graph.plot(
+                pen=pg.mkPen("#7a0219", width=2), symbol="o", symbolSize=7, symbolBrush="#7a0219", symbolPen=None)
+            self._plot_ring = pg.ScatterPlotItem(size=16, pen=pg.mkPen("#C98A00", width=2.4), brush=None)
+            self._plot_graph.addItem(self._plot_ring, ignoreBounds=True)
+            self._plot_graph.scene().sigMouseMoved.connect(self._point_at_moment)
+            column.addWidget(self._plot_graph, 1)
 
-        stats_btn = QtWidgets.QPushButton("📊  Show Stats Window")
-        stats_btn.clicked.connect(self._show_plots)
-        cl.addWidget(stats_btn)
-        return card
+    # ── Zijderveld with its coordinates, position ranges, changes, results ─────
+    def _build_zijderveld_panels(self) -> None:
+        column = self._panels.add("live_zijderveld", "ZIJDERVELD, CORE")
+        self._zijderveld = Zijderveld()
+        self._zijderveld.pointed.connect(self._light_step)
+        column.addWidget(self._zijderveld, 1)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(8)
+        self._coord_core = QtWidgets.QRadioButton("Core")
+        self._coord_geo = QtWidgets.QRadioButton("Geographic")
+        self._coord_bed = QtWidgets.QRadioButton("Bedding")
+        self._coord_core.setChecked(True)
+        for choice in (self._coord_core, self._coord_geo, self._coord_bed):
+            choice.setToolTip(f"{choice.text()} coordinates, for both plots, the result and the table")
+            choice.toggled.connect(self._on_coordinate_changed)
+            row.addWidget(choice)
+        row.addStretch(1)
+        column.addLayout(row)
+
+        column = self._panels.add("live_positions", "FOUR POSITIONS, emu")
+        column.addLayout(self._axis_rows((
+            ("Range", "_delta_", "Largest minus smallest position, in emu"),
+            ("Range ÷ M", "_ratio_", "Range divided by the moment. Above 1, the noise is larger than the signal."))))
+        self._position_plot = PositionPlot()
+        column.addWidget(self._position_plot, 1)
+        column = self._panels.add("live_change", "CHANGE")
+        self._changes = ChangeTable()
+        column.addWidget(self._changes)
+        column.addStretch(1)
+        self._run_column = self._panels.add("live_results", "THIS RUN")
+        self._results = ResultsTable()
+        self._run_record = None
+        self.attach_run(RunRecord(self))
+
+    def attach_run(self, record: RunRecord) -> None:
+        """Follow the changer's command queue and add each result to its log."""
+        previous = getattr(self, "_run_tabs", None)
+        self._run_record = record
+        self._run_tabs = RunTabs(record, self._results)
+        self._run_column.addWidget(self._run_tabs, 1)
+        if previous is not None:
+            self._run_column.removeWidget(previous)
+            previous.setParent(None)
+            previous.deleteLater()
+
+    def use_settings(self, settings) -> None:
+        """Restore the operator's panel arrangement, and save it whenever it changes."""
+        self._panels.use_settings(settings)
+        self._run_tabs.use_settings(settings)
+
+    def reset_panels(self) -> None:
+        self._panels.reset()
+        self._panels.save()
+
+    def attach_live(self, monitor, context, instrument=None) -> None:
+        """Follow the SQUID reading by reading. ``instrument`` holds the floating digital twin."""
+        self._live_context = context
+        self._live.attach(monitor, context)
+        if instrument is None:
+            return
+        self._twin_button.clicked.connect(lambda on: instrument.show_pane("twin", on))
+        instrument.panes["twin"].visibility_changed.connect(self._twin_button.setChecked)
+        self._twin_button.show()
+
+    def begin_queue_run(self) -> None:
+        """Start a fresh results list when the changer starts."""
+        self._results.setRowCount(0)
+        self._net.set_directions(earlier=(), path=())
+        self._run_steps.clear()
+        self._holder_notice.hide()
+        self._live.block = None
+        self._block_table.show_block(None, False)
+        self._position_plot.set_block(None)
+        self._clear_result("WAITING FOR THE FIRST READING")
+
+    def _clear_result(self, title: str) -> None:
+        self._result_title.setText(title)
+        for attr, tile in self._tiles.items():
+            tile.value.setText("—")
+            tile.set_quality("")
+        for axis in "xyz":
+            for prefix in ("_squid_", "_delta_", "_ratio_"):
+                getattr(self, prefix + axis).setText("—")
+        self._block_note.hide()
+        self.set_warning("")
+
+    @QtCore.Slot(object, bool)
+    def _show_live_block(self, block: LiveBlock, measuring: bool) -> None:
+        """Show one more reading. Values stay preliminary until the step finishes."""
+        name = "HOLDER" if block.is_holder else block.name or "SPECIMEN"
+        if len(block.readings) == 1 and self._live.count == 1:
+            self._clear_result("RESULT SO FAR")
+        self._block_title.setText(f"READING {name}, emu" if measuring else f"{name}, emu")
+        context = self._live_context()
+        self._meas_cup.setText(str(context.get("cup") or "—"))
+        self._meas_direction.setText("Up" if block.is_up else "Down")
+        cycles = context.get("cycles")
+        self._meas_block.setText(f"{self._live.count} / {cycles}" if cycles and self._live.count <= cycles
+                                 else str(self._live.count))
+        height = context.get("height_cm")
+        self._meas_height.setText("—" if height is None else f"{height:.1f} cm")
+        if block.is_holder:
+            self._meas_sample.setText("Holder")
+        self._show_block(block, measuring)
+
+    def _show_block(self, block: LiveBlock, measuring: bool) -> None:
+        self._block_table.show_block(block, measuring)
+        self._position_plot.set_block(block)
+        mean, spread = block.mean(), block.spread()
+        if mean is None:
+            return
+        moment = sum(value * value for value in mean) ** .5
+        for axis, value in zip("xyz", mean):
+            getattr(self, f"_squid_{axis}").setText(sci(value))
+        for axis, value in zip("xyz", spread or (None,) * 3):
+            getattr(self, f"_delta_{axis}").setText(sci(value))
+            getattr(self, f"_ratio_{axis}").setText("—" if value is None or moment <= 0 else f"{value / moment:.2f}")
+        result = block.reduce()
+        self._block_note.setText(block.problem)
+        self._block_note.setVisible(bool(block.problem))
+        self._shown_block = block, measuring
+        where = self._live_direction(mean, block)
+        positions = [self._live_direction(vector, block) for vector in map(block.corrected, range(4)) if vector is not None]
+        self._live_shown = True
+        self._net.set_directions(earlier=self._directions(self._other_steps()),
+                                 path=() if block.is_holder else self._directions(self._sample_steps()),
+                                 positions=positions, current=where,
+                                 spread=None if result is None else result.fischer_sd_deg)
+        self._result_title.setText("HOLDER RESULT" if block.is_holder else "RESULT SO FAR, BEFORE HOLDER")
+        self._avg_moment.setText(f"{moment:.3e} emu")
+        self._avg_dec.setText(f"{where[0]:.1f} deg")
+        self._avg_inc.setText(f"{where[1]:.1f} deg")
+        if result is not None:
+            self._set_ratio("_sig_drift", result.sig_drift)
+            self._set_ratio("_sig_induced", result.sig_induced)
+            self._avg_csd.setText(f"{result.fischer_sd_deg:.2f} deg")
+        if block.is_holder:
+            self._holder_card.show_axes(mean)
+            self._sig_holder.setText("—")
+            self._tiles["_sig_holder"].set_quality("")
+
+    def _live_direction(self, vector, block: LiveBlock) -> tuple[float, float]:
+        """A direction still being read, in the chosen coordinates. The holder has only core ones."""
+        if block.is_holder or self._meta is None:
+            return direction(vector)
+        found = specimen_directions(vector, self._meta)
+        chosen = (found.geographic if self._coord_geo.isChecked() else found.structural if self._coord_bed.isChecked()
+                  else found.core)
+        return chosen.dec, chosen.inc
+
+    def _allow_orientation(self, available: bool) -> None:
+        """Geographic and bedding coordinates need the sample's orientation."""
+        if not available:
+            self._coord_core.setChecked(True)
+        for control in (self._coord_geo, self._coord_bed):
+            control.setEnabled(available)
+            control.setToolTip(f'{control.text()} coordinates, for both plots, the result and the table' if available
+                               else 'Requires a specimen orientation header.')
+
+    def _set_ratio(self, attr: str, ratio: float) -> None:
+        getattr(self, attr).setText(f"{ratio:.2f}" if ratio < 1e4 else f"{ratio:.1e}")
+        # A weak holder or no drift is not a fault, and the holder itself has no required strength.
+        self._tiles[attr].set_quality(quality(ratio))
 
     # ── Quality warning strip ─────────────────────────────────────────────────
     def _build_warning_strip(self) -> QtWidgets.QWidget:
@@ -895,6 +1004,12 @@ class MeasurementPanel(QtWidgets.QWidget):
         self._save_run_btn.setEnabled(bool(checkpoint_profile) and len(labels) > 1)
         self._continue_run_btn.setEnabled(False)
         self._review_run_btn.setEnabled(False)
+        self._meta = meta
+        self._allow_orientation(meta.has_core_orientation)
+        self._load_step_history(None if self._current_run_simulated else sample_folder, meta.name)
+        source = queue_source[0] if queue_source else None if sample_folder is None else sample_folder / meta.name
+        self._meas_file.setText("—" if source is None else str(source))
+        self._meas_file.setToolTip(self._meas_file.text())
         self._worker.start()
 
         if hasattr(mw, "start_run"):
@@ -905,7 +1020,11 @@ class MeasurementPanel(QtWidgets.QWidget):
 
     @QtCore.Slot(object)
     def _load_saved_steps(self, steps) -> None:
+        steps = list(steps)
+        # A continued run's finished steps may already be in the sample's file.
+        self._saved_steps = [old for old in self._saved_steps if not any(same_step(old, step) for step in steps)]
         self._completed_steps.extend(steps)
+        self._refresh_measurement_plot()
 
     def toggle_pause(self) -> None:
         """Public entrypoint for toolbar/menu pause toggles."""
@@ -970,29 +1089,17 @@ class MeasurementPanel(QtWidgets.QWidget):
     @QtCore.Slot(object)
     def _on_step_complete(self, result: StepResult) -> None:
         step = result.step
-        if step.core_orientation_available is False:
-            self._coord_core.setChecked(True)
-        for control in (self._coord_geo, self._coord_bed):
-            available = step.core_orientation_available is not False
-            control.setEnabled(available)
-            control.setToolTip('' if available else 'Requires a specimen orientation header.')
+        self._allow_orientation(step.core_orientation_available is not False)
         self._completed_steps.append(step)
-        # Update raw SQUID display (scaled to 1e-7)
-        scale = 1e7
-        self.update_squid(
-            f"{step.sdx * scale:.4f}",
-            f"{step.sdy * scale:.4f}",
-            f"{step.sdz * scale:.4f}",
-        )
-        # Update calculated values
         moment_Am2 = step.magn_moment_Am2()
-        dec, inc = self._selected_direction(step)
-        self.update_calculated(
-            dec=f"{dec:.1f}",
-            inc=f"{inc:.1f}",
-            moment=f"{moment_Am2:.3e}",
-            csd=f"{step.error_angle:.1f}°",
-        )
+        block = getattr(getattr(result, "block_result", None), "block", None)
+        if block is not None:
+            live = LiveBlock.from_block(block, self._current_sample)
+            self._block_title.setText(f"{self._current_sample or 'SPECIMEN'}, emu, last block")
+            self._block_table.show_block(live, False)
+            self._position_plot.set_block(live)
+        for axis, value in zip("xyz", (step.sdx, step.sdy, step.sdz)):
+            getattr(self, f"_squid_{axis}").setText(sci(value))
         self._update_measurement_stats(
             step,
             result.cycle_stats,
@@ -1003,7 +1110,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         action = getattr(result, "holder_action", "")
         if action:
             line = f"{step.demag_label}: {action}"
-            self._holder_summary.setText(f"{self._holder_summary.text()}\n{line}".strip())
+            self._holder_card.set_summary(f"{self._holder_summary.text()}\n{line}".strip())
             if result.block_result and not any(result.block_result.holder_average_raw):
                 self._sig_holder.setText("N/A")
                 self._sig_holder.setToolTip("No magnetic holder moment was subtracted.")
@@ -1011,6 +1118,68 @@ class MeasurementPanel(QtWidgets.QWidget):
             if callable(log):
                 log(line)
         self._plot_step_complete(result, moment_Am2=moment_Am2)
+        dec, inc = self._selected_direction(step)
+        self._result_title.setText(f"RESULT, {step.demag_label}")
+        self._results.add(self._current_sample, step.demag_label, f"{float(step.moment):.3e}", f"{dec:.1f}", f"{inc:.1f}",
+                          self._avg_csd.text().removesuffix(" deg"))
+        self._run_record.log(f"{self._current_sample} {step.demag_label}: {float(step.moment):.3e} emu, Dec {dec:.1f}, "
+                             f"Inc {inc:.1f}, CSD {self._avg_csd.text()}")
+        self._run_steps.append(step)
+        self._changes.show_changes(step_changes(self._sample_steps()), len(self._saved_steps))
+        self._live_shown = False
+        collected = getattr(result, "collection_stats", None)
+        self._net.set_directions(earlier=self._directions(self._other_steps()),
+                                 path=self._directions(self._sample_steps()[:-1]), current=(dec, inc),
+                                 spread=None if collected is None else collected.fischer_sd_deg)
+
+    def _step_text(self, step: MeasurementStep) -> str:
+        dec, inc = self._selected_direction(step)
+        return (f"{step.demag_label}\nMoment {step.moment:.3e} emu\nDec {dec:.1f}°, Inc {inc:.1f}°\n"
+                f"{step.timestamp:%Y-%m-%d %H:%M}")
+
+    @QtCore.Slot(int)
+    def _light_step(self, place: int) -> None:
+        """Ring the step being pointed at on all three plots."""
+        self._net.light(place)
+        self._zijderveld.light(place)
+        if pg is not None:
+            steps = self._sample_steps()
+            self._plot_ring.setData([place + 1] if 0 <= place < len(steps) else [],
+                                    [steps[place].magn_moment_Am2()] if 0 <= place < len(steps) else [])
+
+    def _point_at_moment(self, where) -> None:
+        steps, view = self._sample_steps(), self._plot_graph.getViewBox()
+        place = -1
+        if steps and view.sceneBoundingRect().contains(where):
+            near = min(max(round(view.mapSceneToView(where).x()), 1), len(steps)) - 1
+            spot = view.mapViewToScene(QtCore.QPointF(near + 1, steps[near].magn_moment_Am2()))
+            if QtCore.QLineF(spot, where).length() <= 14:
+                place = near
+        self._light_step(place)
+        QtWidgets.QToolTip.showText(QtGui.QCursor.pos(), self._step_text(steps[place]) if place >= 0 else "",
+                                    self._plot_graph)
+
+    def _sample_steps(self) -> list[MeasurementStep]:
+        """This sample's steps in order: those in its file, then this run's."""
+        return self._saved_steps + self._completed_steps
+
+    def _other_steps(self) -> list[MeasurementStep]:
+        own = {id(step) for step in self._completed_steps}
+        return [step for step in self._run_steps if id(step) not in own]
+
+    def _directions(self, steps) -> list[tuple[float, float]]:
+        return [self._selected_direction(step) for step in steps]
+
+    def _load_step_history(self, folder: Path | None, name: str) -> None:
+        """Read the sample's earlier steps before this run adds to them. They are only displayed."""
+        try:
+            self._saved_steps = read_saved_steps(folder, name)
+        except (OSError, ValueError) as exc:
+            self._saved_steps = []
+            self._on_preflight_warning(f"Earlier steps of {name} can't be shown: {exc}")
+        self._changes.show_changes(None, len(self._saved_steps))
+        self._net.set_directions(path=self._directions(self._saved_steps))
+        self._refresh_measurement_plot()
 
     def _selected_direction(self, step: MeasurementStep) -> tuple[float, float]:
         if self._coord_geo.isChecked():
@@ -1021,13 +1190,30 @@ class MeasurementPanel(QtWidgets.QWidget):
 
     @QtCore.Slot(bool)
     def _on_coordinate_changed(self, checked: bool) -> None:
-        if not checked or not self._completed_steps:
+        if not checked:
             return
-        dec, inc = self._selected_direction(self._completed_steps[-1])
-        self._calc_dec.setText(f'{dec:.1f}')
-        self._calc_inc.setText(f'{inc:.1f}')
-        self._avg_dec.setText(f'{dec:.1f} deg')
-        self._avg_inc.setText(f'{inc:.1f} deg')
+        for row, step in enumerate(self._run_steps):
+            for column, value in enumerate(self._selected_direction(step), start=3):
+                self._results.item(row, column).setText(f'{value:.1f}')
+        name = next(choice.text().upper() for choice in (self._coord_core, self._coord_geo, self._coord_bed)
+                    if choice.isChecked())
+        self._panels.title("live_equal_area").setText(f"EQUAL AREA, {name}")
+        self._panels.title("live_zijderveld").setText(f"ZIJDERVELD, {name}")
+        self._refresh_measurement_plot()
+        if self._live_shown and self._shown_block is not None:
+            self._show_block(*self._shown_block)
+        elif not self._completed_steps:
+            self._net.set_directions(earlier=self._directions(self._other_steps()),
+                                     path=self._directions(self._saved_steps))
+        if not self._completed_steps:
+            return
+        if not self._live_shown:
+            dec, inc = self._selected_direction(self._completed_steps[-1])
+            self._net.set_directions(earlier=self._directions(self._other_steps()),
+                                     path=self._directions(self._sample_steps()[:-1]),
+                                     current=(dec, inc), spread=self._net.spread)
+            self._avg_dec.setText(f'{dec:.1f} deg')
+            self._avg_inc.setText(f'{inc:.1f} deg')
         count = len(self._plot_traces['step'])
         if count:
             self._plot_traces['dec'].clear()
@@ -1071,14 +1257,14 @@ class MeasurementPanel(QtWidgets.QWidget):
         elif stats.signal_to_drift == float("inf"):
             self._sig_drift.setText("stable")
         else:
-            self._sig_drift.setText(f"{stats.signal_to_drift:.2f}")
+            self._set_ratio("_sig_drift", stats.signal_to_drift)
 
         self._update_holder_stats(collection_stats or block_result, holder_status)
         if collection_stats is not None:
             self._avg_csd.setText(f"{collection_stats.fischer_sd_deg:.2f} deg")
             self._avg_csd.setToolTip(f"Fischer circular SD across {collection_stats.position_count} positions "
                                    f"in {collection_stats.block_count} accepted blocks.")
-            self._sig_drift.setText(f"{collection_stats.sig_drift:.2f}")
+            self._set_ratio("_sig_drift", collection_stats.sig_drift)
             self._sig_holder.setToolTip("Collection mean moment / mean block holder magnitude.")
             self._sig_induced.setToolTip("Collection mean moment / mean rotational asymmetry magnitude.")
         else:
@@ -1096,9 +1282,9 @@ class MeasurementPanel(QtWidgets.QWidget):
         """
 
         if block_result is not None:
-            self._sig_holder.setText(f"{float(block_result.sig_holder):.2f}")
+            self._set_ratio("_sig_holder", float(block_result.sig_holder))
             self._sig_holder.setToolTip("Average moment / holder moment for the last block.")
-            self._sig_induced.setText(f"{float(block_result.sig_induced):.2f}")
+            self._set_ratio("_sig_induced", float(block_result.sig_induced))
             self._sig_induced.setToolTip("Average moment / rotational asymmetry for the last block.")
         else:
             self._sig_holder.setText("N/A")
@@ -1112,8 +1298,17 @@ class MeasurementPanel(QtWidgets.QWidget):
 
         self.show_holder_status(holder_status)
 
+    def announce_holder(self, outcome) -> None:
+        """Explain an accepted holder measurement on the page, without stopping the run."""
+        self._holder_notice.show_result(getattr(outcome.correction, "fit", None), outcome.recovery_attempts)
+
+    def announce_done(self) -> None:
+        """VB6 said this in a message box. Here it stays on the page until it is closed."""
+        count = self._run_record.measured
+        self._holder_notice.show_message("Measurements are done.", f"{count} sample{'' if count == 1 else 's'} measured.")
+
     def show_holder_status(self, holder_status: object | None) -> None:
-        self._holder_summary.setText(getattr(holder_status, "summary", ""))
+        self._holder_card.set_summary(getattr(holder_status, "summary", ""))
         if holder_status is None or not getattr(holder_status, "present", False):
             self._holder_id.setText("None")
             self._holder_id.setToolTip(
@@ -1168,31 +1363,27 @@ class MeasurementPanel(QtWidgets.QWidget):
             )
         if not self._plot_curves:
             return
-        if not steps:
-            for curve in self._plot_curves.values():
-                curve.setData([], [])
-            return
-        self._plot_curves["moment"].setData(
-            steps,
-            list(self._plot_traces["moment"]),
-            skipFiniteCheck=True,
-        )
-        self._plot_curves["susceptibility"].setData(
-            steps,
-            list(self._plot_traces["susceptibility"]),
-            skipFiniteCheck=True,
-        )
-        self._plot_curves["zij"].setData(
-            list(self._plot_traces["dec"]),
-            list(self._plot_traces["inc"]),
-            skipFiniteCheck=True,
-        )
+        history = self._sample_steps()
+        self._net.texts = self._zijderveld.texts = [self._step_text(step) for step in history]
+        places = list(range(1, len(history) + 1))
+        self._plot_curves["moment"].setData(places, [step.magn_moment_Am2() for step in history])
+        # Name as many steps as fit; the newest is always named.
+        every = max(1, -(-len(history) // 7))
+        self._plot_graph.getAxis("bottom").setTicks([[
+            (place, step.demag_label) for place, step in zip(places, history) if (len(history) - place) % every == 0]])
+        self._zijderveld.set_vectors([
+            (vector.x, vector.y, -vector.z) for vector in (
+                angular3d_to_viewer_cartesian3d(Angular3D(*self._selected_direction(step), step.moment))
+                for step in history)], saved=len(self._saved_steps))
 
     def _clear_measurement_plot(self) -> None:
         self._completed_steps.clear()
-        for control in (self._coord_geo, self._coord_bed):
-            control.setEnabled(True)
-            control.setToolTip('')
+        self._saved_steps = []
+        self._changes.show_changes(None)
+        self._zijderveld.set_vectors(())
+        self._net.set_directions(path=())
+        self._meta = None
+        self._allow_orientation(True)
         for trace in self._plot_traces.values():
             trace.clear()
         for curve in self._plot_curves.values():
@@ -1311,17 +1502,6 @@ class MeasurementPanel(QtWidgets.QWidget):
             mw.set_status(f"Preflight warning: {msg}")
 
     # ── Public update API ─────────────────────────────────────────────────────
-    def update_squid(self, x: str, y: str, z: str) -> None:
-        self._squid_x.setText(x)
-        self._squid_y.setText(y)
-        self._squid_z.setText(z)
-
-    def update_calculated(self, dec: str, inc: str, moment: str, csd: str) -> None:
-        self._calc_dec.setText(dec)
-        self._calc_inc.setText(inc)
-        self._calc_moment.setText(moment)
-        self._calc_csd.setText(csd)
-
     def set_warning(self, level: str) -> None:
         """level: '' | 'orange' | 'red'"""
         self._warn_orange.setVisible(level == "orange")

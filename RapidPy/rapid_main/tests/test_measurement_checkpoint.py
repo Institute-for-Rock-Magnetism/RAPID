@@ -229,7 +229,7 @@ class MeasurementCheckpointTests(unittest.TestCase):
             window.close()
             second = RecordingBackend()
             reopened, active = make_window(second)
-            active._continue_run_btn.click()
+            active._continue_run_btn.trigger()
             wait_until_settled(active)
             self.assertEqual(second.treatments, ['AF10'])
             self.assertEqual([step.demag_label for step in active._completed_steps], ['NRM', 'AF10'])

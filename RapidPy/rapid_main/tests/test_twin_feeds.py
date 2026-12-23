@@ -115,7 +115,7 @@ class TwinFeedTests(unittest.TestCase):
         board = Mock()
         board.test_version.return_value = 91
         board.run_ramp.return_value = SimpleNamespace(
-            out_count=0, in_count=1, up_count=2, down_start=3, monitor_peak_v=.72, ramp_peak_v=.48,
+            out_count=0, in_count=1, up_count=2, down_start=3, monitor_peak_v=.72, ramp_peak_v=.48, adc_peak_v=None,
             down_slope_vps=.5, timestep_s=.001, points_per_period=100.,
         )
         board.set_af_relays.return_value = 0

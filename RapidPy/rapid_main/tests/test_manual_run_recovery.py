@@ -164,11 +164,11 @@ class ManualRunRecoveryTests(unittest.TestCase):
             self.assertIn('Review Interrupted Run', warning.call_args.args[2])
 
         with patch.object(QtWidgets.QMessageBox, 'exec', return_value=QtWidgets.QMessageBox.StandardButton.Cancel):
-            panel._review_run_btn.click()
+            panel._review_run_btn.trigger()
         self.assertIsNotNone(reconcile_manual_run(self.output, 'A'))
         with (patch.object(QtWidgets.QMessageBox, 'exec', return_value=QtWidgets.QMessageBox.StandardButton.Ok),
               patch.object(QtWidgets.QInputDialog, 'getMultiLineText', return_value=('Specimen set aside.', True))):
-            panel._review_run_btn.click()
+            panel._review_run_btn.trigger()
         self.assertIsNone(reconcile_manual_run(self.output, 'A'))
         self.assertEqual(backend.preflights, 0)
         window.close()

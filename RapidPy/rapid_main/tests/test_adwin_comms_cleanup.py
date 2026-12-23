@@ -299,6 +299,7 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
 
     def test_held_outputs_are_released_before_both_worker_operations(self):
         window = self.make_window(startup=False)
+        window._combo_test.setCurrentIndex(window._combo_test.findData("sine"))
         start_thread = comms.QtCore.QThread.start
         ui_thread = threading.get_ident()
         for handler in (window._run_selftest, window._run_sig):
@@ -347,12 +348,105 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
         fake.process_status.update({4: 7, 5: 12, 6: 12, 7: 0, 8: 1})
         fake.dll.ADB_Stop.return_value = 0
         ctrl.run_dense_loopback = Mock(wraps=ctrl.run_dense_loopback)
-        self.enterContext(patch.dict(os.environ, RAPID_AF_HISTORY_DISABLED="1"))
+        self.station = Path(self.directory.name) / "rapid.json"
+        self.station.write_text(json.dumps(dict(af_demag=dict(axial_frequency_hz=877., transverse_frequency_hz=316.))))
+        self.enterContext(patch.dict(os.environ, RAPID_AF_HISTORY_DISABLED="1", RAPID_CONFIG=str(self.station)))
         self.enterContext(patch("rapidpy_common.adwin_af.time", Mock(monotonic=time.monotonic)))
         window = self.make_window(startup=False)
         window._ctrl = ctrl
+        window._combo_test.setCurrentIndex(window._combo_test.findData("sine"))
         window._spin_amp.setValue(.5)
         return window, fake, wiring
+
+    def ramp_fixture(self, *, gain=.4, reached=None):
+        """A booted board whose ramp ends with the given monitor/drive gain."""
+        window, fake, wiring = self.sine_fixture()
+        table = [[.1, 6.], [1., 60.], [4., 240.]]
+        self.station.write_text(json.dumps(dict(af_demag=dict(
+            enabled=True, system="ADWIN", board=1, monitor_adc_chan=1, ramp_dac_chan=1, calibration_source="VB6",
+            axial_frequency_hz=877., transverse_frequency_hz=316., axial_calibrated=True, transverse_calibrated=True,
+            axial_calibration=table, transverse_calibration=table, axial_max_mT=240., transverse_max_mT=150.,
+            axial_min_mT=1., transverse_min_mT=1., axial_ramp_max_v=9.3, axial_monitor_max_v=10., axial_ramp_up_vps=5.,
+            transverse_ramp_max_v=10., transverse_monitor_max_v=4., transverse_ramp_up_vps=5., io_rate_hz=50000.,
+            ramp_up_min_ms=500., ramp_up_max_ms=1000., ramp_down_min_periods=750, ramp_down_max_periods=5000,
+            ramp_down_periods_per_v=200., hold_peak_periods=100))))
+        ctrl = fake.controller
+        drive = .25
+        monitor = drive * gain if reached is None else reached
+        counts = {31: [32768 + round(monitor * 3276.8 * k) for k in (0, 1, -1, 1, 0)],
+                  32: [32768 + round(drive * 3276.8 * k) for k in (0, 1, -1, 1, 0)]}
+        ctrl.get_data_long = Mock(side_effect=lambda number, first, count: counts[number][:count])
+        ctrl.get_fpar = Mock(side_effect={4: monitor, 5: drive, 6: 2e-5, 7: 57., 32: .3}.__getitem__)
+        fake.process_status.update({4: 7, 5: 7, 6: 7, 7: 2, 8: 4})
+        ctrl.run_ramp = Mock(wraps=ctrl.run_ramp)
+        self.ratio = self.enterContext(patch.object(comms, "recent_ratio", return_value=.4))
+        self.enterContext(patch.dict(os.environ, RAPID_AF_HISTORY_DIR=str(Path(self.directory.name) / "history")))
+        window._combo_test.setCurrentIndex(window._combo_test.findData("calibrated"))
+        window._combo_sig_coil.setCurrentIndex(window._combo_sig_coil.findData("axial"))
+        return window, fake, wiring
+
+    def test_calibrated_ramp_uses_the_vb6_table_and_stays_under_the_drive_limit(self):
+        window, fake, wiring = self.ramp_fixture()
+        window._spin_ramp_field.setValue(6.)
+        self.assertIn("ADC reads 0.100 V (6 mT)", window._lbl_ramp_plan.text())
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        request = fake.controller.run_ramp.call_args.args[0]
+        self.assertEqual((request.active_coil, request.sine_freq_hz, request.ramp_mode), ("axial", 877., 2))
+        self.assertAlmostEqual(request.peak_monitor_voltage, .1)
+        self.assertAlmostEqual(request.ramp_peak_voltage, .093)
+        limits = {call.args[0]: call.args[1] for call in fake.controller.set_fpar.call_args_list}
+        self.assertAlmostEqual(limits[36], .1 / .4 * 1.5)  # half over what this coil should need, not 9.3 V
+        self.assertIn("Reached the target", window._lbl_sig_status.text())
+        self.assertIn("0.250 V drive", window._lbl_sig_status.text())
+        self.wait_for(lambda: bool(window._dense_plot.series))
+        self.assertEqual(len(window._capture.adc_v), 5)
+        self.assertEqual(fake.word, wiring.axial_word)  # held at 0 V like the sine test
+        self.assertTrue(window._outputs_owned())
+
+    def test_uncalibrated_ramp_takes_the_adc_voltage_and_reports_a_short_ramp(self):
+        window, fake, wiring = self.ramp_fixture(reached=.12)
+        window._combo_test.setCurrentIndex(window._combo_test.findData("uncalibrated"))
+        self.assertFalse(window._spin_ramp_monitor.isHidden())
+        self.assertTrue(window._spin_ramp_field.isHidden())
+        window._combo_sig_coil.setCurrentIndex(window._combo_sig_coil.findData("transverse"))
+        window._spin_ramp_monitor.setValue(.2)
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        request = fake.controller.run_ramp.call_args.args[0]
+        self.assertEqual((request.active_coil, request.sine_freq_hz), ("transverse", 316.))
+        self.assertAlmostEqual(request.peak_monitor_voltage, .2)
+        self.assertAlmostEqual(request.ramp_peak_voltage, .25)  # VB6 halves the transverse drive
+        self.assertIn("Ended below the target", window._lbl_sig_status.text())
+
+    def test_ramp_is_refused_without_a_coil_or_above_the_drive_limit(self):
+        window, fake, wiring = self.ramp_fixture()
+        window._spin_ramp_field.setValue(200.)
+        window._run_sig()
+        self.assertIn("above the 1 V limit", window._lbl_sig_status.text())
+        window._spin_ramp_field.setValue(42.)  # starts at 0.65 V but should need 1.75 V
+        window._run_sig()
+        self.assertIn("should need about 1.75 V", window._lbl_sig_status.text())
+        self.ratio.return_value = None  # no good run saved: VB6's starting drive sets the cap
+        window._coil_ratios.clear()
+        window._spin_ramp_field.setValue(6.)
+        self.assertIn("stops at 0.14 V. Run Constant sine first", window._lbl_ramp_plan.text())
+        window._spin_ramp_field.setValue(5.)
+        window._combo_sig_coil.setCurrentIndex(0)
+        window._run_sig()
+        self.assertIn("needs a coil", window._lbl_sig_status.text())
+        fake.controller.run_ramp.assert_not_called()
+
+    def test_stopped_ramp_ends_with_both_dacs_at_zero(self):
+        window, fake, wiring = self.ramp_fixture()
+        fake.process_status[4] = 3  # still ramping
+        window._run_sig()
+        self.wait_for(lambda: bool(fake.controller.set_fpar.call_args_list))
+        window._stop_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertEqual(window._lbl_sig_status.text(), "Stopped.", window._console.toPlainText())
+        fake.dll.ADB_Stop.assert_called()
+        self.assertTrue(fake.controller.last_safe_field_recovery["outputs_zero_confirmed"])
 
     def test_quit_after_axial_loopback_writes_and_verifies_original_hold_off(self):
         station = RelayWiring(("af_common", "transverse", "axial", "irm", "unused", "unused"),
@@ -394,6 +488,96 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
             self.assertEqual(combo.currentData(), coil)
             expected = wiring.safe_off_word if coil == "off" else fake.word
             self.assertIn(f"0x{expected:02X}", window._lbl_sig_word.text())
+
+    def test_selected_coil_sets_and_locks_the_loopback_frequency(self):
+        window, fake, wiring = self.sine_fixture()
+        window._spin_freq.setValue(7)
+        window._spin_iorate.setValue(1000)
+        for index, frequency in ((1, 877), (2, 316), (1, 877)):
+            window._combo_sig_coil.setCurrentIndex(index)
+            self.assertEqual(window._spin_freq.value(), frequency)
+            self.assertFalse(window._spin_freq.isEnabled())
+            self.assertGreaterEqual(window._spin_iorate.value(), 20 * frequency)
+            window._sync_cfg()
+            self.assertEqual(window._cfg.sig_freq, 7)
+        window._spin_freq.setValue(316)  # whatever the field says, the coil decides
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.assertEqual(window._lbl_sig_status.text(), "Done.", window._console.toPlainText())
+        request = fake.controller.run_dense_loopback.call_args.args[0]
+        self.assertEqual((request.active_coil, request.sine_freq_hz), ("axial", 877))
+        window._combo_sig_coil.setCurrentIndex(0)
+        self.assertEqual(window._spin_freq.value(), 7)
+        self.assertTrue(window._spin_freq.isEnabled())
+
+    def test_loopback_refuses_a_coil_with_a_wrong_or_missing_frequency(self):
+        window, fake, wiring = self.sine_fixture()
+        worker = comms.SineLoopbackWorker(fake.controller, 316, .5, 1, 20000, 1, 1, active_coil="axial")
+        failures = []
+        worker.failed.connect(failures.append)
+        worker.run()
+        self.assertIn("axial coil runs only at 877 Hz", failures[0])
+        for text in ("{}", '{"af_demag": {"axial_frequency_hz": 0}}', "broken"):
+            self.station.write_text(text)
+            window._combo_sig_coil.setCurrentIndex(0)
+            window._combo_sig_coil.setCurrentIndex(1)
+            window._run_sig()
+            self.assertFalse(window._has_active_work())
+            self.assertIn("No axial coil frequency is saved", window._lbl_sig_status.text())
+        fake.controller.run_dense_loopback.assert_not_called()
+        self.assertEqual(fake.word, wiring.safe_off_word)
+
+    def test_run_history_lists_saved_runs_and_draws_the_selected_one(self):
+        from rapidpy_common.af_history import AfHistory
+        window, fake, wiring = self.sine_fixture()
+        history = AfHistory(Path(self.directory.name) / "history")
+        for minute, coil, frequency, scale in ((1, "axial", 877., .4), (2, "transverse", 316., .5)):
+            drive = [round(300 * (-1) ** i) for i in range(400)]
+            history.append(dict(source="adwin_comms", operation="sine_loopback", coil=coil, outcome="ok",
+                                utc=f"2026-12-22T22:{minute:02d}:00+00:00", timestep_s=.001, points_per_period=2.,
+                                ramp=dict(sine_freq_hz=frequency, duration_s=.4, active_coil=coil),
+                                ramp_up_last_point=2, ramp_down_first_point=398),
+                           [32768 + round(v * scale) for v in drive], [32768 + v for v in drive])
+        panel = window._run_history
+        panel._history = history
+        panel.refresh()
+        self.wait_for(lambda: panel.table.rowCount() == 2)
+        self.assertEqual([panel.table.item(0, c).text() for c in (2, 3, 6)], ["Transverse", "316 Hz", "0.500"])
+        fake.dll.reset_mock()
+        panel.table.selectRow(1)
+        self.wait_for(lambda: bool(window._dense_plot.series))
+        self.assertIn("Saved run", window._lbl_shown_run.text())
+        self.assertIn("877 Hz", window._lbl_shown_run.text())
+        self.assertAlmostEqual(max(window._capture.adc_v) / max(window._capture.dac_v), .4, places=2)
+        self.assertEqual(fake.dll.mock_calls, [])  # looking never touches the board
+        # A run that starts while a saved one is still opening keeps the plot.
+        panel.table.selectRow(0)
+        window._run_sig()
+        self.wait_for(lambda: not window._has_active_work())
+        self.wait_for(lambda: bool(window._dense_plot.series))
+        self.assertEqual(window._lbl_shown_run.text(), "Latest run")
+
+    def test_dac_and_adc_curves_can_be_switched_off_separately(self):
+        window, *_ = self.sine_fixture()
+        plot = window._dense_plot
+        window._capture = Mock(points_per_period=2., timestep_s=.01)
+        times = [i / 100 for i in range(200)]
+        plot.load_capture(times, ((window._curve_dac, [(-1) ** i * 5. for i in range(200)]),
+                                  (window._curve_adc, [(-1) ** i * .1 for i in range(200)])))
+        self.wait_for(lambda: bool(plot.series))
+        plot.fit()
+        both = plot.view.viewRange()[1]
+        dac, adc = window._curve_switches
+        dac.setChecked(False)
+        self.assertFalse(window._curve_dac.isVisible())
+        self.assertTrue(window._curve_adc.isVisible())
+        self.assertLess(plot.view.viewRange()[1][1], .2)
+        dac.setChecked(True)
+        self.assertEqual(plot.view.viewRange()[1], both)
+        adc.setChecked(False)
+        self.assertFalse(window._curve_adc.isVisible())
+        dac.setChecked(False)
+        plot.redraw()
 
     def test_loopback_keeps_verified_coil_and_lease_across_ui_handoff_until_close(self):
         window, fake, wiring = self.sine_fixture()
@@ -449,7 +633,7 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
             finally:
                 resume.set()
             self.wait_for(lambda: not window._has_active_work())
-            self.assertEqual(window._lbl_sig_status.text(), "Stopped." if code == 0 else "Error.")
+            self.assertEqual(window._lbl_sig_status.text().split()[0], "Stopped." if code == 0 else "Error.")
             self.assertEqual(window._outputs_owned(), code == 0)
             self.assertEqual(fake.word, wiring.transverse_word if code == 0 else wiring.safe_off_word)
             self.assertEqual(window._digout_state, fake.word)
@@ -473,7 +657,7 @@ class AdwinCommsCleanupTests(DiagnosticFixture, unittest.TestCase):
             window._combo_sig_coil.setCurrentIndex(1)
             window._run_sig()
             self.wait_for(lambda: not window._has_active_work())
-            self.assertEqual(window._lbl_sig_status.text(), "Error.")
+            self.assertTrue(window._lbl_sig_status.text().startswith("Error."))
             self.assertFalse(window._outputs_owned())
             self.assertTrue(fake.controller.last_safe_field_recovery["safe_state_confirmed"])
             self.assertEqual(fake.word, wiring.safe_off_word)

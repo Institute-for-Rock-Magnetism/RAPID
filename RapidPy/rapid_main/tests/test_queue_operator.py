@@ -47,6 +47,26 @@ class QueueOperatorTests(backend_fixture.QueueBackendCoordinatorFixture, unittes
         self.assertEqual(context['operator'], 'Operator')
         self.store.verify_history(self.store.pending())
 
+    def test_a_tray_loaded_before_start_measures_from_home_without_the_corner(self):
+        moves = len(self.commands)
+        self.confirm()
+        self.assertFalse(any('135 ' in str(row) or '134 ' in str(row) for row in self.commands[moves:]), 'nothing may move')
+        context = self.store.latest_operator_context(self.session.token)
+        self.assertEqual((context['phase'], context['kind']), ('confirmed', 'load'))
+        self.assertEqual(context['park_record_id'], self.reference.last_record.record_id)
+        with self.session.claim():
+            self.assertTrue(self.backend.queue_file_direction('F1'))
+        worker = self.command(lambda: self.backend.record_queue_tray_confirmation('flip', 'F1', operator='Operator'))
+        self.assertFalse(worker.ok, 'turning samples over still needs the corner')
+        self.load_backend()
+
+    def test_a_table_that_left_home_cannot_start_measuring(self):
+        self.motor._connections[self.axes['changer_x'].port]._serial.status = 48
+        worker = self.command(lambda: self.backend.record_queue_tray_confirmation('load', operator='Operator'))
+        self.assertFalse(worker.ok)
+        self.assertIn('positive XY edges', worker.error)
+        self.assertEqual(self.store.latest_operator_context(self.session.token)['phase'], 'unverified')
+
     def test_unconfirmed_orientation_cannot_authorize_specimen_load(self):
         with self.session.claim(), self.assertRaises(HardwareSafetyError): self.backend.queue_file_direction('F1')
 

@@ -8,6 +8,7 @@ import os
 from typing import Iterable
 
 from rapid_main.data_model import SampleIndexRegistration, SampleIndexRegistrations
+from rapid_main.io.cit_sam import locality_fields
 from rapid_main.io.sam_reader import locality_header_index
 from rapid_main.specimen_paths import contained_path
 
@@ -24,18 +25,7 @@ def _build_rows(raw_lines: Iterable[str]) -> list[str]:
 
 
 def _site_declination(line: str) -> float | None:
-    # CIT has a six-character stride. Preserve an empty third field even
-    # when optional fold and bedding fields follow it.
-    fixed = (len(line) >= 17 and line[5].isspace() and line[11].isspace()
-             and (len(line) == 17 or line[17].isspace()))
-    if fixed:
-        try:
-            float(line[:5])
-            float(line[6:11])
-        except ValueError:
-            fixed = False
-    fields = line.split()
-    text = line[12:17].strip() if fixed else (fields[2] if len(fields) >= 3 else '')
+    text = locality_fields(line)[2]
     if not text:
         return None
     declination = float(text)
@@ -82,17 +72,26 @@ def read_checked_sample_index(path: str | Path) -> SampleIndexRegistrations:
 
 
 def find_sample_codes(folder: str | Path) -> list[Path]:
-    """VB6's sample codes: each subfolder ``X`` that holds ``X\\X.sam``."""
+    """Every ``.sam`` file in this folder and in the folders directly below it.
+
+    VB6 listed only ``X\\X.sam``. Here the file and its folder can have different names.
+    """
     found = []
-    with os.scandir(folder) as entries:
-        for entry in entries:
-            index = Path(entry.path) / f"{entry.name}.sam"
-            try:
-                if entry.is_dir() and index.is_file():
-                    found.append(index)
-            except OSError:
-                continue  # an unreadable subfolder must not hide the others
-    return sorted(found, key=lambda item: item.stem.casefold())
+
+    def look(place, below: bool) -> None:
+        with os.scandir(place) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        if below:
+                            look(entry.path, False)
+                    elif entry.name.lower().endswith(".sam"):
+                        found.append(Path(entry.path))
+                except OSError:
+                    continue  # an unreadable subfolder must not hide the others
+
+    look(folder, True)
+    return sorted(found, key=lambda item: (item.stem.casefold(), str(item).casefold()))
 
 
 def _names_a_sample_file(folder: Path, name: str) -> bool:

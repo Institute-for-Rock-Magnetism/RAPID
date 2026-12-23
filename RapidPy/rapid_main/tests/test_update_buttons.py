@@ -87,6 +87,8 @@ list_ports.comports = lambda *args, **kwargs: []
 app_module = importlib.import_module(module + ".app")
 if module == "usb234_output_test":
     app_module._mcc_devices = lambda: (None, None, [SimpleNamespace(unique_id="DEMO")])
+if module == "com_port_mapper":  # it lists the USB-234 boards as it opens
+    app_module.list_usb234 = lambda: []
 if module == "vrm_logger":  # it looks for the SQUID as it opens
     app_module.MainWindow._find_squid = lambda window: None
 # Both look for their driver as they start; the hardware guard forbids that here.

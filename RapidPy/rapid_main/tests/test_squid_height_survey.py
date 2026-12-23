@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from PySide6 import QtCore, QtWidgets
 
+from rapid_main import gentle_pickup
 from rapid_main.app import MainWindow
 from rapid_main.config import AppConfig
 from rapid_main.hardware_contracts import config_fingerprint
@@ -459,7 +460,14 @@ class NativeTests(QueueStartupFixture, unittest.TestCase):
                 targets.append(target)
             return original_move(axis, target, *args, **kwargs)
 
+        # The slow descent has a time limit, so it must run on the test's clock, not the computer's.
+        descend = gentle_pickup.touch_down
+
+        def touch_down(*args, **kwargs):
+            return descend(*args, **{**kwargs, 'monotonic': self.clock.monotonic})
+
         with (patch.object(self.backend, 'prepare_queue_lifetime', side_effect=prepare),
+              patch.object(gentle_pickup, 'touch_down', touch_down),
               patch.object(squid, 'connect_for_acquisition', side_effect=connect),
               patch.object(squid, 'read_raw_xyz', side_effect=read),
               patch.object(self.motor, 'move_motor', side_effect=move),

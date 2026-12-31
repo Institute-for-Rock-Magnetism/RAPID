@@ -80,7 +80,7 @@ in a `SIMULATED` folder that isn't sent.
 
 ## The run
 
-1. **Sample Queue → 1 File Registry**: choose the sample code. Keep **NRM**, untick **Down**,
+1. **Sample Queue → 1 File Registry**: choose the `.sam` file with **Browse…**. Keep **NRM**, untick **Down**,
    leave **Measurement blocks per cycle** at 1, then select **Add to registry**.
 2. **2 Changer List**: for a single sample use **Pick from a file** and type its cup. For the
    whole file set **First sample in cup** and select **Add to changer list**. Put the samples in

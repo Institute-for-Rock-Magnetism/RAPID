@@ -70,6 +70,43 @@ class SamFilePageTests(unittest.TestCase):
         self.page.set_folder(other.parent)
         self.assertEqual(self.page.code_box.count(), 1, "the file's own folder can be chosen too")
 
+    def browse(self, chosen):
+        button = next(button for button in self.page.findChildren(QtWidgets.QPushButton)
+                      if button.text() == "Browse…")
+        with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(chosen), "")) as dialog:
+            button.click()
+        return dialog.call_args.args
+
+    def test_browse_chooses_the_sam_file_as_in_vb6(self):
+        trip = self.folder / "trip"
+        write_set(trip, "AA01", 2)
+        chosen = write_set(trip, "ZZ09", 3)
+        _parent, _title, start, filters = self.browse(chosen)
+        self.assertEqual(start, str(self.data))
+        self.assertTrue(filters.split(";;")[0].endswith("(*.sam)"), "the dialog shows .sam files first")
+        self.assertEqual(self.page.folder_edit.text(), str(trip), "VB6 showed the folder above ZZ09")
+        self.assertEqual([self.page.code_box.itemText(row) for row in range(2)], ["AA01", "ZZ09"])
+        self.assertEqual(self.page.code_box.currentText(), "ZZ09")
+        self.assertIn("3 samples: ZZ09-01", self.page.info.text())
+        self.page.add_button.click()
+        self.assertEqual(list(self.registered()), [chosen])
+        self.browse("")
+        self.assertEqual(self.page.code_box.currentText(), "ZZ09", "Cancel changes nothing")
+
+    def test_browse_opens_files_that_do_not_match_their_folder(self):
+        loose = self.data / "notes" / "north.sam"
+        loose.write_text("N-1\n", encoding="ascii")
+        self.browse(loose)
+        self.assertEqual(self.page.folder_edit.text(), str(loose.parent))
+        self.assertIn("1 sample: N-1", self.page.info.text())
+        table = self.folder / "lists" / "core.csv"
+        table.parent.mkdir()
+        table.write_text("Sample name\nC-1\nC-2\n", encoding="ascii")
+        self.browse(table)
+        self.assertIn("2 samples: C-1 to C-2", self.page.info.text())
+        self.assertTrue(self.page.add_button.isEnabled())
+        self.assertNotIn("No .sam files", self.page.status.text())
+
     def test_add_to_registry_keeps_order_and_a_click_restores_the_settings(self):
         self.page.open_file(self.second)
         self.page.up.setChecked(False)

@@ -18,19 +18,27 @@ from tests.test_queue_vacuum import SerialInterface
 
 
 class LiftSerial(PositionSerial):
+    """A lift that can't push a sample through the cup floor."""
     home_offset = 200
+    pickup = -2000
+    contact = None              # where the held sample meets the cup floor, counted from the top switch
     def write(self, payload):
+        before = self.position
         super().write(payload)
         if self.port != 'COM5':
             return
         if self.command.startswith('134 '):
             target = int(self.command.split()[1])
             if target == -5000:
-                self.position, self.status = -2000, 0
+                self.position, self.status = self.pickup, 0
             elif target == 195000:
+                if -5000 < before < 0:
+                    self.contact = before - self.home_offset
                 self.position, self.status = self.home_offset, 16
             else:
                 self.status = 16 if target == 0 else 0
+                if self.contact is not None and -5000 < target < self.contact:
+                    self.position = self.contact
         elif self.command == '145':
             self.position = 0
         elif self.command.startswith('11 10 '):
@@ -132,7 +140,7 @@ class QueueLiftTransferTests(QueueLiftFixture, unittest.TestCase):
     def test_supported_return_uses_measured_height_and_release_delay_before_clear(self):
         self.load()
         self.call('lower_for_dropoff')
-        self.assertEqual(self.lift_serial().position, -2480)
+        self.assertEqual(self.lift_serial().position, -2200)
         self.assertEqual(self.context().phase, 'supported')
         before_release = self.clock.time
         with self.session.claim(): self.outputs(False)
@@ -143,6 +151,34 @@ class QueueLiftTransferTests(QueueLiftFixture, unittest.TestCase):
         self.assertTrue(self.vacuum.is_pump_on())
         self.assertFalse(self.vacuum.is_valve_connected())
         self.assertIsNotNone(self.store.pending())
+
+    def test_rigid_specimen_stops_the_lift_above_the_dropoff_target(self):
+        """TEST-01 on 31 December 2026: 2,241 counts tall, target -2,983, stopped at -2,778."""
+        self.enterContext(patch.object(LiftSerial, 'home_offset', -190))
+        self.enterContext(patch.object(LiftSerial, 'pickup', -2949))
+        self.load()
+        self.assertEqual(self.context().sample_height, 2241)
+        before = len(self.lift_serial().writes)
+        self.call('lower_for_dropoff')
+        self.assertEqual(self.lift_serial().position, -2759)
+        moves = [value for value in self.lift_serial().writes[before:] if b' 134 ' in value]
+        self.assertEqual(len(moves), 1)     # no back-off and second press
+        self.assertIn(b' 134 -2983 ', moves[0])
+        self.lift_serial().position = -2778
+        with self.session.claim(): pose = self.lift.verify_vacuum_pose(self.session, field_outputs_off_verified=True)
+        self.assertEqual(pose.record.transfer_context['phase'], 'supported')
+        with self.session.claim(): self.outputs(False)
+        self.call('clear_after_release')
+        self.assertEqual(self.context().phase, 'clear')
+
+    def test_lift_held_above_the_cup_floor_keeps_grip(self):
+        self.load()
+        self.lift_serial().contact = -2140      # 60 counts above first contact
+        with self.assertRaisesRegex(HardwareSafetyError, 'not verified on the floor of cup 1'):
+            self.call('lower_for_dropoff')
+        self.assertTrue(self.vacuum.is_valve_connected())
+        self.assertTrue(self.vacuum.is_pump_on())
+        self.assertEqual(self.context().phase, 'unverified')
 
     def test_lift_home_needs_recorded_pickup_and_acknowledged_grip(self):
         with self.assertRaises(HardwareSafetyError): self.call('home_loaded')

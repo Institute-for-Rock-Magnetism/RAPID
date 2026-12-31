@@ -133,6 +133,20 @@ class QueueLiftTransfer:
             raise HardwareSafetyError('Measured specimen height places dropoff outside the lift envelope.')
         return target
 
+    def _require_supported(self, state, actual):
+        """The lift stopped on the returned specimen, or reached the target below it.
+
+        The target is below first contact, as in VB6, so a rigid specimen stops the lift early.
+        Counts are from the re-homed zero, where the pickup contact is bottom + height.
+        """
+        target = self._dropoff_target(state)
+        contact = self.table.motor.config.sample_bottom + state.sample_height
+        highest = max(target + 150, contact + LIFT_HOLD_COUNTS)
+        if not target - 150 <= actual <= highest:
+            raise HardwareSafetyError(
+                f'The specimen is not verified on the floor of cup {state.original_slot}. The lift is at {actual:,d} '
+                f'counts. It touched the specimen at {contact:,d} and the drop-off target is {target:,d}.')
+
     def _delay(self, seconds):
         deadline = self.monotonic() + seconds
         while True:
@@ -221,9 +235,9 @@ class QueueLiftTransfer:
                 if abs(actual) > 150:
                     raise HardwareSafetyError('Released specimen rod clearance is unverified.')
             else:
-                target = state.pickup_position_raw if state.phase == 'picked' else self._dropoff_target(state)
-                tolerance = LIFT_HOLD_COUNTS if state.phase == 'picked' else 150
-                if (abs(actual - target) > tolerance
+                if state.phase == 'supported':
+                    self._require_supported(state, actual)
+                if (state.phase == 'picked' and abs(actual - state.pickup_position_raw) > LIFT_HOLD_COUNTS
                         or self.table.motor.check_internal_status(self.table.axes['updown'], 4) != 0):
                     raise HardwareSafetyError('The original specimen pickup/support pose changed before grip transition.')
         def after(result, samples):
@@ -338,23 +352,23 @@ class QueueLiftTransfer:
             self.table._clearance(samples)
         def after(result, samples):
             self._at_slot(samples, state.original_slot)
-            if (abs(samples['updown'][-1]['position_raw'] - target) > 150
-                    or self.table.motor.check_internal_status(self.table.axes['updown'], 4) != 0):
+            self._require_supported(state, samples['updown'][-1]['position_raw'])
+            if self.table.motor.check_internal_status(self.table.axes['updown'], 4) != 0:
                 raise HardwareSafetyError('The original-slot supported dropoff pose is unverified.')
             return replace(state, phase='supported')
+        # One slow move, as VB6's SampleDropOff. updown_move would back off and press down again.
+        motor = self.table.motor
         return self._execute(session, state, 'specimen_supported_dropoff',
-            lambda: self.table.motor.updown_move(self.table.axes['updown'], target, 0), before, after, field_proof=field_proof)
+            lambda: motor.move_motor(self.table.axes['updown'], target, int(motor.config.lift_speed_slow)), before, after, field_proof=field_proof)
 
     def clear_after_release(self, session, *, field_outputs_off_verified=False):
         field_proof = self._validate(session, field_outputs_off_verified)
         state = self._state(session, 'supported')
         if self.vacuum.is_valve_connected() is not False:
             raise HardwareSafetyError('Lift clearance requires acknowledged original-slot valve release.')
-        target = self._dropoff_target(state)
         def before(samples):
             self._at_slot(samples, state.original_slot)
-            if abs(samples['updown'][-1]['position_raw'] - target) > 150:
-                raise HardwareSafetyError('The lift moved after the verified supported dropoff.')
+            self._require_supported(state, samples['updown'][-1]['position_raw'])
         def command():
             self._delay(self.dropoff_delay_s)
             return self.table.motor.updown_move(self.table.axes['updown'], 0, 1)

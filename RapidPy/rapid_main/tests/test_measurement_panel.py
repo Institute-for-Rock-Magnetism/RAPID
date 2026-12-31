@@ -586,6 +586,25 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
             panel._panels.dragEnterEvent(event)
             self.assertEqual(event.isAccepted(), taken)
 
+    def test_enlarge_button_says_what_a_click_does(self):
+        window = QtWidgets.QMainWindow()
+        self.addCleanup(window.deleteLater)
+        panel = MeasurementPanel(window)
+        panels = panel._panels
+        button = panels.frame("live_moment").monocle_button
+        self.assertEqual((button.text(), button.toolTip()), ("", "Enlarge this panel"))
+        self.assertFalse(button.icon().isNull())
+        enlarge = button.icon().cacheKey()
+        button.click()
+        QtWidgets.QApplication.instance().processEvents()
+        self.assertEqual(panels.visible_keys(), ["live_moment"])
+        self.assertEqual(button.toolTip(), "Show all panels again")
+        self.assertNotEqual(button.icon().cacheKey(), enlarge)
+        button.click()
+        QtWidgets.QApplication.instance().processEvents()
+        self.assertGreater(len(panels.visible_keys()), 1)
+        self.assertEqual((button.icon().cacheKey(), button.toolTip()), (enlarge, "Enlarge this panel"))
+
     def test_live_baseline_jump_is_explained(self):
         from rapid_main.live_block import ROLES
         panel, monitor = self._live_panel(dict(name='S1'))

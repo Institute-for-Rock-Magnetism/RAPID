@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from rapidpy_common.tiling import TILE_MIME, Split, TilingCanvas, leaves
 
@@ -37,7 +37,49 @@ QFrame#tile QWidget#tileHeader, QFrame#tile[active="true"] QWidget#tileHeader {
 QFrame#tile QLabel#tileTitle, QFrame#tile[active="true"] QLabel#tileTitle {
     color: #7A0219; font-size: 11px; font-weight: 700; background: transparent;
 }
+QFrame#tile QToolButton#tileButton {
+    background: transparent; border: none; border-radius: 6px; padding: 0; margin: 0;
+    min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px;
+}
+QFrame#tile QToolButton#tileButton:hover { background: rgba(122, 2, 25, 22); }
+QFrame#tile QToolButton#tileButton:pressed { background: rgba(122, 2, 25, 48); }
 """
+
+_ICON_SIZE = 14
+_ICON_COLORS = {QtGui.QIcon.Mode.Normal: '#87757A', QtGui.QIcon.Mode.Active: '#7A0219'}  # Active is hover
+
+
+def _size_icon(*, enlarged: bool) -> QtGui.QIcon:
+    """Two arrows along the diagonal: apart to enlarge a panel, together to put it back."""
+    path = QtGui.QPainterPath()
+    if enlarged:
+        corner, tip, tail = (12.25, 5.75), (8.25, 5.75, 8.25, 1.75), (8.25, 5.75, 12.5, 1.5)
+    else:
+        corner, tip, tail = (8.25, 1.75), (12.25, 1.75, 12.25, 5.75), (12.25, 1.75, 8.25, 5.75)
+    path.moveTo(*corner)
+    path.lineTo(*tip[:2])
+    path.lineTo(*tip[2:])
+    path.moveTo(*tail[:2])
+    path.lineTo(*tail[2:])
+    icon = QtGui.QIcon()
+    for mode, color in _ICON_COLORS.items():
+        for scale in (1, 1.25, 1.5, 1.75, 2, 3):  # Windows display scales, so the lines stay sharp
+            side = round(_ICON_SIZE * scale)
+            pixmap = QtGui.QPixmap(side, side)
+            pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+            painter = QtGui.QPainter(pixmap)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+            painter.scale(side / _ICON_SIZE, side / _ICON_SIZE)
+            painter.setPen(QtGui.QPen(QtGui.QColor(color), 1.4, QtCore.Qt.PenStyle.SolidLine,
+                                      QtCore.Qt.PenCapStyle.RoundCap, QtCore.Qt.PenJoinStyle.RoundJoin))
+            painter.drawPath(path)
+            painter.translate(_ICON_SIZE, _ICON_SIZE)
+            painter.rotate(180)  # the second arrow mirrors the first
+            painter.drawPath(path)
+            painter.end()
+            pixmap.setDevicePixelRatio(scale)
+            icon.addPixmap(pixmap, mode)
+    return icon
 
 
 class LivePanels(TilingCanvas):
@@ -46,6 +88,8 @@ class LivePanels(TilingCanvas):
     def __init__(self) -> None:
         super().__init__(workspaces=1, gap=8)
         self._settings = None
+        self._enlarge_icon = _size_icon(enlarged=False)
+        self._restore_icon = _size_icon(enlarged=True)
         self._layout.setContentsMargins(12, 2, 12, 8)
         self.setStyleSheet(_STYLE)
         self._save_later = QtCore.QTimer(self)
@@ -60,13 +104,24 @@ class LivePanels(TilingCanvas):
         column.setContentsMargins(12, 0, 12, 10)
         column.setSpacing(6)
         frame = self.register(key, body, title, closable=False, scroll=False).frame
-        frame.header.setToolTip('Drag to move this panel. Double-click to enlarge it.')
         frame.header.layout().setContentsMargins(12, 3, 6, 2)
-        frame.monocle_button.setToolTip('Enlarge this panel, or put it back')
+        frame.monocle_button.setText('')
+        frame.monocle_button.setIconSize(QtCore.QSize(_ICON_SIZE, _ICON_SIZE))
+        self._sync_size_button(frame)
         return column
 
     def title(self, key: str) -> QtWidgets.QLabel:
         return self.frame(key).title_label
+
+    def _sync_size_button(self, frame) -> None:
+        """Show what a click does now: enlarge the panel, or bring the others back."""
+        enlarged = self.is_monocle()
+        tip = 'Show all panels again' if enlarged else 'Enlarge this panel'
+        frame.monocle_button.setIcon(self._restore_icon if enlarged else self._enlarge_icon)
+        frame.monocle_button.setToolTip(tip)
+        frame.monocle_button.setAccessibleName(tip)
+        frame.header.setToolTip('Double-click to show all panels again.' if enlarged
+                                else 'Drag to move this panel. Double-click to enlarge it.')
 
     # Arrangement ---------------------------------------------------------------
     def reset(self) -> None:
@@ -111,6 +166,8 @@ class LivePanels(TilingCanvas):
 
     def _rebuild_tree(self) -> None:
         super()._rebuild_tree()
+        for spec in self._specs.values():
+            self._sync_size_button(spec.frame)
         self.updateGeometry()
         self.fit()
         self._save_later.start()

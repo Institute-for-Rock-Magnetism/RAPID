@@ -672,7 +672,7 @@ class XYAlignmentDialog(QtWidgets.QDialog):
             except ValueError as exc:
                 raise ValueError(f'Cup {cup} is too close to another cup.') from exc
             # A stopped count between two targets must not match both cups.
-            span = 2 * int(geometry.xy_reach())
+            span = 2 * int(geometry.xy_cup_reach())
             for other, a, b in geometry.xy_positions[:index]:
                 if abs(x-a) <= span and abs(y-b) <= span:
                     raise ValueError(f'Cups {other} and {cup} are too close.')

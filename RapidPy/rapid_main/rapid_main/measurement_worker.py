@@ -285,6 +285,7 @@ class MeasurementWorker(QtCore.QThread):
         self.quicklook_error = ""
         self._error_messages: list[str] = []
         self._recovery_count = 0
+        self.kept_rejections: list[tuple[str, str]] = []
         self._published_paths: dict[str, str] = {}
         self._publish_dir = (
             self._output_dir
@@ -1190,6 +1191,15 @@ class MeasurementWorker(QtCore.QThread):
                 squid_event(self, SquidEventKind.DISCONTINUITY, detail=exc.validation.reason)
                 self._comm_warning(f"rejected SQUID block at {label}: {exc}")
                 recover = getattr(self._backend, "recover_flux_count_discontinuity", None)
+                if attempt >= retry_limit and attempt and callable(recover):
+                    # VB6 takes the last attempt, so one bad specimen does not hold up the tray.
+                    vector = self._coerce_squid_reading(
+                        replace(squid_reading, kept_after_rejection=exc.validation.reason), label)
+                    self.kept_rejections.append((label, exc.validation.reason))
+                    self._emit_warning(
+                        f"{self._meta.name} {label}: kept the last of {attempt + 1} SQUID blocks although its "
+                        f"baseline jumped. Measure this sample again. {exc}")
+                    return vector
                 if attempt >= retry_limit or not callable(recover):
                     raise
                 self._emit_warning(
@@ -1416,6 +1426,8 @@ class MeasurementWorker(QtCore.QThread):
             "holder_record_id": self._holder_record_id,
             "holder_recorded_iso": self._holder_recorded_iso,
             "flux_recoveries": self._recovery_count,
+            "blocks_kept_after_rejection": [
+                dict(label=label, reason=reason) for label, reason in self.kept_rejections],
             "transport_recoveries": len(transport_recoveries),
             "transport_recovery_records": transport_recoveries,
             "block_collection_statistics": deepcopy(self._collection_statistics),
@@ -1552,6 +1564,8 @@ class MeasurementWorker(QtCore.QThread):
             ),
             "run_id": self._run_id,
             "flux_recoveries": self._recovery_count,
+            "blocks_kept_after_rejection": [
+                dict(label=label, reason=reason) for label, reason in self.kept_rejections],
             "transport_recoveries": len(transport_recoveries),
             "transport_recovery_records": transport_recoveries,
             "skipped_duplicate_labels": list(self._skipped_labels),

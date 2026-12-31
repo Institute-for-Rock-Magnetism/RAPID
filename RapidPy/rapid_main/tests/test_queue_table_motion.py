@@ -141,6 +141,26 @@ class QueueTableMotionTests(unittest.TestCase):
         self.assertFalse(self.motion.last_record.safe_state_confirmed)
         self.assertEqual(self.store.pending()['stage']['status'], 'pending')
 
+    def test_lift_just_below_its_switch_is_homed_again(self):
+        lift = self.serial('updown')
+        lift.position, lift.status = -12, 0
+
+        def reach_switch(command):
+            if command.startswith('134 '):
+                lift.status = 16
+        lift.on_write = reach_switch
+        self.assertTrue(self.move().safe_state_confirmed)
+        self.assertEqual(self.moves('updown'), [b'@16 134 288 96637 2500000 -1 1\r\n'])
+        self.assertIn('after_lift_seat', [item['phase'] for item in self.motion.last_record.observations])
+
+    def test_switch_that_stays_off_allows_three_short_rises_and_no_table_move(self):
+        self.serial('updown').status = 0
+        with self.assertRaisesRegex(HardwareSafetyError, 'clearance|top-reference'):
+            self.move()
+        rises = [move for move in self.moves('updown') if move.endswith(b' -1 1\r\n')]
+        self.assertEqual(rises, [b'@16 134 300 96637 2500000 -1 1\r\n'] * 3)
+        self.assertEqual(self.moves('changer_x') + self.moves('changer_y'), [])
+
     def test_y_command_failure_independently_stops_x_and_all_other_axes(self):
         self.serial('changer_y').fail_move = True
         with self.assertRaises(HardwareSafetyError):
@@ -161,6 +181,10 @@ class QueueTableMotionTests(unittest.TestCase):
         phases = [item['phase'] for item in self.motion.last_record.observations]
         self.assertEqual(phases, ['before_move', 'before_retry', 'after_retry'])
 
+    def test_landing_as_far_off_as_twice_the_old_limit_passes(self):
+        self.serial('changer_x').slop = 190
+        self.assertTrue(self.move().safe_state_confirmed)
+
     def test_accurate_landing_is_not_repeated(self):
         self.serial('changer_y').slop = 20
         self.move()
@@ -168,7 +192,7 @@ class QueueTableMotionTests(unittest.TestCase):
         self.assertEqual(len(self.moves('changer_y')), 1)
 
     def test_landing_beyond_reach_cannot_verify_a_move(self):
-        self.serial('changer_y').slop = 110
+        self.serial('changer_y').slop = 210
         with self.assertRaises(HardwareSafetyError):
             self.move()
         self.assertFalse(self.motion.last_record.safe_state_confirmed)

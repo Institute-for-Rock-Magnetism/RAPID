@@ -33,7 +33,7 @@ a verified empty XY location with grip acknowledged and fields verified off. Aft
 the table returns to the original slot, supported dropoff uses the measured height
 in the XY target `SampleBottom + 0.9 * height` with one slow move, as VB6 does. That
 target is below first contact, so a rigid specimen stops the lift early. The specimen counts
-as supported from 150 counts below the target up to 50 counts (0.5 mm) above the height where
+as supported from 150 counts below the target up to 200 counts (2.1 mm) above the height where
 the pickup touched it, or 150 counts above the target if that is higher. A lift that stops
 higher keeps its grip and fails the stage. Fresh position, switch, stationary-axis and
 original-slot checks qualify that support pose.

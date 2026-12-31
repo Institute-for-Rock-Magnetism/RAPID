@@ -1903,6 +1903,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._queue_plan = []
             self._queue_pos = 0
             self._queue_resume_pos = 0
+            self._kept_blocks = []
         else:
             self._queue_resume_pos = self._queue_pos
 
@@ -2178,7 +2179,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if self._queue_meas_pending_start:
                 self._run_measure_command()
                 return
-            self._finalize_queue_run("complete", reason="Queue run complete.")
+            self._finalize_queue_run("complete", reason="Queue run complete." + self._kept_blocks_notice())
             return
 
         if self._queue_meas_pending_start:
@@ -5878,6 +5879,15 @@ class MainWindow(QtWidgets.QMainWindow):
             )
         except Exception:  # noqa: BLE001 - a notice must never disturb a run
             return False
+
+    def note_kept_blocks(self, sample: str, kept) -> None:
+        """Remember specimens whose last SQUID block was kept although its baseline jumped."""
+        names = [f"{sample} ({label})" for label, _reason in kept]
+        self._kept_blocks = [*getattr(self, "_kept_blocks", []), *names]
+
+    def _kept_blocks_notice(self) -> str:
+        names = list(dict.fromkeys(getattr(self, "_kept_blocks", [])))
+        return f" Measure again, the SQUID baseline jumped in all attempts: {', '.join(names)}." if names else ""
 
     def _notify_queue_terminal(self, state: str | None, reason: str | None) -> None:
         detail = reason or ""

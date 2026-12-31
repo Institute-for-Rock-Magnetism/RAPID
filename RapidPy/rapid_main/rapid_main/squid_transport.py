@@ -43,6 +43,7 @@ from rapid_main.config import AppConfig
 from rapid_main.communication_log import CommunicationEvent, CommunicationLogger
 from rapid_main.magnetometer import (
     BracketedMeasurementBlock,
+    DEFAULT_FLUX_RETRIES,
     Position4,
     Vector3,
     ZeroPairValidation,
@@ -392,7 +393,7 @@ class BracketedSquidBackend:
         holder_provider: Callable[[], Position4 | None] | None = None,
         direction_provider: Callable[[], bool] | None = None,
         context_provider: Callable[[], BlockContext] | None = None,
-        flux_discontinuity_retries: int = 2,
+        flux_discontinuity_retries: int = DEFAULT_FLUX_RETRIES,
         transport_retries: int = 1,
         transport_retry_backoff_s: float = 0.25,
         simulated: bool = False,

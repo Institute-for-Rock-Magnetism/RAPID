@@ -162,7 +162,8 @@ class SamFilePage(QtWidgets.QWidget):
         self.folder_edit.setAccessibleName("Data folder")
         self.folder_edit.editingFinished.connect(self._folder_typed)
         browse = QtWidgets.QPushButton("Browse…")
-        browse.clicked.connect(self._browse_folder)
+        browse.setToolTip("Choose a .sam file. The other sample codes beside it are listed too.")
+        browse.clicked.connect(self._browse_file)
         grid.addWidget(caption("Data folder"), 0, 0)
         grid.addWidget(self.folder_edit, 0, 1)
         grid.addWidget(browse, 0, 2)
@@ -172,12 +173,8 @@ class SamFilePage(QtWidgets.QWidget):
             QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.code_box.setMinimumContentsLength(12)
         self.code_box.activated.connect(lambda index: self.open_file(self.code_box.itemData(index)))
-        find = QtWidgets.QPushButton("Find file…")
-        find.setToolTip("Open any .sam or .csv sample list, wherever it is.")
-        find.clicked.connect(self._find_file)
         grid.addWidget(caption("Sample code"), 1, 0)
-        grid.addWidget(self.code_box, 1, 1)
-        grid.addWidget(find, 1, 2)
+        grid.addWidget(self.code_box, 1, 1, 1, 2)
 
         self.info = QtWidgets.QLabel()
         self.info.setAccessibleName("File info")
@@ -357,30 +354,34 @@ class SamFilePage(QtWidgets.QWidget):
             folder = self._host.settings.value(_LAST_FOLDER, "", type=str)
         self.set_folder(folder if folder and Path(folder).is_dir() else self._host.data_dir())
 
-    def set_folder(self, folder: str | Path) -> None:
-        """List the sample codes below ``folder`` and select the first, as VB6 did."""
+    def set_folder(self, folder: str | Path, select: Path | None = None) -> None:
+        """List the sample codes below ``folder`` and open ``select``, or the first as VB6 did."""
         text = str(folder).strip()
         self.folder_edit.setText(text)
         self.folder_edit.setToolTip(text)
         self.code_box.clear()
         self._show_file(None)
         if not text:
-            self._say("Choose the folder that holds your sample sets.", "neutral")
+            self._say("Select Browse and choose a .sam file.", "neutral")
             return
         try:
             codes = find_sample_codes(text)
         except OSError as exc:
             self._say(f"Couldn't open this folder: {exc.strerror or exc}", "error")
+            if select is not None:  # the chosen file may be readable even when its neighbours are not
+                self.open_file(select)
             return
         for path in codes:
             self._list_code(path)
         if not codes:
             self._say("No .sam files here or in the folders directly below. "
-                      "Use Find file to open one from anywhere else.", "warning")
+                      "Use Browse to choose one from anywhere else.", "warning")
+            if select is not None:
+                self.open_file(select)
             return
         if self._host.settings is not None:
             self._host.settings.setValue(_LAST_FOLDER, text)
-        self.open_file(codes[0])
+        self.open_file(codes[0] if select is None else select)
 
     def _list_code(self, path: Path) -> None:
         """Name the folder too when it differs from the file's name."""
@@ -391,16 +392,15 @@ class SamFilePage(QtWidgets.QWidget):
         if self.folder_edit.text().strip() != self.folder_edit.toolTip():
             self.set_folder(self.folder_edit.text())
 
-    def _browse_folder(self) -> None:
-        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Data folder", self.folder_edit.text())
-        if folder:
-            self.set_folder(str(Path(folder)))
-
-    def _find_file(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open sample list", self.folder_edit.text(), "Sample lists (*.sam *.csv);;All files (*)")
-        if path:
-            self.open_file(path)
+    def _browse_file(self) -> None:
+        """Choose the file itself. As in VB6, ``X\\X.sam`` puts the folder above ``X`` in the form."""
+        chosen, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Open sample description file", self.folder_edit.text(),
+            "Sample description files (*.sam);;CSV sample lists (*.csv);;All files (*)")
+        if chosen:
+            path = Path(chosen)
+            own_folder = path.stem.casefold() == path.parent.name.casefold()
+            self.set_folder(path.parent.parent if own_folder else path.parent, select=path)
 
     def open_file(self, path: str | Path) -> bool:
         """Read ``path`` and show its details. Settings already in the registry are restored."""

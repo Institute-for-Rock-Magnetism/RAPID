@@ -561,9 +561,9 @@ No-Comm practice uses the same path under `SIMULATED`.
 Sample Queue follows VB6's steps and uses its names: File Registry, Changer List, Command Queue,
 Start changer. **File Registry** is VB6's Sample Index Registry, and **Changer List** its Sample Settings.
 
-1. **1 File Registry.** Choose the data folder and a sample code, or use **Find
-   file…**. RAPID lists every `.sam` file in that folder and in the folders directly below
-   it. The file and its folder can have different names. VB6 needed them to match. RAPID shows the locality, the sample names and the site coordinates.
+1. **1 File Registry.** Select **Browse…** and choose the `.sam` file, as in VB6. For
+   `X\X.sam` the data folder becomes the one above `X`, and **Sample code** lists every `.sam`
+   file in that folder and in the folders directly below it, so you can pick the next one there. The file and its folder can have different names. VB6 needed them to match. RAPID shows the locality, the sample names and the site coordinates.
    Choose the type of demagnetization step, the directions to measure and the
    measurement blocks per cycle, then select **Add to registry**. **AF** and
    **Rockmag** take their levels from the Sequence page through **Set levels…**.

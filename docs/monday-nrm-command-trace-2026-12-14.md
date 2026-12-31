@@ -144,7 +144,7 @@ charging, firing, bias application or AF ramp is requested. A run still writes f
    and Z readback. Extra settle precedes latches except zero-before. Validate six observations,
    identity, raw components, timing and drift. [Transport](../RapidPy/rapid_main/rapid_main/squid_transport.py)
    allows one whole-block retry after return to 0°/zero, clear/reset and backoff.
-   Flux recovery returns to 0°/zero, repeats clear/reset, delay and relatch before a fresh block
+   Flux recovery returns to 0°/zero if needed and repeats clear/reset before a fresh block
    (default two retries). Exhaustion stops acceptance. Verify scaling before other ranges,
    since the raw transport defaults to range_value 1.
 5. [Reduction](../RapidPy/rapid_main/rapid_main/magnetometer.py) combines −DVM − count × range,

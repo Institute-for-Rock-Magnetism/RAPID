@@ -8,8 +8,9 @@ import time
 from .twin.model import ChangerReading, ValueKind, WorkflowReading
 from .twin.producers import emit, pin_epoch
 
-from rapidpy_common.hardware import sample_dropoff_position
+from rapidpy_common.hardware import MoveResult, sample_dropoff_position
 from rapidpy_common.hardware_safety import HardwareSafetyError
+from rapidpy_common.motor_diagnostic_safety import verify_stopped_in_place
 from .queue_station import _integer
 from .queue_table_motion import QueueTableMoveRecord
 
@@ -74,8 +75,42 @@ class GentlePickup:
     counts_per_cm: float
 
 
+GRIP_SETTLE_S = .3            # VB6 Changer_ProcessSample waits this long after the valve opens
+REST_MAX_AGE_S = 3.           # how long a check that every motor is stopped can stand in for the other axes
+
+
+def settled_pickup(motor, axis, *, sleep, monotonic):
+    """MotorSerialClient.sample_pickup, waiting for a steady reading instead of a fixed second.
+
+    VB6 pauses 1 s so the rod can settle before its position becomes the specimen height.
+    Here the pause ends once the lift has stayed within 2 counts for 0.2 s, and never exceeds 1 s.
+    """
+    config = motor.config
+    motor._check_motion_cancel()
+    torque = round(config.pickup_torque_throttle * config.updown_torque_factor)
+    motor.set_torques(axis, torque, torque, torque, torque)
+    result = motor.move_motor(axis, int(config.sample_bottom), int(config.lift_speed_slow))
+    start, readings = monotonic(), [(monotonic(), result.final_position)]
+    while monotonic() - start < 1.:
+        sleep(.05)
+        readings.append((monotonic(), motor.read_position(axis)))
+        recent = [position for stamp, position in readings if stamp >= readings[-1][0] - .2001]
+        if readings[-1][0] - start >= .2 and max(recent) - min(recent) <= 2:
+            break
+    position = readings[-1][1]
+    motor._check_motion_cancel()
+    motor.zero_target_pos(axis)
+    motor._check_motion_cancel()
+    motor.relabel_pos(axis, position)
+    if motor.check_internal_status(axis, 4) == 1:
+        raise HardwareSafetyError('The tube is on the specimen, but the top switch is still set.')
+    return MoveResult(target=result.target, final_position=position, success=True)
+
+
 class QueueLiftTransfer:
     gentle = None             # a GentlePickup for thin specimens
+    _rest = None              # (time, record, samples, connection) of the last check that every motor is stopped
+    _grip_changed_at = None   # when the valve last switched for this transfer
 
     def __init__(self, table, vacuum, *, monotonic=time.monotonic, twin_feed=None):
         self._twin_feed = twin_feed
@@ -83,7 +118,7 @@ class QueueLiftTransfer:
         settings = table.transfer_settings
         delay = settings.get('dropoff_delay_s')
         if (isinstance(delay, bool) or not isinstance(delay, (int, float)) or not math.isfinite(delay)
-                or delay < 0 or settings.get('grip_settle_s') != .3):
+                or delay < 0 or settings.get('grip_settle_s') != GRIP_SETTLE_S):
             raise HardwareSafetyError('Bind the accepted dropoff delay and legacy grip settling time into the queue motion profile.')
         self.dropoff_delay_s = float(delay)
 
@@ -147,6 +182,29 @@ class QueueLiftTransfer:
                 f'The specimen is not verified on the floor of cup {state.original_slot}. The lift is at {actual:,d} '
                 f'counts. It touched the specimen at {contact:,d} and the drop-off target is {target:,d}.')
 
+    def grip_changed(self):
+        """Start the grip or release pause when the valve switches, as VB6 does."""
+        self._grip_changed_at = self.monotonic()
+
+    def _delay_after_grip(self, seconds):
+        """Wait until the valve has been switched for ``seconds``, counting checks made meanwhile."""
+        changed, self._grip_changed_at = self._grip_changed_at, None
+        self._delay(seconds if changed is None else min(seconds, seconds - (self.monotonic() - changed)))
+
+    def _still_stopped(self):
+        """Confirm the lift is stopped. Check the other axes too, unless that was just done.
+
+        Only the lift moves or carries load between pickup, valve and lift-off. The record
+        identity proves that no table or lift move came after the full check.
+        """
+        rest = self._rest
+        if (rest is None or self.table.last_record is not rest[1]
+                or not 0 <= self.monotonic() - rest[0] <= REST_MAX_AGE_S
+                or self.table.motor._connection_id != rest[3]):
+            return (*self.table._stopped(), None)
+        samples, error = verify_stopped_in_place(self.table.motor, self.table.axes['updown'], sleep=self.table.sleep)
+        return dict(copy.deepcopy(rest[2]), updown=samples), error and f'updown: {error}', rest[0]
+
     def _delay(self, seconds):
         deadline = self.monotonic() + seconds
         while True:
@@ -171,8 +229,10 @@ class QueueLiftTransfer:
         observations, error, result = [], '', None
         final_state = replace(state, phase='unverified')
         try:
-            initial, stop_error = self.table._stopped()
+            initial, stop_error, checked_at = self._still_stopped()
             observations.append({'phase': 'before_move', 'axes': initial})
+            if checked_at is not None:
+                observations[-1]['other_axes_checked_s_ago'] = round(self.monotonic() - checked_at, 3)
             if stop_error:
                 raise HardwareSafetyError(stop_error)
             before(initial)
@@ -186,7 +246,11 @@ class QueueLiftTransfer:
         except Exception as exc:
             error = str(exc) or type(exc).__name__
         finally:
-            cleanup, cleanup_error = self.table._stopped()
+            if command is None and not error:
+                cleanup, cleanup_error = initial, ''      # nothing moved after the check above
+            else:
+                checked_at = self.monotonic()
+                cleanup, cleanup_error = self.table._stopped()
         if not error and not cleanup_error:
             try:
                 if (action == 'verify_specimen_vacuum_pose'
@@ -203,6 +267,8 @@ class QueueLiftTransfer:
             error, cleanup_error, not error and not cleanup_error,
             schema='rapidpy.queue_lift_transfer.v1', transfer_context=final_state.to_dict())
         self.table.last_record = record
+        self._rest = (None if error or cleanup_error else
+                      (self.monotonic() if checked_at is None else checked_at, record, cleanup, self.table.motor._connection_id))
         child.finish(token, self.table.profile, record)
         emit(self, f"phase_exit:{action}", lambda stamp: ChangerReading(
             stamp, original_slot=final_state.original_slot, transfer_phase=final_state.phase,
@@ -220,6 +286,7 @@ class QueueLiftTransfer:
 
     def verify_vacuum_pose(self, session, *, field_outputs_off_verified=False):
         """Record fresh stopped pickup/support/clearance before changing grip."""
+        self._grip_changed_at = None
         field_proof = self._validate(session, field_outputs_off_verified)
         state = self.context(session)
         if state is None or state.phase not in {'picked', 'supported', 'clear'}:
@@ -289,7 +356,8 @@ class QueueLiftTransfer:
             return replace(state, phase='picked', pickup_position_raw=actual)
         return self._execute(session, state, 'specimen_pickup',
             self._touch_down if self.gentle is not None else
-            lambda: self.table.motor.sample_pickup(self.table.axes['updown']), before, after, field_proof=field_proof)
+            lambda: settled_pickup(self.table.motor, self.table.axes['updown'],
+                                   sleep=self.table.sleep, monotonic=self.monotonic), before, after, field_proof=field_proof)
 
     @property
     def _minimum(self):
@@ -311,7 +379,7 @@ class QueueLiftTransfer:
             if abs(samples['updown'][-1]['position_raw'] - state.pickup_position_raw) > LIFT_HOLD_COUNTS:
                 raise HardwareSafetyError('The lift moved after the recorded specimen pickup.')
         def command():
-            self._delay(.3)
+            self._delay_after_grip(GRIP_SETTLE_S)
             return self.table.motor.home_to_top(self.table.axes['updown'])
         def after(result, samples):
             self._at_slot(samples, state.original_slot)
@@ -370,7 +438,7 @@ class QueueLiftTransfer:
             self._at_slot(samples, state.original_slot)
             self._require_supported(state, samples['updown'][-1]['position_raw'])
         def command():
-            self._delay(self.dropoff_delay_s)
+            self._delay_after_grip(self.dropoff_delay_s)
             return self.table.motor.updown_move(self.table.axes['updown'], 0, 1)
         def after(result, samples):
             self._at_slot(samples, state.original_slot)

@@ -382,14 +382,40 @@ class FluxCountDiscontinuityTests(unittest.TestCase):
         kinds = [event.kind for event in record.commands]
         self.assertEqual(kinds[0], "turning.rotate")
         self.assertEqual(kinds[1], "vertical.move")
-        self.assertEqual(kinds[2], "squid.clear_reset")
-        self.assertEqual(kinds[-1], "squid.latch")
+        self.assertEqual(kinds[2:], ["squid.clear_reset"])
         self.assertEqual(vertical.moves, [(ZERO_POSITION, 2)])
         self.assertEqual(turning.angles, [0.0])
         self.assertEqual(transport.reset_count, 1)
         self.assertEqual(record.attempt, 2)
         self.assertTrue(record.started_iso)
         self.assertTrue(record.completed_iso)
+
+    def test_rejected_block_is_repeated_after_one_reset_wait(self) -> None:
+        service, transport, vertical, turning, clock = _build_service()
+        service.acquire()
+        moves, turns, resets = len(vertical.moves), len(turning.angles), transport.reset_count
+        start = clock.monotonic()
+
+        service.recover_flux_count_discontinuity()
+        self.assertAlmostEqual(clock.monotonic(), start, delta=.1)
+        self.assertEqual((len(vertical.moves), len(turning.angles)), (moves, turns))
+        repeat = service.acquire()
+
+        kinds = [event.kind for event in repeat.commands]
+        self.assertEqual(kinds[:5], ["motion.verify_zero", "squid.set_range", "squid.clear_reset", "delay", "squid.latch"])
+        self.assertIn("2.500s", repeat.commands[3].detail)
+        self.assertEqual(transport.reset_count, resets + 2)
+        self.assertEqual(vertical.moves[moves:], [(MEASUREMENT_POSITION, 0), (ZERO_POSITION, 0)])
+
+    def test_repeat_moves_back_to_zero_when_the_lift_has_left_it(self) -> None:
+        service, _transport, vertical, _turning, _clock = _build_service()
+        service.acquire()
+        vertical.move_to(0)
+
+        repeat = service.acquire()
+
+        kinds = [event.kind for event in repeat.commands]
+        self.assertEqual(kinds[:3], ["motion.verify_zero", "turning.rotate", "vertical.move"])
 
     def test_recovery_failure_is_reported_not_swallowed(self) -> None:
         service, _transport, _vertical, _turning, _clock = _build_service(

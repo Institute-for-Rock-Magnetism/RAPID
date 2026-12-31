@@ -5,11 +5,12 @@ from unittest.mock import patch
 
 from rapid_main.config import VacuumConfig
 from rapid_main.diagnostic_services import VacuumBackendAdapter
-from rapid_main.queue_lift_transfer import QueueLiftTransfer
+from rapid_main.queue_lift_transfer import QueueLiftTransfer, settled_pickup
 from rapid_main.queue_station import QueueStationGeometry
 from rapid_main.queue_table_motion import QueueXYTableMotion
-from rapidpy_common.hardware import MotorAxisConfig, MotorControllerConfig
+from rapidpy_common.hardware import MotorAxisConfig, MotorControllerConfig, MoveResult
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore
+from rapidpy_common.motor_diagnostic_safety import verify_stopped_in_place
 from rapidpy_common.motor_routing import RoutedMotorSerialClient
 from rapidpy_common.queue_safety import QueueSafetyStore, QueueWorkflowSession
 from updown_control.app import VacuumController
@@ -151,6 +152,81 @@ class QueueLiftTransferTests(QueueLiftFixture, unittest.TestCase):
         self.assertTrue(self.vacuum.is_pump_on())
         self.assertFalse(self.vacuum.is_valve_connected())
         self.assertIsNotNone(self.store.pending())
+
+    def checked_axes(self, action, *args):
+        """The axes whose stop is verified live during one lift step, in order."""
+        seen = []
+        def verify(motor, axis, **kwargs):
+            seen.append(axis.name)
+            return verify_stopped_in_place(motor, axis, **kwargs)
+        with patch('rapid_main.queue_lift_transfer.verify_stopped_in_place', side_effect=verify), \
+             patch('rapid_main.queue_table_motion.verify_stopped_in_place', side_effect=verify):
+            self.call(action, *args)
+        return seen
+
+    def test_grip_check_after_pickup_looks_at_the_lift_only(self):
+        self.call('pickup', 1, 'S1')
+        self.assertEqual(self.checked_axes('verify_vacuum_pose'), ['updown'])
+        with self.session.claim(): self.outputs(True)
+        self.assertEqual(self.checked_axes('home_loaded'), ['updown', *self.axes])
+        self.assertIn('other_axes_checked_s_ago',
+                      self.store.pending()['stage']['record']['observations'][0])
+
+    def test_grip_check_covers_every_axis_when_the_last_check_is_old(self):
+        self.call('pickup', 1, 'S1')
+        self.clock.sleep(3.1)
+        self.assertEqual(self.checked_axes('verify_vacuum_pose'), list(self.axes))
+
+    def test_grip_check_covers_every_axis_after_a_table_move(self):
+        self.load()
+        with self.session.claim():
+            self.table.move_to_slot(self.session, 1, reference_verified=True, field_outputs_off_verified=True)
+        self.assertEqual(self.checked_axes('lower_for_dropoff')[:4], list(self.axes))
+
+    def test_lift_that_moved_since_pickup_is_caught_before_the_grip(self):
+        self.call('pickup', 1, 'S1')
+        self.lift_serial().position += 60
+        with self.assertRaisesRegex(HardwareSafetyError, 'pickup/support pose changed'):
+            self.call('verify_vacuum_pose')
+
+    def test_grip_and_release_pauses_count_from_the_valve(self):
+        self.call('pickup', 1, 'S1')
+        with self.session.claim(): self.outputs(True)
+        for elapsed, waits in ((0, .3), (.2, .1), (5, 0)):
+            with self.subTest(elapsed=elapsed):
+                self.lift.grip_changed()
+                self.clock.sleep(elapsed)
+                start = self.clock.time
+                self.lift._delay_after_grip(.3)
+                self.assertAlmostEqual(self.clock.time - start, waits)
+        start = self.clock.time
+        self.lift._delay_after_grip(.3)     # the valve time is used once
+        self.assertAlmostEqual(self.clock.time - start, .3)
+
+    def settle(self, readings):
+        readings = iter(readings)
+        class Motor:
+            config = self.motor.config
+            relabelled = None
+            _check_motion_cancel = set_torques = zero_target_pos = lambda *args: None
+            def move_motor(self, axis, target, speed): return MoveResult(target, next(readings), True)
+            def read_position(self, axis): return next(readings)
+            def relabel_pos(self, axis, position): self.relabelled = position
+            def check_internal_status(self, axis, bit): return 0
+        motor, start = Motor(), self.clock.time
+        result = settled_pickup(motor, self.axes['updown'], sleep=self.clock.sleep, monotonic=self.clock.monotonic)
+        self.assertEqual(motor.relabelled, result.final_position)
+        return result.final_position, self.clock.time - start
+
+    def test_pickup_waits_until_the_rod_is_steady_and_never_over_a_second(self):
+        position, waited = self.settle([-2000] * 40)
+        self.assertEqual(position, -2000)
+        self.assertLess(waited, .3)
+        position, waited = self.settle([-1900, -1940, -1970, -1990, -1998, *[-2000] * 40])
+        self.assertEqual(position, -2000)
+        self.assertGreaterEqual(waited, .4)
+        _position, waited = self.settle(range(-1000, -2000, -10))
+        self.assertAlmostEqual(waited, 1., delta=.06)
 
     def test_rigid_specimen_stops_the_lift_above_the_dropoff_target(self):
         """TEST-01 on 31 December 2026: 2,241 counts tall, target -2,983, stopped at -2,778."""

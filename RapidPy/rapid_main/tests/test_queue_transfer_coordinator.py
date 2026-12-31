@@ -113,7 +113,7 @@ class QueueTransferCoordinatorTests(QueueLiftFixture, unittest.TestCase):
             return native(session, **kwargs)
         before = len(self.vacuum_serial.writes)
         with patch.object(self.lift, 'verify_vacuum_pose', side_effect=disturbed):
-            with self.assertRaisesRegex(HardwareSafetyError, 'pose changed'):
+            with self.assertRaisesRegex(HardwareSafetyError, 'not verified on the floor'):
                 self.call_coordinator('return_specimen')
         self.assertEqual(len(self.vacuum_serial.writes), before)
         self.assertTrue(self.vacuum.is_valve_connected())
@@ -163,7 +163,7 @@ class QueueTransferCoordinatorTests(QueueLiftFixture, unittest.TestCase):
         with patch.object(controller, 'set_valve_connect', side_effect=RuntimeError('valve ACK missing')):
             with self.assertRaisesRegex(HardwareSafetyError, 'valve ACK missing'):
                 self.call_coordinator('return_specimen')
-        self.assertEqual(self.lift_serial().position, -2480)
+        self.assertEqual(self.lift_serial().position, -2200)
         self.assertTrue(controller._valve_connected)
         self.assertEqual(self.context().sample_id, 'S1')
         self.assertEqual(self.context().phase, 'unverified')

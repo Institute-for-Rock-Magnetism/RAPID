@@ -151,6 +151,12 @@ class QueueInstrumentLifetime:
         self.closing = True
         self._close(name)
 
+    def close_for_stand_down(self, name):
+        """Close a failed run's handle. The queue stays pending, so this settles nothing."""
+        self.session.child_store._owned()
+        self.closing = True
+        self._close(name)
+
     def _close(self, name):
         if self.closed[name]:
             return

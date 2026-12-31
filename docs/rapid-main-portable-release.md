@@ -181,6 +181,14 @@ start, recovery, and curve acceptance are performed at the desktop.
    pending motion, measurement, treatment or vacuum stages, or publish a shutdown
    whose transport closures were already verified. Field cutoff and motor stop
    leave the original queue latched until specimen support and vacuum are settled.
+   To switch things off yourself first, open **Diagnostics > Vacuum** or **DC Motors**
+   without quitting (tested with simulated hardware only). Opening either one tells the
+   motors to stop and hold, switches off a running AF cooler, and closes the stopped
+   run's connections. The pump and valve stay as they are until you press **Release / all
+   vacuum outputs OFF**. Support the specimen first. DC Motors offers **Stop All Motors**
+   and **Home Z to Top**. Its other moves, new runs and the other instrument tools return
+   after step 8. This needs the vacuum on MCC outputs. With a serial-only vacuum, only
+   DC Motors opens. While a run is active, both stay closed and RAPID offers **Show Run**.
 8. To abort the interrupted queue and shut down the station, sign in and open
    **Diagnostics > Shut Down Interrupted Queue…**. This is available after the
    original worker has exited or after restarting RAPID. A checklist opens. At the

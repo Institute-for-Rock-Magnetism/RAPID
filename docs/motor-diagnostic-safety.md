@@ -22,9 +22,12 @@ reader. Cancelling retains collected points and failure evidence. Scan settling 
 cooperative, and cancellation cannot produce a successful final scan signal.
 
 Cleanup issues a native Stop and reads Quicksilver registers 1 (actual position)
-and 7 (both native velocity words) twice, with a short interval. Both complete
-velocity registers must be zero, and actual positions must be identical. Stable
-position alone does not prove a motor has stopped. A failed Stop acknowledgement
+and 7 (both native velocity words) every 0.05 s for up to 2 s. An axis is stopped
+when two readings in a row show zero velocity and agree within VB6's 5 counts. A
+servo holding its place can keep correcting by a count, and each correction leaves
+a brief velocity reading. It also counts as stopped when 10 readings in a row stay
+within 5 counts, no velocity word exceeds 100 and the velocity isn't constant.
+A steady nonzero velocity is motion, even if the position looks still. A failed Stop acknowledgement
 attempts Halt independently and keeps the recovery pending even if subsequent
 telemetry appears stationary. Invalid telemetry, drifting position or a nonzero
 velocity word retains the latch. Cleanup never homes, zeroes or relabels the axis.

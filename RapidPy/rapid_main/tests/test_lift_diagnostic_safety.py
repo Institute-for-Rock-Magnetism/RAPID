@@ -10,7 +10,7 @@ from updown_control import app as lift
 from rapidpy_common.hardware import MoveResult
 from rapidpy_common.hardware_safety import HardwareSafetyStore, HardwareSafetyError
 from rapidpy_common.motor_diagnostic_safety import (motor_diagnostic_operation, recover_motor_diagnostic,
-                                                 verify_stopped_in_place)
+                                                 samples_show_stopped, verify_stopped_in_place)
 from rapid_main.config import AppConfig
 from rapid_main.hardware_contracts import QueueHardwareBackend
 
@@ -288,6 +288,43 @@ class LiftCompactUiTests(LiftFixture, unittest.TestCase):
         motor.read_registers.side_effect = ((10 * step, 0) for step in range(100))
         _, error = verify_stopped_in_place(motor, lift.MotorAxisConfig('lift', 3, 16), sleep=lambda _: None)
         self.assertIn('motion', error)
+
+    def _verify(self, readings):
+        motor = Mock()
+        motor.read_registers.side_effect = readings
+        return verify_stopped_in_place(motor, lift.MotorAxisConfig('lift', 3, 16), sleep=lambda _: None)
+
+    def test_a_holding_servo_that_corrects_by_a_count_is_stopped(self):
+        # 31 Dec 2026: the lift held 7 to 8 counts at the top while register 7 read -14 and -7.
+        for readings in ([(8, 0), (7, -851975)], [(8, 14 << 16), (7, -851975)]):
+            with self.subTest(readings):
+                samples, error = self._verify(readings * 50)
+                self.assertEqual(error, '')
+                self.assertTrue(samples_show_stopped(samples))
+
+    def test_real_motion_is_never_taken_for_holding_jitter(self):
+        fast = 381 << 16 | 381
+        cases = {
+            'slow creep': [(step, 0 if step % 2 else 1 << 16) for step in range(100)],
+            'fast words, still position': [(7, 0), (7, fast)] * 50,
+            'fast words downward': [(7, 0), (7, -fast)] * 50,
+            'swinging': [(0, 0), (6, 14 << 16)] * 50,
+            'steady velocity, still position': [(7, 14 << 16)] * 100,
+        }
+        for name, readings in cases.items():
+            with self.subTest(name):
+                samples, error = self._verify(readings)
+                self.assertIn('still shows motion. Last 10 readings: position', error)
+                self.assertEqual(len(samples), 2)
+
+    def test_holding_jitter_needs_the_whole_steady_window(self):
+        # Still falling for the first readings, then holding.
+        moving = [(-900 + 100 * step, 381 << 16) for step in range(9)]
+        motor = Mock()
+        motor.read_registers.side_effect = moving + [(8, 0), (7, -851975)] * 50
+        _, error = verify_stopped_in_place(motor, lift.MotorAxisConfig('lift', 3, 16), sleep=lambda _: None)
+        self.assertEqual(error, '')
+        self.assertEqual(motor.read_registers.call_count, 9 + 10)
 
     def test_jitter_and_a_short_settle_count_as_stopped(self):
         motor = Mock()

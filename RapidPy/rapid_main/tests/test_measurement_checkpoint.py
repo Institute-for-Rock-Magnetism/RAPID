@@ -15,7 +15,7 @@ from rapid_main.hardware_contracts import NoCommBackend
 from rapid_main.holder_state import HolderStatus
 from rapid_main.magnetometer import BlockAudit, BracketedMeasurementBlock
 from rapid_main.manual_run_recovery import acknowledge_interruption, reconcile_manual_run
-from rapid_main.measurement_checkpoint import pending_checkpoint
+from rapid_main.measurement_checkpoint import pending_checkpoint, validate_stop_proof
 from rapid_main.measurement_worker import MeasurementWorker
 from rapid_main.panels.measurement import MeasurementPanel
 
@@ -138,6 +138,16 @@ class MeasurementCheckpointTests(unittest.TestCase):
         self.assertFalse(original.checkpoint_saved)
         self.assertIn('unverified return', original._error_messages[0])
         self.assertIsNone(pending_checkpoint(self.output))
+
+    def test_stop_proof_accepts_holding_jitter_and_rejects_motion(self):
+        def proof(*velocities):
+            samples = [dict(position_raw=7, velocity_register=velocity) for velocity in velocities]
+            return dict(safe_state_confirmed=True, simulated=False, axes=dict(updown=samples, turning=samples))
+        validate_stop_proof(proof(0, 0))
+        validate_stop_proof(proof(0, -851975))
+        for moving in ((1, 1), (0, 381 << 16), (0,), (0, None)):
+            with self.subTest(moving), self.assertRaisesRegex(ValueError, 'incomplete or moving'):
+                validate_stop_proof(proof(*moving))
 
     def test_hardware_contract_requires_the_original_holder_before_preflight(self):
         class RoutedFixture(RecordingBackend):

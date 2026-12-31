@@ -2154,6 +2154,43 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         return bool(pending and pending['family'] == 'motion_diagnostic' and
                     pending['profile'].get('helper') == 'rapid_main_dc_motors')
 
+    @property
+    def can_control_stopped_queue(self):
+        """A stopped run is waiting for its shutdown, and it used these same motors."""
+        pending = self._safety_store.pending()
+        if not pending or pending['family'] != 'queue' or pending['profile'].get('helper') != 'rapid_main_queue':
+            return False
+        saved = pending['profile'].get('stage_profiles', {}).get('motion', {}).get('axes', {})
+        wiring = lambda axes: {(axis['motor_id'], axis['address'], axis['port'].upper()) for axis in axes}
+        return bool(saved) and wiring(saved.values()) == wiring(map(asdict, self._axes.values()))
+
+    def _run_beside_stopped_queue(self, call=None):
+        """Stop every motor, then make one allowed move. The queue's own record stays pending throughout."""
+        self._require_connected()
+        with self._state_lock:
+            if self._operation_active:
+                raise HardwareError('Another DC motor operation still owns the station.')
+            self._stop_event.clear()
+            self._operation_active = True
+        self._client._motion_cancel_check = lambda: self._stop_event.is_set() or (
+            self._cancel_check is not None and self._cancel_check())
+        observations = []
+        try:
+            with self._safety_store.operation_lease():
+                if not self.can_control_stopped_queue:
+                    raise HardwareError('The stopped run changed. Reopen DC Motors to check it.')
+                self._observe_stopped(self._axes, observations, 'before')
+                if call is not None:
+                    try:
+                        call(observations)
+                    finally:
+                        self._observe_stopped(self._axes, observations, 'after')
+            return {name: samples[-1]['position_raw'] for name, samples in observations[-1]['axes'].items()}
+        finally:
+            with self._state_lock:
+                self._client._motion_cancel_check = None
+                self._operation_active = False
+
     def set_cancel_check(self, check):
         self._cancel_check = check
 
@@ -2170,6 +2207,11 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
     def _run_motion(self, action, names, parameters, call, *, asynchronous=False, timeout_s=360):
         from rapidpy_common.motor_diagnostic_safety import motor_axes_diagnostic_operation
         self._require_connected()
+        if self.can_control_stopped_queue:
+            if action != 'home_to_top':
+                raise HardwareError('Shut down the stopped run before moving this motor. '
+                                    'Only Stop All Motors and Home Z to Top work until then.')
+            return self._run_beside_stopped_queue(call)
         if any(name not in self._axes for name in names):
             raise ValueError('Unknown DC motor axis.')
         axes = [self._axes[name] for name in names]
@@ -2246,6 +2288,8 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         from rapidpy_common.startup_closeout import owner_of
         from .safety_recovery import pending_recovery_message
         self._require_connected()
+        if expected is None and self.can_control_stopped_queue:
+            return self._run_beside_stopped_queue()
         with self._state_lock:
             if self._operation_active:
                 raise HardwareSafetyError('Stop and wait for the active DC motor command before recovery.')
@@ -2310,7 +2354,7 @@ class DCMotorBackendAdapter(_BaseBackend, DCMotorBackend):
         try:
             with self._safety_store.operation_lease():
                 pending = self._safety_store.pending()
-                if pending is not None:
+                if pending is not None and not self.can_control_stopped_queue:
                     from rapidpy_common.startup_closeout import owner_of
                     from .safety_recovery import pending_recovery_message
                     if pending['family'] != 'motion_diagnostic' or owner_of(pending).app_id != 'rapid_main':
@@ -3655,6 +3699,22 @@ class VacuumBackendAdapter(_BaseBackend, VacuumBackend):
                 self._status = 'Queue vacuum release was acknowledged before transport disconnect.'
             finally:
                 self._operation_active = False
+
+    def queue_stand_down(self, session):
+        """Close a failed queue's transport without commanding the pump or valve."""
+        with self._state_lock:
+            session.child_store._owned()
+            if self._queue_binding is None:
+                return
+            if self._queue_binding.session is not session:
+                raise HardwareError('This vacuum transport is not owned by the requested queue.')
+            self.output_state_known = False
+            controller = self._pump_only_controller
+            if controller is not None:
+                controller.disconnect()
+                if controller.is_connected or controller._serial is not None:
+                    raise HardwareError('The original vacuum transport remains connected.')
+            self._queue_binding = self._pump_only_controller = self._hold_session = None
 
     def queue_release_for_shutdown(self, session, evidence):
         with self._state_lock:

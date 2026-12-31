@@ -902,7 +902,7 @@ class MeasurementPanel(QtWidgets.QWidget):
                 self._acquire_ownerships(mw, owner=owner, queue_run=queue_run,
                                          needs_susceptibility=any(str(label).strip().upper() == "SUSC" for label in labels))
         except DeviceOwnershipError as exc:
-            QtWidgets.QMessageBox.warning(self, "Device Busy", str(exc))
+            QtWidgets.QMessageBox.warning(self, "Instrument in use", str(exc).partition(" (Resource ")[0])
             return False
 
         self.set_specimen_context(sample)

@@ -859,6 +859,46 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         self._bracketed = None
         self._bracketed_geometry_signature = None
 
+    def stand_down_queue_lifetime(self):
+        """Give up the live owner of a failed run, as quitting RAPID and reopening it would.
+
+        The motors are told to stop and hold, and every original connection is closed. No
+        vacuum output is commanded, and the durable queue stays pending for its shutdown.
+        Returns what could not be verified. Raises, still owned, if a handle stays open.
+        """
+        startup = getattr(self, '_queue_startup', None)
+        terminal = getattr(self, '_queue_terminal_cleanup', None)
+        if startup is None or self._safety_store is not startup.session.child_store:
+            raise HardwareError('Only the original failed queue can be stood down.')
+        if terminal is not None and terminal._close_token is not None:
+            raise HardwareError('Use Retry Queue Shutdown to settle the original journaled closes.')
+        session, table = startup.session, startup.table
+        session.child_store._owned()
+        # Release refuses a cooler that is not verified OFF, so stop here before closing anything.
+        startup.cooler.stop()
+        unverified = []
+        if table.motor._connections:
+            _samples, error = table._stopped(available_ports=set(table.motor._connections))
+            if error:
+                unverified.append('Motor stop: ' + error)
+        failures = []
+        try:
+            for name, close in (('motors', table.motor.disconnect),
+                                ('vacuum', lambda: startup.vacuum.queue_stand_down(session)),
+                                ('SQUID', lambda: startup.instruments.close_for_stand_down('squid')),
+                                ('susceptibility', lambda: startup.instruments.close_for_stand_down('susceptibility'))):
+                try:
+                    close()
+                except Exception as exc:
+                    failures.append(f'{name}: {exc}')
+        finally:
+            startup.remember_motor_handles()
+            startup.remember_vacuum_handles()
+        if failures:
+            raise HardwareError('Connections from the failed run are still open. ' + '; '.join(failures))
+        self._detach_queue_lifetime(session)
+        return unverified
+
     def stop_queue_cooling(self):
         startup = getattr(self, '_queue_startup', None)
         if startup is not None:

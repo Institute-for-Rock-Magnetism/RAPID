@@ -60,7 +60,7 @@ from .diagnostic_services import (
     require_squid_ready,
     require_vacuum_ready,
 )
-from .device_ownership import DeviceOwnershipError, DeviceOwnershipManager, busy_message
+from .device_ownership import RESOURCE_LABELS, DeviceOwnershipError, DeviceOwnershipManager, busy_message
 from .update_gate import busy_reason, install_in_progress, track_external_process
 from .instrument_monitor import InstrumentMonitor
 from .twin import TwinFeed, TwinStore, geometry_from_config, render_state
@@ -82,6 +82,7 @@ from rapidpy_common.notify import (
 )
 from .data_sync import DataSync
 from .dialogs.data_sync import DataSyncDialog
+from .dialogs.device_busy import ask_device_busy
 from .dialogs.help_search import (
     GuideSection, HelpSearchDialog, MenuSearchField, SearchEntry, guide_entries, menu_entries, panel_entries,
     vb6_entries,
@@ -634,6 +635,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._queue_worker_command = None
         self._queue_pending_finalize = None
         self._queue_recovery_running = self._close_after_queue_shutdown = False
+        self._queue_stand_down = None      # what to open once a failed run has let go of the instrument
+        self._queue_stood_down = None      # the session whose connections are already closed
+        self._tool_after_close = None
         self._queue_settle_timer = QtCore.QTimer(self)
         self._queue_settle_timer.setSingleShot(True)
         self._queue_settle_timer.timeout.connect(self._queue_command_settled)
@@ -1223,7 +1227,8 @@ class MainWindow(QtWidgets.QMainWindow):
         elif self._queue_native_session is not None or (
                 status.kind == 'own' and status.owner.panel == 'Recover Interrupted Queue'):
             label, fix = 'Fix Now…', self._fix_interrupted_queue
-            note = ('Fix Now closes the interrupted run. RAPID switches the field outputs off, raises the tube if it '
+            note = (f'You can still use Diagnostics > {self._tools_beside_stopped_run()} before that.\n\n'
+                    'Fix Now closes the interrupted run. RAPID switches the field outputs off, raises the tube if it '
                     'is down and switches the vacuum off. It asks you to confirm first.')
         elif status.kind == 'own':
             label, fix = 'Fix Now…', self._open_pending_recovery
@@ -1839,7 +1844,8 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception as exc:
                 self.set_status('Original queue ownership cannot be released: ' + str(exc))
                 return False
-            if (not state or state['family'] != 'queue' or state['token'] != session.token
+            stood_down = getattr(self, '_queue_stood_down', None) is session
+            if not stood_down and (not state or state['family'] != 'queue' or state['token'] != session.token
                     or state['status'] != 'verified' or self._measurement_backend._client._connections
                     or self._vacuum_backend._queue_binding is not None
                     or self._queue_native_startup is None
@@ -1850,7 +1856,7 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception as exc:
                 self.set_status('Original queue ownership cannot be released: ' + str(exc))
                 return False
-            self._queue_native_session = self._queue_native_startup = None
+            self._queue_native_session = self._queue_native_startup = self._queue_stood_down = None
             self._queue_loaded_command = None
             self._queue_meas_pending_start = False
         if self._queue_lease is None:
@@ -2088,6 +2094,110 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_flow_state('returning')
         self.set_status(starting)
         return True
+
+    def _can_stand_down_queue(self, resource, owner):
+        """A failed run still holds the instrument, but nothing is running and this window can help."""
+        terminal = getattr(self._measurement_backend, '_queue_terminal_cleanup', None)
+        return bool(self._queue_native_session is not None and self._uses_native_queue()
+                    and not self._queue_active and not self._shutdown_cleanup_requested
+                    and self._queue_command_thread is None and self._queue_pending_finalize is None
+                    and not self._measurement.is_active()
+                    and (terminal is None or terminal._close_token is None)
+                    and ((resource, owner) == ('changer', 'dc_motors_panel')
+                         or (resource, owner) == ('vacuum', 'vacuum_panel')
+                         and getattr(self._vacuum_backend, 'manual_mcc_release_available', False) is True))
+
+    def _tools_beside_stopped_run(self):
+        vacuum = getattr(self._vacuum_backend, 'manual_mcc_release_available', False) is True
+        return 'Vacuum and DC Motors' if vacuum else 'DC Motors'
+
+    def _stand_down_failed_queue(self, then):
+        """Close the failed run's connections, as quitting and reopening RAPID did, then call ``then``.
+
+        The pump and valve stay as they are, and the run stays recorded for its shutdown.
+        """
+        reason = self._error_reason or 'The run stopped with an error.'
+        finalize = dict(state='error', reason=reason, return_to_safe=False)
+        session = self._queue_native_session
+
+        def run():
+            unverified = self._measurement_backend.stand_down_queue_lifetime()
+            self._queue_stood_down = session
+            if unverified:
+                finalize['reason'] += ' ' + '; '.join(unverified)
+
+        self._queue_pending_finalize, self._queue_stand_down = finalize, then
+        self._start_queue_command_worker(None, run, [], recover_on_error=False)
+        self.set_status('Freeing the instrument from the stopped run. The vacuum stays as it is.')
+
+    def _stand_down_finished(self, ok, reason, then):
+        self._show_pending_recovery(self._pending_hardware_status())
+        self.set_status(reason)
+        if ok and self._queue_native_session is None:
+            self._defer_window_callback(0, then)
+            return
+        if ask_device_busy(self, 'The stopped run still holds the instrument', reason,
+                           [('fix', 'Shut Down Interrupted Run…')]) == 'fix':
+            self._fix_interrupted_queue()
+
+    def _resolve_busy_device(self, resource, owner, exc, retry):
+        """A tool could not open. Free the device where that is safe, else say what holds it."""
+        if self._can_stand_down_queue(resource, owner):
+            self._stand_down_failed_queue(retry)
+            return
+        holder = self._ownership.owner_of(resource)
+        existing = self._owned_dialogs.get(resource)
+        text, actions = str(exc).partition(' (Resource ')[0], []
+        if holder is not None and existing is not None and shiboken6.isValid(existing):
+            name = existing.windowTitle() or 'the other window'
+            text = (f'{name} is using {RESOURCE_LABELS.get(resource, resource)}. Only one window can control it at a '
+                    f'time.\n\nSwitch closes {name} safely first, then opens the one you asked for.')
+            actions = [('switch', 'Switch'), ('show', f'Show {name}')]
+        elif holder == 'queue_workflow' and self._queue_native_session is not None and not self._queue_active:
+            if self._queue_command_thread is not None or self._measurement.is_active():
+                text = 'The run is still stopping. Try again in a moment.'
+            else:
+                text = 'The stopped run still holds this device. Shut the run down to free it.'
+                actions = [('fix', 'Shut Down Interrupted Run…')]
+        elif holder == 'queue_workflow':
+            text = 'A run is using the instrument. Pause or halt it first.'
+            actions = [('run', 'Show Run')]
+        elif holder is None:
+            status = self._pending_hardware_status()
+            if status.kind == 'own' and status.owner.panel == 'Recover Interrupted Queue':
+                text = ('A stopped run has not been shut down yet. Until it is, only '
+                        f'{self._tools_beside_stopped_run()} can control the instrument.')
+                actions = [('fix', 'Shut Down Interrupted Run…')]
+        choice = ask_device_busy(self, 'Instrument in use', text, actions)
+        if choice == 'fix':
+            self._fix_interrupted_queue()
+        elif choice == 'run':
+            self.navigate_to('measure')
+        elif choice == 'show' and shiboken6.isValid(existing):
+            self._present_tool(existing, f'tool:{resource}', existing.windowTitle())
+        elif choice == 'switch':
+            self._switch_tool(existing, retry)
+
+    def _switch_tool(self, existing, retry):
+        """Open the new tool when the old one has closed and released its device."""
+        if not shiboken6.isValid(existing):
+            retry()
+            return
+        request = self._tool_after_close = object()
+
+        def opened():
+            if self._tool_after_close is request:
+                self._tool_after_close = None
+                self._defer_window_callback(0, retry)
+
+        def expire():
+            if self._tool_after_close is request:
+                self._tool_after_close = None
+                self.set_status('The other window is still open. Close it, then try again.')
+
+        existing.destroyed.connect(opened)
+        self._defer_window_callback(20_000, expire)
+        existing.close()
 
     def _queue_recovery_finished(self, ok, reason):
         self._queue_recovery_running = False
@@ -2560,11 +2670,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 pending['reason'] = (failure_reason or pending.get('reason') or 'Queue stopped') + ': ' + worker.error
             if 'recovery remains unverified' in worker.error or command is None and not worker.ok:
                 pending['state'] = 'error'
+            stand_down, self._queue_stand_down = self._queue_stand_down, None
             if self._queue_native_session is not None and command is not None:
                 pending['return_to_safe'] = True
             self._finalize_queue_run(**pending)
             if self._queue_recovery_running:
                 self._queue_recovery_finished(worker.ok, pending['reason'])
+            if stand_down is not None:
+                self._stand_down_finished(worker.ok, pending['reason'], stand_down)
         elif not worker.ok:
             self._finalize_queue_run('error', reason=f'Queue {command.command_type} failed: {worker.error}', return_to_safe=False)
         else:
@@ -3065,6 +3178,8 @@ class MainWindow(QtWidgets.QMainWindow):
             vacuum_recovery = resource == 'vacuum' and owner == 'vacuum_panel' and getattr(vacuum, 'can_recover_pending', False) is True
             mcc_safe_off = (resource == 'vacuum' and owner == 'vacuum_panel'
                             and getattr(vacuum, 'manual_mcc_release_available', False) is True)
+            queue_motors = (resource == 'changer' and owner == 'dc_motors_panel'
+                            and getattr(getattr(self, '_dc_motor_backend', None), 'can_control_stopped_queue', False) is True)
             irm_recovery = resource == 'af_demag' and owner == 'irm_panel'
             treatment_recovery = owner == 'irm_panel' and resource in {'measurement', 'changer', 'af_demag', 'irm'} and MainWindow._can_recover_manual_treatment(backend)
             transverse_recovery = False
@@ -3075,7 +3190,7 @@ class MainWindow(QtWidgets.QMainWindow):
             unresolved = any(getattr(backend, name, False) is True for name in ('has_unresolved_hardware_fault', 'has_unresolved_pulse_fault', 'has_unresolved_rotation_fault'))
         except HardwareSafetyError as exc:
             raise DeviceOwnershipError(str(exc)) from exc
-        recovery_owner = dc_recovery or vacuum_recovery or treatment_recovery or transverse_recovery
+        recovery_owner = dc_recovery or queue_motors or vacuum_recovery or treatment_recovery or transverse_recovery
         reason = MainWindow._calibration_admission_reason(self, recovery_owner=recovery_owner or mcc_safe_off)
         if reason:
             raise DeviceOwnershipError(reason)
@@ -3659,6 +3774,8 @@ class MainWindow(QtWidgets.QMainWindow):
             modal=False,
         )
 
+        if "changer" not in self._owned_dialogs:
+            return      # refused, or still waiting for a stopped run to let go
         # Ensure all configured port settings are visible if user asks to open again.
         if self.config.changer.port:
             self.set_status(f"DC Motor dialog opened for {self.config.changer.port}.")
@@ -4561,7 +4678,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             lease = self.acquire_device(resource, owner, allow_reentrant=False)
         except DeviceOwnershipError as exc:
-            QtWidgets.QMessageBox.warning(self, "Device Busy", str(exc))
+            self._resolve_busy_device(resource, owner, exc, lambda: self._run_owned_dialog(
+                resource, owner, dialog_factory, modal=modal))
             return
 
         if not callable(dialog_factory):

@@ -942,6 +942,12 @@ class DCMotorDialog(QtWidgets.QDialog):
         self._console.appendPlainText(f"Selected {self.axis_combo.currentText()}")
         self._refresh_axis_summary()
 
+    def _beside_stopped_queue(self):
+        try:
+            return getattr(self._backend, 'can_control_stopped_queue', False) is True
+        except Exception:  # an unreadable safety file is reported by the command itself
+            return False
+
     def _start_command(self, label, action, *, requires_connected=True, recovery=False):
         if self._recovery_only and not recovery:
             self._log('Only stopped-state recovery is available while calibration is blocked.')
@@ -976,7 +982,8 @@ class DCMotorDialog(QtWidgets.QDialog):
         if not callable(action):
             self._log('No-comm diagnostics have no physical stop recovery.')
             return
-        self._start_command('Verify stopped recovery', action, recovery=True)
+        self._start_command('Stop all motors' if self._beside_stopped_queue() else 'Verify stopped recovery',
+                            action, recovery=True)
 
     def _command_succeeded(self, label, result):
         self._last_command_error = ''
@@ -1016,7 +1023,8 @@ class DCMotorDialog(QtWidgets.QDialog):
                 self.close()
 
     def _connect(self) -> None:
-        if self._recovery_only and getattr(self._backend, 'can_recover_pending', False) is not True:
+        if (self._recovery_only and getattr(self._backend, 'can_recover_pending', False) is not True
+                and not self._beside_stopped_queue()):
             self._log('The stopped-state recovery has already settled.')
             return
         if self._fixed_wiring:
@@ -1088,6 +1096,17 @@ class DCMotorDialog(QtWidgets.QDialog):
         if self._recovery_only:
             self.connect_btn.setEnabled(self.connect_btn.isEnabled() and recovery_required)
             self.read_hole_btn.setEnabled(False)
+        stopped_queue = self._beside_stopped_queue()
+        self.recover_stop_btn.setText('Stop All Motors' if stopped_queue else 'Recover: Verify Stopped')
+        if stopped_queue:
+            for widget in (self.move_btn, self.spin_btn, self.goto_hole_btn, self.home_xy_btn, self.corner_btn,
+                           self.pickup_btn, self.dropoff_btn, self.reference_chain_btn):
+                widget.setEnabled(False)
+            self.connect_btn.setEnabled(self._backend_available and not self._connected and not busy)
+            self.home_top_btn.setEnabled(self._connected and not busy and 'Up/Down' in self._axes)
+            if not busy:
+                self._set_status('A stopped run is still open. Stop All Motors and Home Z to Top work now. '
+                                 'The other moves return after Diagnostics > Shut Down Interrupted Queue.')
         self.stop_motion_btn.setEnabled(self._command_thread is not None or active)
         self.recover_stop_btn.setEnabled(self._connected and not busy)
         if self._last_command_error:
@@ -1105,7 +1124,7 @@ class DCMotorDialog(QtWidgets.QDialog):
         self.move_btn.setText(f"Move {name}" if name else "Move Axis")
         self.move_btn.setAccessibleName(self.move_btn.text())
         lift = self._selected_axis() == "Up/Down"
-        self.home_top_btn.setVisible(lift)
+        self.home_top_btn.setVisible(lift or self._beside_stopped_queue())
         self.depth_label.setVisible(lift)
         self._update_depth()
 
@@ -1182,8 +1201,14 @@ class DCMotorDialog(QtWidgets.QDialog):
             lambda: self._backend.reference_chain_slot(hole=hole, empty_rod_confirmed=True))
 
     def _home_to_top(self) -> None:
+        stopped_queue = self._beside_stopped_queue()
+        if stopped_queue and QtWidgets.QMessageBox.question(
+                self, 'Raise the tube', 'Raise the glass tube to its top switch?\n\n'
+                'If the vacuum is on, the tube lifts the specimen with it. If it is off, check that the specimen '
+                'is resting in its cup. Keep your hands clear.') != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
         self._select_axis('Up/Down')
-        self._start_command('Home to top', self._backend.home_to_top)
+        self._start_command('Home to top', self._backend.home_to_top, recovery=stopped_queue)
 
     def _home_xy_to_center(self) -> None:
         action = self._backend.home_xy_to_center

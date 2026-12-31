@@ -55,6 +55,7 @@ from rapid_main.magnetometer import (
     SquidObservation,
     Vector3,
     ZeroPairValidation,
+    validate_zero_pair,
 )
 
 ZERO_HOLDER: Position4 = (
@@ -68,6 +69,9 @@ ZERO_HOLDER: Position4 = (
 #: closes the block with a full 360-degree turn back to the start orientation.
 POSITION_ANGLES_DEG: tuple[float, float, float, float] = (0.0, 90.0, 180.0, 270.0)
 BLOCK_CLOSING_ANGLE_DEG = 360.0
+
+#: How often an unusual first zero is read again before the block goes ahead with it.
+FIRST_ZERO_RETRIES = 2
 
 #: A repeated block skips its opening moves when the specimen is this close to zero.
 AT_ZERO_COUNTS = 50
@@ -321,6 +325,31 @@ class BracketedAcquisition:
     motion_traces: tuple[Any, ...] = ()
 
 
+class ZeroReference:
+    """The first zero of the last block whose two zeros agreed.
+
+    After ``CLP``/``RC`` the first zero repeats closely from block to block. One
+    that differs by more than the zero-pair limit leads to a rejected block about
+    50 s later, so it is worth another look before the specimen is lowered.
+    """
+
+    def __init__(self) -> None:
+        self._key: object = None
+        self._vector: Vector3 | None = None
+
+    def accept(self, key: object, zero_before: Vector3, zero_after: Vector3) -> None:
+        if validate_zero_pair(zero_before, zero_after).valid:
+            self._key, self._vector = key, zero_before
+
+    def unusual(self, key: object, zero: Vector3) -> str:
+        if self._vector is None or self._key != key:
+            return ""
+        check = validate_zero_pair(self._vector, zero)
+        return "" if check.valid else ", ".join(
+            f"{axis}={delta:.6f}" for axis, delta in zip(AXIS_NAMES, check.deltas)
+            if axis in check.discontinuous_axes)
+
+
 def _default_id_factory() -> Callable[[str], str]:
     counter = itertools.count(1)
 
@@ -351,8 +380,10 @@ class BracketedAcquisitionService:
         motion_capture: Any | None = None,
         observation_sink: Callable[[SquidObservation, float], None] | None = None,
         twin_feed=None,
+        zero_reference: ZeroReference | None = None,
     ) -> None:
         self._transport = transport
+        self._zero_reference = zero_reference
         self._vertical = vertical
         self._turning = turning
         self._config = config
@@ -455,6 +486,9 @@ class BracketedAcquisitionService:
             turn_angle_deg=self._turning.angle(),
             log=log,
         )
+        zero_key = (range_label, _as_vector3(cfg.axis_calibration))
+        if self._zero_reference is not None:
+            zero_before = self._recheck_first_zero(zero_before, zero_key, range_label, log)
 
         # 5) Lower to the measurement position and re-assert the 0-degree turn.
         self._ended_at_zero = False
@@ -497,6 +531,8 @@ class BracketedAcquisitionService:
         )
 
         self._check_cancel()
+        if self._zero_reference is not None:
+            self._zero_reference.accept(zero_key, zero_before.calibrated_vector, zero_after.calibrated_vector)
         completed_iso = self._clock.now().isoformat()
         observations = (zero_before, *positions, zero_after)
         audit = BlockAudit(
@@ -653,6 +689,30 @@ class BracketedAcquisitionService:
         return log.snapshot()
 
     # -- internals ---------------------------------------------------------
+
+    def _recheck_first_zero(self, zero, key, range_label: str, log: _CommandLog) -> SquidObservation:
+        """Read an unusual first zero again before spending a block on it.
+
+        The first look only waits, so the record shows whether the SQUID was
+        still settling. The next one clears and resets the counters as well.
+        The zero-pair limit still decides whether the finished block is valid,
+        so a baseline that really has moved costs a few seconds and goes ahead.
+        """
+        for attempt in range(FIRST_ZERO_RETRIES):
+            unusual = self._zero_reference.unusual(key, zero.calibrated_vector)
+            if not unusual:
+                break
+            with log.record("squid.first_zero_recheck",
+                            f"attempt={attempt + 1} differs from the last accepted first zero: {unusual}"):
+                pass
+            if attempt:
+                with log.record("squid.clear_reset", "axis=A commands=CLP,RC (first zero)"):
+                    self._transport_call("clear/reset counters axis=A",
+                                         lambda: self._transport.clear_and_reset_counters("A"))
+                self._delay(self._config.arc_delay_s, log, "post-reset settle")
+            zero = self._observe(role="zero-before", sequence_index=0, settle=not attempt,
+                                 range_label=range_label, turn_angle_deg=self._turning.angle(), log=log)
+        return zero
 
     def _at_zero(self, log: _CommandLog) -> bool:
         """True when the last block left the specimen at zero and it is still there.

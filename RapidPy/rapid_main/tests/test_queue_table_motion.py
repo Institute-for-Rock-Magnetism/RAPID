@@ -105,6 +105,27 @@ class QueueTableMotionTests(unittest.TestCase):
         self.assertEqual(self.store.verify_history(root), 1)
         self.assertIsNotNone(root)
 
+    def test_lift_holding_jitter_does_not_stop_the_table_move(self):
+        # The five-sample NRM run of 31 Dec 2026 stopped here on its way to cup 5.
+        lift = self.serial('updown')
+
+        def jitter(command):
+            if command.startswith('12 '):
+                lift.position, lift.velocity = (7, -851975) if lift.position == 8 else (8, 0)
+        lift.on_write = jitter
+        self.assertTrue(self.move().safe_state_confirmed)
+
+    def test_a_lift_that_is_still_moving_stops_the_table_move(self):
+        lift = self.serial('updown')
+
+        def fall(command):
+            if command.startswith('12 '):
+                lift.position, lift.velocity = lift.position - 10, -(14 << 16)
+        lift.on_write = fall
+        with self.assertRaisesRegex(HardwareSafetyError, 'still shows motion'):
+            self.move()
+        self.assertEqual(self.moves('changer_x') + self.moves('changer_y'), [])
+
     def test_empty_xy_location_uses_pair_not_chain_counts(self):
         self.move(46)
         self.assertEqual(self.geometry.verify_empty_xy_readback(46,

@@ -7,7 +7,7 @@ import math
 import uuid
 
 from rapidpy_common.hardware_safety import HardwareSafetyError, _canonical
-from rapidpy_common.motor_diagnostic_safety import POSITION_JITTER
+from rapidpy_common.motor_diagnostic_safety import samples_show_stopped
 from rapidpy_common.queue_safety import QueueSafetyStore, QueueWorkflowSession
 from rapidpy_common.vacuum_diagnostic_safety import vacuum_output_evidence
 from .af_treatment import QueueRunCooler
@@ -97,10 +97,7 @@ def _terminal_record(store, state, operator):
                 or pose['station_profile'] != pose_stage['profile']
                 or pose['error'] or pose['cleanup_error'] or set(observations) != axes
                 or len(pose['observations']) != len(axes)
-                or any(len(samples) != 2 or any(type(sample['velocity_register']) is not int
-                       or sample['velocity_register'] != 0 or type(sample['position_raw']) is not int
-                       for sample in samples) or abs(samples[0]['position_raw'] - samples[1]['position_raw']) >= POSITION_JITTER
-                       for samples in observations.values())):
+                or not all(samples_show_stopped(samples) for samples in observations.values())):
             raise ValueError('Original stopped-axis and empty-rod clearance evidence is incomplete.')
         field_stage = store.stage_event(token, pose_event['previous'])['stage']
         field = _safe_record(field_stage, 'field_outputs', 'rapidpy.queue_field_outputs.v1')

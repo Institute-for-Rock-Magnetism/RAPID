@@ -382,7 +382,7 @@ class FluxCountDiscontinuityTests(unittest.TestCase):
         kinds = [event.kind for event in record.commands]
         self.assertEqual(kinds[0], "turning.rotate")
         self.assertEqual(kinds[1], "vertical.move")
-        self.assertEqual(kinds[2:], ["squid.clear_reset"])
+        self.assertEqual(kinds[2:], ["squid.clear_reset", "delay"])
         self.assertEqual(vertical.moves, [(ZERO_POSITION, 2)])
         self.assertEqual(turning.angles, [0.0])
         self.assertEqual(transport.reset_count, 1)
@@ -390,14 +390,14 @@ class FluxCountDiscontinuityTests(unittest.TestCase):
         self.assertTrue(record.started_iso)
         self.assertTrue(record.completed_iso)
 
-    def test_rejected_block_is_repeated_after_one_reset_wait(self) -> None:
+    def test_rejected_block_is_repeated_after_the_vb6_reset_waits(self) -> None:
         service, transport, vertical, turning, clock = _build_service()
         service.acquire()
         moves, turns, resets = len(vertical.moves), len(turning.angles), transport.reset_count
         start = clock.monotonic()
 
         service.recover_flux_count_discontinuity()
-        self.assertAlmostEqual(clock.monotonic(), start, delta=.1)
+        self.assertAlmostEqual(clock.monotonic(), start + 2.5, delta=.1)
         self.assertEqual((len(vertical.moves), len(turning.angles)), (moves, turns))
         repeat = service.acquire()
 

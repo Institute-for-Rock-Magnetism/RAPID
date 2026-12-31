@@ -20,8 +20,8 @@ the original measured height and target, successful acquisition phases, finite
 matching result and verified safe return. Failed bridge records are retained as
 failure evidence. A flux-count recovery hook also begins a separate acquisition
 stage before motion/reset and cannot replay an unfinished acquisition. It clears and resets
-the counters without waiting, because the repeated block resets them again and waits the full
-2.5 s before its first zero. A repeat skips the opening turn and lift moves when readback shows
+the counters and waits 2.5 s, as VB6 does. The repeated block then resets them again and waits
+another 2.5 s before its first zero. A repeat skips the opening turn and lift moves when readback shows
 the specimen within 50 counts and 1 degree of zero.
 
 A repeat that starts within 2 s of the previous block's final stop check, with no stage in

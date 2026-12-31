@@ -560,8 +560,8 @@ class BracketedAcquisitionService:
         restores the instrument so the complete block can be repeated.  It
         never produces a measurement value.
 
-        The repeated block clears the counters again and waits the full VB6
-        ``Measure_ARCDelay`` before its first zero, so nothing waits here.
+        VB6 waits one ``Measure_ARCDelay`` after this reset. The repeated block
+        then resets again and waits the same time before its first zero.
         """
 
         cfg = self._config
@@ -588,6 +588,7 @@ class BracketedAcquisitionService:
                 self._lift_to(cfg.zero_position, cfg.zero_speed_index, log, "zero")
             with log.record("squid.clear_reset", "axis=A commands=CLP,RC (recovery)"):
                 self._transport.clear_and_reset_counters("A")
+            self._delay(cfg.arc_delay_s, log, "recovery settle")
         except AcquisitionError:
             raise
         except Exception as exc:  # transport/motion adapters raise their own types

@@ -210,15 +210,12 @@ class Stereonet(StepPlot):
         super().__init__()
         self.setMinimumSize(190, 190)
         self.setAccessibleName('Equal-area plot of directions')
-        self.earlier: list[tuple[float, float]] = []
         self.path: list[tuple[float, float]] = []
         self.positions: list[tuple[float, float]] = []
         self.current: tuple[float, float] | None = None
         self.spread: float | None = None
 
-    def set_directions(self, *, earlier=None, path=None, positions=None, current=None, spread=None) -> None:
-        if earlier is not None:
-            self.earlier = list(earlier)
+    def set_directions(self, *, path=None, positions=None, current=None, spread=None) -> None:
         if path is not None:
             self.path = list(path)
         self.positions, self.current, self.spread = list(positions or ()), current, spread
@@ -277,8 +274,6 @@ class Stereonet(StepPlot):
         self._marks = [(at(*where), step) for step, where in enumerate(self.path)]
         if self.current is not None and len(self.path) < len(self.texts):
             self._marks.append((at(*self.current), len(self.path)))
-        for where in self.earlier:
-            dot(where, '#b9aaad', 3.5)
         line = [at(*where) for where in self.path] + ([at(*self.current)] if self.current is not None else [])
         painter.setPen(QtGui.QPen(QtGui.QColor(122, 2, 25, 110), 1.2))
         painter.drawPolyline(line)

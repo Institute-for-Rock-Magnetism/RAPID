@@ -379,11 +379,11 @@ class MeasurementPanel(QtWidgets.QWidget):
         self._net = Stereonet()
         self._net.pointed.connect(self._light_step)
         column.addWidget(self._net, 1)
-        key = QtWidgets.QLabel("Filled: down. Open: up. Point at a step for its values.")
+        key = QtWidgets.QLabel("Pink: this sample's earlier steps. Filled: down. Open: up.")
         key.setStyleSheet("font-size: 11px; color: #6b5a5e;")
         key.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-        key.setToolTip("Red: the mean direction, with its CSD circle. Pink: this sample's earlier steps, in order. "
-                       "Blue: the positions in the block being read. Gray: other samples in this run.")
+        key.setToolTip("Red: the mean direction, with its CSD circle. Pink: this sample's earlier steps, in order, from its "
+                       "own file and this run. Blue: the positions in the block being read. Point at a step for its values.")
         column.addWidget(key)
         column = self._panels.add("live_moment", "MOMENT")
         if pg is None:
@@ -399,6 +399,10 @@ class MeasurementPanel(QtWidgets.QWidget):
             self._plot_graph.setLabel("left", "Moment, A·m²")
             self._plot_curves["moment"] = self._plot_graph.plot(
                 pen=pg.mkPen("#7a0219", width=2), symbol="o", symbolSize=7, symbolBrush="#7a0219", symbolPen=None)
+            # Never drawn: it keeps zero in view, so one step alone gets a scale that fits its moment,
+            # and leaves room at the sides for the first and last step's names.
+            self._plot_scale = pg.PlotCurveItem(pen=pg.mkPen(None))
+            self._plot_graph.addItem(self._plot_scale)
             self._plot_ring = pg.ScatterPlotItem(size=16, pen=pg.mkPen("#C98A00", width=2.4), brush=None)
             self._plot_graph.addItem(self._plot_ring, ignoreBounds=True)
             self._plot_graph.scene().sigMouseMoved.connect(self._point_at_moment)
@@ -472,7 +476,7 @@ class MeasurementPanel(QtWidgets.QWidget):
     def begin_queue_run(self) -> None:
         """Start a fresh results list when the changer starts."""
         self._results.setRowCount(0)
-        self._net.set_directions(earlier=(), path=())
+        self._net.set_directions(path=())
         self._run_steps.clear()
         self._holder_notice.hide()
         self._live.block = None
@@ -510,6 +514,11 @@ class MeasurementPanel(QtWidgets.QWidget):
             self._meas_sample.setText("Holder")
         self._show_block(block, measuring)
 
+    def _show_ranges(self, spread, moment: float) -> None:
+        for axis, value in zip("xyz", spread or (None,) * 3):
+            getattr(self, f"_delta_{axis}").setText(sci(value))
+            getattr(self, f"_ratio_{axis}").setText("—" if value is None or moment <= 0 else f"{value / moment:.2f}")
+
     def _show_block(self, block: LiveBlock, measuring: bool) -> None:
         self._block_table.show_block(block, measuring)
         self._position_plot.set_block(block)
@@ -519,9 +528,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         moment = sum(value * value for value in mean) ** .5
         for axis, value in zip("xyz", mean):
             getattr(self, f"_squid_{axis}").setText(sci(value))
-        for axis, value in zip("xyz", spread or (None,) * 3):
-            getattr(self, f"_delta_{axis}").setText(sci(value))
-            getattr(self, f"_ratio_{axis}").setText("—" if value is None or moment <= 0 else f"{value / moment:.2f}")
+        self._show_ranges(spread, moment)
         result = block.reduce()
         self._block_note.setText(block.problem)
         self._block_note.setVisible(bool(block.problem))
@@ -529,8 +536,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         where = self._live_direction(mean, block)
         positions = [self._live_direction(vector, block) for vector in map(block.corrected, range(4)) if vector is not None]
         self._live_shown = True
-        self._net.set_directions(earlier=self._directions(self._other_steps()),
-                                 path=() if block.is_holder else self._directions(self._sample_steps()),
+        self._net.set_directions(path=() if block.is_holder else self._directions(self._sample_steps()),
                                  positions=positions, current=where,
                                  spread=None if result is None else result.fischer_sd_deg)
         self._result_title.setText("HOLDER RESULT" if block.is_holder else "RESULT SO FAR, BEFORE HOLDER")
@@ -1108,6 +1114,8 @@ class MeasurementPanel(QtWidgets.QWidget):
             holder_status=getattr(result, "holder_status", None),
             collection_stats=getattr(result, "collection_stats", None),
         )
+        if block is not None:
+            self._show_ranges(live.spread(), float(step.moment))  # of the plotted positions, not of whole blocks
         action = getattr(result, "holder_action", "")
         if action:
             line = f"{step.demag_label}: {action}"
@@ -1129,8 +1137,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         self._changes.show_changes(step_changes(self._sample_steps()), len(self._saved_steps))
         self._live_shown = False
         collected = getattr(result, "collection_stats", None)
-        self._net.set_directions(earlier=self._directions(self._other_steps()),
-                                 path=self._directions(self._sample_steps()[:-1]), current=(dec, inc),
+        self._net.set_directions(path=self._directions(self._sample_steps()[:-1]), current=(dec, inc),
                                  spread=None if collected is None else collected.fischer_sd_deg)
 
     def _step_text(self, step: MeasurementStep) -> str:
@@ -1163,10 +1170,6 @@ class MeasurementPanel(QtWidgets.QWidget):
     def _sample_steps(self) -> list[MeasurementStep]:
         """This sample's steps in order: those in its file, then this run's."""
         return self._saved_steps + self._completed_steps
-
-    def _other_steps(self) -> list[MeasurementStep]:
-        own = {id(step) for step in self._completed_steps}
-        return [step for step in self._run_steps if id(step) not in own]
 
     def _directions(self, steps) -> list[tuple[float, float]]:
         return [self._selected_direction(step) for step in steps]
@@ -1204,14 +1207,12 @@ class MeasurementPanel(QtWidgets.QWidget):
         if self._live_shown and self._shown_block is not None:
             self._show_block(*self._shown_block)
         elif not self._completed_steps:
-            self._net.set_directions(earlier=self._directions(self._other_steps()),
-                                     path=self._directions(self._saved_steps))
+            self._net.set_directions(path=self._directions(self._saved_steps))
         if not self._completed_steps:
             return
         if not self._live_shown:
             dec, inc = self._selected_direction(self._completed_steps[-1])
-            self._net.set_directions(earlier=self._directions(self._other_steps()),
-                                     path=self._directions(self._sample_steps()[:-1]),
+            self._net.set_directions(path=self._directions(self._sample_steps()[:-1]),
                                      current=(dec, inc), spread=self._net.spread)
             self._avg_dec.setText(f'{dec:.1f} deg')
             self._avg_inc.setText(f'{inc:.1f} deg')
@@ -1368,6 +1369,8 @@ class MeasurementPanel(QtWidgets.QWidget):
         self._net.texts = self._zijderveld.texts = [self._step_text(step) for step in history]
         places = list(range(1, len(history) + 1))
         self._plot_curves["moment"].setData(places, [step.magn_moment_Am2() for step in history])
+        top = 1.1 * max((step.magn_moment_Am2() for step in history), default=0.)
+        self._plot_scale.setData([.6, len(history) + .4] if history else [], [0., top] if history else [])
         # Name as many steps as fit; the newest is always named.
         every = max(1, -(-len(history) // 7))
         self._plot_graph.getAxis("bottom").setTicks([[

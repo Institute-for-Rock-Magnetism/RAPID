@@ -996,6 +996,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         self._worker.step_started.connect(self._on_step_started)
         self._worker.step_complete.connect(self._on_step_complete)
         self._worker.checkpoint_loaded.connect(self._load_saved_steps)
+        self._worker.squid_note.connect(self._on_squid_note)
         self._worker.run_finished.connect(self._on_run_finished)
         self._worker.finished.connect(self._settle_measurement_worker)
         self._worker.preflight_warning.connect(self._on_preflight_warning)
@@ -1411,6 +1412,9 @@ class MeasurementPanel(QtWidgets.QWidget):
         note_kept = getattr(self.window(), 'note_kept_blocks', None)
         if callable(note_kept):
             note_kept(sample_name, getattr(self._worker, 'kept_rejections', ()))
+        note_jumps = getattr(self.window(), 'note_large_jumps', None)
+        if callable(note_jumps):
+            note_jumps(sample_name, getattr(self._worker, 'large_jumps', ()))
         if self._worker is not None:
             self._worker.deleteLater()
         self._worker = None
@@ -1503,6 +1507,11 @@ class MeasurementPanel(QtWidgets.QWidget):
         mw = self.window()
         if hasattr(mw, "set_status"):
             mw.set_status(f"Preflight warning: {msg}")
+
+    @QtCore.Slot(str)
+    def _on_squid_note(self, text: str) -> None:
+        if self._run_record is not None:
+            self._run_record.log(f"{self._current_sample} {text}")
 
     # ── Public update API ─────────────────────────────────────────────────────
     def set_warning(self, level: str) -> None:

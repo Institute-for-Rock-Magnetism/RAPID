@@ -80,6 +80,7 @@ from rapid_main.magnetometer import (
     ObservationIntegrityError,
 )
 from rapid_main.specimen_reduction import reduce_specimen, specimen_action, specimen_path
+from rapid_main.squid_notes import accepted_jump, jump_text, repeat_text
 from rapid_main.status_codes import OperatorStatus, error_status, status_for_phase, warning_status
 from rapid_main.susceptibility import write_susceptibility_summary_json
 from rapid_main.susceptibility_acquisition import write_susceptibility_acquisition
@@ -166,6 +167,7 @@ class MeasurementWorker(QtCore.QThread):
     phase_changed = QtCore.Signal(str)  # workflow-state label
     status_event = QtCore.Signal(object)  # OperatorStatus
     checkpoint_loaded = QtCore.Signal(object)
+    squid_note = QtCore.Signal(str)  # run-log line for a repeated, kept or jumping SQUID block
 
     def __init__(
         self,
@@ -286,6 +288,7 @@ class MeasurementWorker(QtCore.QThread):
         self._error_messages: list[str] = []
         self._recovery_count = 0
         self.kept_rejections: list[tuple[str, str]] = []
+        self.large_jumps: list[tuple[str, str]] = []  # strong blocks accepted with a large zero jump
         self._published_paths: dict[str, str] = {}
         self._publish_dir = (
             self._output_dir
@@ -1181,6 +1184,8 @@ class MeasurementWorker(QtCore.QThread):
                 vector = self._coerce_squid_reading(squid_reading, label)
                 if attempt:
                     squid_event(self, SquidEventKind.RECOVERY_PASSED, detail="Reacquired SQUID block validated")
+                if isinstance(squid_reading, BracketedMeasurementBlock):
+                    self._note_accepted_jump(label)
                 return vector
             except ObservationIntegrityError as exc:
                 # Incoherent transport evidence is never recoverable by
@@ -1196,6 +1201,8 @@ class MeasurementWorker(QtCore.QThread):
                     vector = self._coerce_squid_reading(
                         replace(squid_reading, kept_after_rejection=exc.validation.reason), label)
                     self.kept_rejections.append((label, exc.validation.reason))
+                    self.squid_note.emit(f"{label}: kept SQUID try {attempt + 1} of {retry_limit + 1} although it failed, "
+                                         f"{jump_text(exc.validation)}. Measure this sample again.")
                     self._emit_warning(
                         f"{self._meta.name} {label}: kept the last of {attempt + 1} SQUID blocks although its "
                         f"baseline jumped. Measure this sample again. {exc}")
@@ -1206,6 +1213,7 @@ class MeasurementWorker(QtCore.QThread):
                     f"Rejected discontinuous SQUID block at step {label}; "
                     f"re-zeroing and retrying ({attempt + 1}/{retry_limit}): {exc}"
                 )
+                self.squid_note.emit(f"{label}: {repeat_text(exc.validation, attempt + 1, retry_limit + 1)}")
                 self._call_with_timeout(
                     lambda: recover(exc.validation),
                     timeout=self._get_backend_timeout("read_timeout"),
@@ -1213,6 +1221,16 @@ class MeasurementWorker(QtCore.QThread):
                 )
                 self._recovery_count += 1
         raise RuntimeError("unreachable SQUID retry state")
+
+    def _note_accepted_jump(self, label: str) -> None:
+        """Log a strong block accepted despite a jump. Display only: it never rejects or repeats a block."""
+        note = accepted_jump(self._last_block_result)
+        if note is None:
+            return
+        text, large = note
+        self.squid_note.emit(f"{label}: accepted without a repeat, {text}" + (". Check this sample." if large else ""))
+        if large:
+            self.large_jumps.append((label, text))
 
     def _read_susceptibility(self, label: str) -> tuple[float, dict[str, object]]:
         """Read one bridge value and return it with its acquisition identity."""

@@ -123,6 +123,8 @@ class RunRecord(QtCore.QObject):
                 self.states[place] = SKIPPED
         self.active, self.finished = False, True
         self.log('Measurements are done.' if complete else reason or 'Run stopped.')
+        if complete:
+            self.log(reason.removeprefix('Queue run complete.'))  # samples to measure again or check, if any
         self.changed.emit()
 
     @property

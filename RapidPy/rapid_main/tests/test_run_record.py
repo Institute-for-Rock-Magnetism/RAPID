@@ -48,6 +48,16 @@ class RunRecordTests(unittest.TestCase):
         self.assertEqual((set(record.states), record.measured), ({DONE}, 2))
         self.assertTrue(record.lines[-1].endswith('Measurements are done.'))
 
+    def test_samples_to_measure_again_are_in_the_last_log_lines(self):
+        for reason, last in (('Queue run complete.', 'Measurements are done.'),
+                             ('Queue run complete. Measure again: S1.', 'Measure again: S1.')):
+            with self.subTest(reason=reason):
+                record = RunRecord()
+                record.begin(two_samples())
+                record.finish('complete', reason)
+                self.assertTrue(record.lines[-1].endswith(last))
+                self.assertEqual(sum('Measurements are done.' in line for line in record.lines), 1)
+
     def test_a_stopped_or_failed_run_never_looks_finished(self):
         for state, expected in (('halted', STOPPED), ('error', FAILED), (None, STOPPED)):
             with self.subTest(state=state):
@@ -99,6 +109,9 @@ class RunRecordTests(unittest.TestCase):
         panel = MeasurementPanel()
         panel.attach_run(RunRecord(panel))
         self.assertEqual(len(panel.findChildren(RunTabs)), 1)
+        panel._current_sample = 'S1'
+        panel._on_squid_note('NRM: SQUID block repeated (try 2 of 3), Y jumped 0.106')
+        self.assertTrue(panel._run_record.lines[-1].endswith('S1 NRM: SQUID block repeated (try 2 of 3), Y jumped 0.106'))
         self.assertIs(panel._results.parent(), panel._run_tabs.pages)
 
     def test_send_list_previews_commands_and_moves_nothing(self):

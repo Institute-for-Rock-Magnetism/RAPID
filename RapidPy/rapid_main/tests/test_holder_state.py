@@ -329,6 +329,8 @@ class HolderMeasurementServiceTests(unittest.TestCase):
         self.assertTrue(outcome.installed)
         self.assertEqual(outcome.recovery_attempts, 2)
         self.assertIn("X=0.106", outcome.kept_rejections[0][1])
+        self.assertEqual(outcome.repeats, ("SQUID block repeated (try 2 of 3), X jumped 0.106",
+                                           "SQUID block repeated (try 3 of 3), X jumped 0.106"))
         self.assertIn("baseline jumped", outcome.summary)
         reopened = HolderStateStore(self.path)
         self.assertEqual(reopened.current, self.store.current)

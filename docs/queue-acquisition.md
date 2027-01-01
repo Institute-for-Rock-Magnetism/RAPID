@@ -33,6 +33,10 @@ A block, of a specimen or the blank holder, is repeated when its two zeros diffe
 on any axis, VB6's `JumpThreshold`. A moment of 0.02 emu or more is never
 repeated for a jump (VB6's `StrongMom`). After three attempts the last one is kept and named at the end of the queue.
 
+The run log shows each repeat with its reason, each block kept after failing, and each jump above 0.1 in a
+strong sample that was accepted. A strong sample whose jump is 0.5% of its moment or more is also named at
+the end of the queue. These notes never cause a repeat.
+
 A repeat that starts within 2 s of the previous block's final stop check, with no stage in
 between and the same motor connection, uses that check as its starting check.
 

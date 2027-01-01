@@ -296,8 +296,47 @@ class RejectedBlockLeavesNoOutputTests(unittest.TestCase):
         finished: list[bool] = []
         worker.error_occurred.connect(errors.append)
         worker.run_finished.connect(finished.append)
+        self.notes: list[str] = []
+        worker.squid_note.connect(self.notes.append)
         worker.run()
+        self.worker = worker
         return errors, finished
+
+    def test_every_repeat_and_the_kept_block_are_noted_for_the_run_log(self) -> None:
+        self._run(_RejectingBackend(recover=True))
+
+        self.assertEqual(self.notes[:3], [
+            "NRM: SQUID block repeated (try 2 of 3), Y jumped 0.106",
+            "NRM: SQUID block repeated (try 3 of 3), Y jumped 0.106",
+            "NRM: kept SQUID try 3 of 3 although it failed, Y jumped 0.106. Measure this sample again."])
+        self.assertEqual(len(self.notes), 6)  # the same three for AF20
+        self.assertEqual(self.worker.large_jumps, [])
+
+    def test_strong_block_with_a_jump_is_noted_and_never_repeated(self) -> None:
+        # Moments and X jumps of CUP-034, CUP-007 and CUP-006 in the tray run of 31 Dec 2026.
+        for moment, jump, part, named in ((5343., 45.587, "0.85%", True), (2445., 2.279, "0.093%", False),
+                                          (2507., .09, "", False)):
+            with self.subTest(moment=moment):
+                backend = _RejectingBackend(recover=True)
+                block = BracketedMeasurementBlock(
+                    (0., 0., 0.), ((moment, 0., 0.), (0., moment, 0.), (-moment, 0., 0.), (0., -moment, 0.)),
+                    (-jump, 0., 0.), audit=BlockAudit(block_id="strong", holder_record_id="holder@t0"))
+
+                def read(block=block, backend=backend):
+                    backend.reads += 1
+                    return block
+
+                backend.read_squid = read
+                self._tmp.cleanup()
+                self._tmp = tempfile.TemporaryDirectory()
+                self.tmp = Path(self._tmp.name)
+                errors, finished = self._run(backend)
+                self.assertEqual((errors, finished, backend.reads, backend.recover_calls), ([], [False], 2, 0))
+                self.assertEqual(self.worker.kept_rejections, [])
+                self.assertEqual(len(self.notes), 2 if part else 0)
+                if part:
+                    self.assertIn(f"NRM: accepted without a repeat, X jumped {jump:.3f}, {part} of the moment", self.notes[0])
+                self.assertEqual([label for label, _ in self.worker.large_jumps], ["NRM", "AF20"] if named else [])
 
     def test_last_of_three_rejected_blocks_is_kept_and_the_run_goes_on(self) -> None:
         backend = _RejectingBackend(recover=True)
@@ -320,6 +359,10 @@ class RejectedBlockLeavesNoOutputTests(unittest.TestCase):
         MainWindow.note_kept_blocks(window, "S7", (("NRM", "jump"),))
         MainWindow.note_kept_blocks(window, "S8", ())
         self.assertIn("S7 (NRM)", MainWindow._kept_blocks_notice(window))
+        self.assertNotIn("Check", MainWindow._kept_blocks_notice(window))
+        MainWindow.note_large_jumps(window, "S9", (("NRM", "X jumped 45.587, 0.85% of the moment"),))
+        self.assertIn("Check, accepted with a large SQUID jump: S9 (NRM, X jumped 45.587, 0.85% of the moment).",
+                      MainWindow._kept_blocks_notice(window))
 
     def test_backend_failure_in_the_last_attempt_still_stops(self) -> None:
         backend = _RejectingBackend(recover=True)

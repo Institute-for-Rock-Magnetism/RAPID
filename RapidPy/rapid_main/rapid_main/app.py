@@ -1904,6 +1904,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._queue_pos = 0
             self._queue_resume_pos = 0
             self._kept_blocks = []
+            self._large_jumps = []
         else:
             self._queue_resume_pos = self._queue_pos
 
@@ -2706,6 +2707,8 @@ class MainWindow(QtWidgets.QMainWindow):
             outcome = getattr(self._measurement_backend, "last_holder_outcome", None)
             if outcome and outcome.installed:
                 self.log_event(outcome.summary)
+                for repeat in outcome.repeats:
+                    self._note_run('log', f'Blank holder: {repeat}')
                 self._note_run('log', outcome.summary)
                 self.note_kept_blocks("Blank holder", outcome.kept_rejections)
                 self._measurement.show_holder_status(self._measurement_backend.holder_status())
@@ -5886,9 +5889,15 @@ class MainWindow(QtWidgets.QMainWindow):
         names = [f"{sample} ({label})" for label, _reason in kept]
         self._kept_blocks = [*getattr(self, "_kept_blocks", []), *names]
 
+    def note_large_jumps(self, sample: str, jumps) -> None:
+        """Remember strong specimens accepted although their SQUID zeros jumped by a large part of the moment."""
+        self._large_jumps = [*getattr(self, "_large_jumps", []), *(f"{sample} ({label}, {text})" for label, text in jumps)]
+
     def _kept_blocks_notice(self) -> str:
         names = list(dict.fromkeys(getattr(self, "_kept_blocks", [])))
-        return f" Measure again, the SQUID baseline jumped in all attempts: {', '.join(names)}." if names else ""
+        text = f" Measure again, the SQUID baseline jumped in all attempts: {', '.join(names)}." if names else ""
+        jumps = list(dict.fromkeys(getattr(self, "_large_jumps", [])))
+        return text + (f" Check, accepted with a large SQUID jump: {'; '.join(jumps)}." if jumps else "")
 
     def _notify_queue_terminal(self, state: str | None, reason: str | None) -> None:
         detail = reason or ""

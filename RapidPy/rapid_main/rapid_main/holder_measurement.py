@@ -29,6 +29,7 @@ from rapid_main.magnetometer import (
     ObservationIntegrityError,
     reduce_bracketed_measurement,
 )
+from rapid_main.squid_notes import repeat_text
 
 AcquireBlock = Callable[[], BracketedMeasurementBlock]
 RecoverHook = Callable[[object], object]
@@ -45,6 +46,7 @@ class HolderMeasurementOutcome:
     results: tuple[BracketedMeasurementResult, ...] = ()
     recovery_attempts: int = 0
     rejection_reason: str = ""
+    repeats: tuple[str, ...] = ()  # run-log text for each repeated block
 
     @property
     def kept_rejections(self) -> tuple[tuple[str, str], ...]:
@@ -114,6 +116,7 @@ class HolderMeasurementService:
         blocks: list[BracketedMeasurementBlock] = []
         results: list[BracketedMeasurementResult] = []
         recovery_attempts = 0
+        repeats: list[str] = []
 
         for _cycle in range(self._averaging_cycles):
             attempt = 0
@@ -143,6 +146,7 @@ class HolderMeasurementService:
                         )
                     attempt += 1
                     recovery_attempts += 1
+                    repeats.append(repeat_text(exc.validation, attempt, self._retries + 1))
                     try:
                         self._recover(exc.validation)
                     except Exception as recovery_exc:  # recovery is hardware work
@@ -211,6 +215,7 @@ class HolderMeasurementService:
             blocks=tuple(blocks),
             results=tuple(results),
             recovery_attempts=recovery_attempts,
+            repeats=tuple(repeats),
         )
 
 

@@ -72,6 +72,8 @@ BLOCK_CLOSING_ANGLE_DEG = 360.0
 
 #: How often an unusual first zero is read again before the block goes ahead with it.
 FIRST_ZERO_RETRIES = 2
+#: Tighter than the zero-pair limit: another look costs seconds and never rejects a block.
+FIRST_ZERO_LIMIT = .02
 
 #: A repeated block skips its opening moves when the specimen is this close to zero.
 AT_ZERO_COUNTS = 50
@@ -326,11 +328,11 @@ class BracketedAcquisition:
 
 
 class ZeroReference:
-    """The first zero of the last block whose two zeros agreed.
+    """The first zero of the last block whose two zeros agreed within ``FIRST_ZERO_LIMIT``.
 
     After ``CLP``/``RC`` the first zero repeats closely from block to block. One
-    that differs by more than the zero-pair limit leads to a rejected block about
-    50 s later, so it is worth another look before the specimen is lowered.
+    that does not is worth another look before the specimen is lowered: it biases
+    the block, or leads to a repeat about 50 s later.
     """
 
     def __init__(self) -> None:
@@ -338,13 +340,13 @@ class ZeroReference:
         self._vector: Vector3 | None = None
 
     def accept(self, key: object, zero_before: Vector3, zero_after: Vector3) -> None:
-        if validate_zero_pair(zero_before, zero_after).valid:
+        if validate_zero_pair(zero_before, zero_after, max_continuous_drift=FIRST_ZERO_LIMIT).valid:
             self._key, self._vector = key, zero_before
 
     def unusual(self, key: object, zero: Vector3) -> str:
         if self._vector is None or self._key != key:
             return ""
-        check = validate_zero_pair(self._vector, zero)
+        check = validate_zero_pair(self._vector, zero, max_continuous_drift=FIRST_ZERO_LIMIT)
         return "" if check.valid else ", ".join(
             f"{axis}={delta:.6f}" for axis, delta in zip(AXIS_NAMES, check.deltas)
             if axis in check.discontinuous_axes)

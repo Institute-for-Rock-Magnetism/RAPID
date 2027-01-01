@@ -400,6 +400,14 @@ class FirstZeroTests(unittest.TestCase):
         reference.accept(("1", ARCHIVED_CALIBRATION), self.USUAL, self.USUAL)
         self.assertEqual(reference.unusual(("T", ARCHIVED_CALIBRATION), self.OFF), "")
 
+    def test_a_step_below_the_repeat_limit_is_looked_at_but_never_a_reference(self):
+        reference = ZeroReference()
+        reference.accept("1", (.066, 0., 0.), (0., 0., 0.))
+        self.assertEqual(reference.unusual("1", (0., 0., 0.)), "")   # no reference yet
+        reference.accept("1", (0., 0., 0.), (.01, 0., 0.))
+        self.assertIn("Z=0.066", reference.unusual("1", (0., 0., .066)))
+        self.assertEqual(reference.unusual("1", (.019, 0., 0.)), "")
+
 
 class FluxCountDiscontinuityTests(unittest.TestCase):
     def _acquire_with_step(self, axis: int):
@@ -408,14 +416,9 @@ class FluxCountDiscontinuityTests(unittest.TestCase):
         service, _transport, _vertical, _turning, _clock = _build_service(observations)
         return service.acquire().block
 
-    def test_x_axis_one_count_step_is_rejected(self) -> None:
-        block = self._acquire_with_step(0)
-
-        with self.assertRaises(FluxCountDiscontinuityError) as ctx:
-            reduce_bracketed_measurement(block)
-        self.assertEqual(ctx.exception.validation.discontinuous_axes, ("X",))
-        self.assertEqual(ctx.exception.validation.flux_step_axes, ("X",))
-        self.assertAlmostEqual(ctx.exception.validation.deltas[0], ARCHIVED_CALIBRATION[0])
+    def test_x_axis_one_count_step_is_below_the_vb6_limit(self) -> None:
+        result = reduce_bracketed_measurement(self._acquire_with_step(0))
+        self.assertAlmostEqual(result.validation.deltas[0], ARCHIVED_CALIBRATION[0])
 
     def test_y_axis_one_count_step_is_rejected(self) -> None:
         block = self._acquire_with_step(1)
@@ -426,14 +429,9 @@ class FluxCountDiscontinuityTests(unittest.TestCase):
         self.assertEqual(ctx.exception.validation.flux_step_axes, ("Y",))
         self.assertAlmostEqual(ctx.exception.validation.deltas[1], ARCHIVED_CALIBRATION[1])
 
-    def test_z_axis_one_count_step_is_rejected(self) -> None:
-        block = self._acquire_with_step(2)
-
-        with self.assertRaises(FluxCountDiscontinuityError) as ctx:
-            reduce_bracketed_measurement(block)
-        self.assertEqual(ctx.exception.validation.discontinuous_axes, ("Z",))
-        self.assertEqual(ctx.exception.validation.flux_step_axes, ("Z",))
-        self.assertAlmostEqual(ctx.exception.validation.deltas[2], ARCHIVED_CALIBRATION[2])
+    def test_z_axis_one_count_step_is_below_the_vb6_limit(self) -> None:
+        result = reduce_bracketed_measurement(self._acquire_with_step(2))
+        self.assertAlmostEqual(result.validation.deltas[2], ARCHIVED_CALIBRATION[2])
 
     def test_recovery_returns_to_zero_and_resets_the_counter_path(self) -> None:
         service, transport, vertical, turning, _clock = _build_service()

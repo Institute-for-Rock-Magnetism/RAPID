@@ -24,8 +24,8 @@ from rapid_main.holder_state import (
 from rapid_main.magnetometer import (
     BracketedMeasurementBlock,
     BracketedMeasurementResult,
+    DEFAULT_FLUX_RETRIES,
     FluxCountDiscontinuityError,
-    HOLDER_FLUX_RETRIES,
     ObservationIntegrityError,
     reduce_bracketed_measurement,
 )
@@ -47,8 +47,16 @@ class HolderMeasurementOutcome:
     rejection_reason: str = ""
 
     @property
+    def kept_rejections(self) -> tuple[tuple[str, str], ...]:
+        """Holder blocks kept after the last attempt although their baseline jumped."""
+        return tuple(("SQUID", block.kept_after_rejection) for block in self.blocks if block.kept_after_rejection)
+
+    @property
     def summary(self) -> str:
-        return self.correction.summary if self.installed and self.correction else self.rejection_reason
+        if not (self.installed and self.correction):
+            return self.rejection_reason
+        return self.correction.summary + "".join(
+            f"\nKept the last SQUID block although its baseline jumped: {reason}" for _, reason in self.kept_rejections)
 
     @property
     def retained_previous(self) -> bool:
@@ -67,7 +75,7 @@ class HolderMeasurementService:
         *,
         recover: RecoverHook | None = None,
         averaging_cycles: int = 1,
-        flux_discontinuity_retries: int = HOLDER_FLUX_RETRIES,
+        flux_discontinuity_retries: int = DEFAULT_FLUX_RETRIES,
         clock: Callable[[], datetime] | None = None,
         holder_model: str = "moment",
         drift_factor: float = DEFAULT_DRIFT_FACTOR,
@@ -112,7 +120,14 @@ class HolderMeasurementService:
             while True:
                 try:
                     block = self._acquire()
-                    result = reduce_bracketed_measurement(block)
+                    try:
+                        result = reduce_bracketed_measurement(block)
+                    except FluxCountDiscontinuityError as exc:
+                        if not attempt or attempt < self._retries:
+                            raise
+                        # VB6 takes the last attempt for the holder too.
+                        block = replace(block, kept_after_rejection=exc.validation.reason)
+                        result = reduce_bracketed_measurement(block)
                 except FluxCountDiscontinuityError as exc:
                     if attempt >= self._retries or self._recover is None:
                         return HolderMeasurementOutcome(

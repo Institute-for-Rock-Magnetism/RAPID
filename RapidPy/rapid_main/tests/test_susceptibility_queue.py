@@ -259,6 +259,10 @@ class HolderSusceptibilityTests(_BackendCase):
         )
         backend._ensure_bracketed()
 
+        def fail(_validation):
+            raise RuntimeError("no reset")
+
+        backend._bracketed.recover_flux_count_discontinuity = fail
         with self.assertRaisesRegex(QueueAutomationError, "rejected"):
             backend.holder(0)
 

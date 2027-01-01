@@ -268,7 +268,7 @@ class _RejectingBackend:
                 (-1.0, 0.0, 0.0),
                 (0.0, -1.0, 0.0),
             ),
-            zero_after=(0.09000563, 0.0, 0.0),
+            zero_after=(0.0, 0.106, 0.0),
             audit=BlockAudit(block_id=f"block-{self.reads}", holder_record_id="holder@t0"),
         )
 

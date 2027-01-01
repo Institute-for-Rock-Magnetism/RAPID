@@ -119,7 +119,7 @@ class HolderModelTests(unittest.TestCase):
                 holder_decision=path, holder_moment_emu=(1., 2., 3.) if path == "subtracted" else ZERO)
             with self.subTest(path=path):
                 with self.assertRaises(FluxCountDiscontinuityError):
-                    reduce_specimen(replace(block, zero_after=(.09, 0., 0.)))
+                    reduce_specimen(replace(block, zero_after=(.106, 0., 0.)))
                 with self.assertRaisesRegex(FluxCountDiscontinuityError, "staircase"):
                     reduce_specimen(replace(block, positions=tuple((x, 0., 0.) for x in range(4))))
                 with self.assertRaises(ObservationIntegrityError):
@@ -265,7 +265,7 @@ class HolderModelTests(unittest.TestCase):
             self.assertTrue(math.isinf(original.fit.significance))
             self.assertEqual(HolderStateStore(path).current, original)
             before = path.read_bytes()
-            bad = replace(good, zero_after=(.09, 0., 0.))
+            bad = replace(good, zero_after=(.106, 0., 0.))
             self.assertFalse(measure(store, good, bad).installed)
             self.assertIs(store.current, original)
             self.assertEqual(path.read_bytes(), before)

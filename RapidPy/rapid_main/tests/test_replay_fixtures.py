@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from rapid_main.holder_measurement import HolderMeasurementService
 from rapid_main.holder_state import HolderStateStore
@@ -78,6 +79,11 @@ class ReplayFixtureLoadingTests(unittest.TestCase):
             replay_fixture_from_dict(payload)
 
 
+def archive_limit():
+    """The 0.02 limit that the archived rejection was recorded under."""
+    return mock.patch.dict(reduce_bracketed_measurement.__kwdefaults__, max_continuous_drift=.02)
+
+
 class ReplayReductionTests(unittest.TestCase):
     def test_stable_holder_fixture_reduces(self) -> None:
         fixture = load_replay_fixture(STABLE)
@@ -92,7 +98,7 @@ class ReplayReductionTests(unittest.TestCase):
         fixture = load_replay_fixture(ARCHIVED)
 
         with self.assertRaises(FluxCountDiscontinuityError) as ctx:
-            reduce_bracketed_measurement(fixture.block)
+            reduce_bracketed_measurement(fixture.block, max_continuous_drift=.02)  # The limit it was archived under.
 
         self.assertFalse(fixture.expectation.accepted)
         self.assertEqual(ctx.exception.validation.discontinuous_axes, fixture.expectation.discontinuous_axes)
@@ -118,6 +124,7 @@ class ReplayHolderCommandTests(unittest.TestCase):
         self.assertTrue(outcome.installed)
         self.assertEqual(self.store.current.holder_id, "REPLAY-STABLE")
 
+    @archive_limit()
     def test_archived_replay_never_touches_the_installed_holder(self) -> None:
         HolderMeasurementService(
             ReplaySquidBackend([load_replay_fixture(STABLE)]).read_squid, self.store
@@ -159,6 +166,7 @@ class ReplayWorkerTests(unittest.TestCase):
         worker.run()
         return errors, finished
 
+    @archive_limit()
     def test_archived_replay_writes_no_accepted_measurement(self) -> None:
         backend = ReplaySquidBackend([load_replay_fixture(ARCHIVED)])
 

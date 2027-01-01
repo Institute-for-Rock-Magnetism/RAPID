@@ -280,7 +280,7 @@ class HolderMeasurementServiceTests(unittest.TestCase):
 
         # One flux count on X between the bracketing zeros.
         rejected = HolderMeasurementService(
-            lambda: _holder_block(zero_after=(0.09000563, 0.0, 0.0), block_id="block-bad"),
+            lambda: _holder_block(zero_after=(0.106, 0.0, 0.0), block_id="block-bad"),
             self.store,
             clock=_clock(),
         )
@@ -294,7 +294,7 @@ class HolderMeasurementServiceTests(unittest.TestCase):
 
     def test_recovery_then_success_installs_the_replacement(self) -> None:
         blocks = [
-            _holder_block(zero_after=(0.09000563, 0.0, 0.0), block_id="block-bad"),
+            _holder_block(zero_after=(0.106, 0.0, 0.0), block_id="block-bad"),
             _holder_block(block_id="block-good"),
         ]
         recovery = _RecordingRecovery()
@@ -314,10 +314,10 @@ class HolderMeasurementServiceTests(unittest.TestCase):
         self.assertEqual(recovery.calls[0].discontinuous_axes, ("X",))
         self.assertEqual(self.store.current.holder_id, "HOLDER-C")
 
-    def test_retry_exhaustion_never_installs(self) -> None:
+    def test_last_of_three_rejected_blocks_is_installed_and_named(self) -> None:
         recovery = _RecordingRecovery()
         service = HolderMeasurementService(
-            lambda: _holder_block(zero_after=(0.09000563, 0.0, 0.0)),
+            lambda: _holder_block(zero_after=(0.106, 0.0, 0.0)),
             self.store,
             recover=recovery,
             flux_discontinuity_retries=2,
@@ -326,10 +326,13 @@ class HolderMeasurementServiceTests(unittest.TestCase):
 
         outcome = service.measure(holder_id="HOLDER-D")
 
-        self.assertFalse(outcome.installed)
+        self.assertTrue(outcome.installed)
         self.assertEqual(outcome.recovery_attempts, 2)
-        self.assertIsNone(self.store.current)
-        self.assertFalse(self.path.exists())
+        self.assertIn("X=0.106", outcome.kept_rejections[0][1])
+        self.assertIn("baseline jumped", outcome.summary)
+        reopened = HolderStateStore(self.path)
+        self.assertEqual(reopened.current, self.store.current)
+        self.assertIn("X=0.106", reopened.current.validation_reason)
 
     def test_no_recovery_hook_fails_immediately(self) -> None:
         service = HolderMeasurementService(
@@ -349,7 +352,7 @@ class HolderMeasurementServiceTests(unittest.TestCase):
     def test_failed_recovery_is_reported_and_nothing_is_installed(self) -> None:
         recovery = _RecordingRecovery(fail=True)
         service = HolderMeasurementService(
-            lambda: _holder_block(zero_after=(0.0, 0.0, 0.066)),
+            lambda: _holder_block(zero_after=(0.0, 0.0, 0.106)),
             self.store,
             recover=recovery,
             clock=_clock(),
@@ -420,7 +423,7 @@ class HolderMeasurementServiceTests(unittest.TestCase):
 
 class HolderRejectionEvidenceTests(unittest.TestCase):
     def test_rejection_raises_before_any_reduced_value_exists(self) -> None:
-        block = _holder_block(zero_after=(0.09000563, 0.0, 0.0))
+        block = _holder_block(zero_after=(0.106, 0.0, 0.0))
 
         with self.assertRaises(FluxCountDiscontinuityError) as ctx:
             reduce_bracketed_measurement(block)

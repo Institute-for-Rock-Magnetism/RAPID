@@ -24,11 +24,13 @@ the counters and waits 2.5 s, as VB6 does. The repeated block then resets them a
 another 2.5 s before its first zero. A repeat skips the opening turn and lift moves when readback shows
 the specimen within 50 counts and 1 degree of zero.
 
-The first zero of each block is compared with that of the last block whose two zeros agreed.
-If any axis differs by more than the zero-pair limit (0.02), the queue waits the read delay and
+The first zero of each block is compared with that of the last block whose two zeros agreed within 0.02.
+If any axis differs by more than 0.02, the queue waits the read delay and
 reads it again, then resets the counters and reads it once more. Each look is recorded as
-`squid.first_zero_recheck`. The block then goes ahead, and the zero-pair limit still decides
-whether it is accepted.
+`squid.first_zero_recheck`. The block then goes ahead; these looks never reject it.
+
+A block, of a specimen or the blank holder, is repeated when its two zeros differ by more than 0.1
+on any axis, VB6's `JumpThreshold`. After three attempts the last one is kept and named at the end of the queue.
 
 A repeat that starts within 2 s of the previous block's final stop check, with no stage in
 between and the same motor connection, uses that check as its starting check.

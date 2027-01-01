@@ -357,11 +357,10 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
         self.assertTrue(status.present)
         self.assertTrue(status.valid)
 
-    def test_rejected_holder_block_aborts_the_queue_and_keeps_state(self) -> None:
+    def test_last_of_three_rejected_holder_blocks_is_kept_and_the_queue_goes_on(self) -> None:
         backend = self._backend()
         backend.holder(0)
         first = self.store.current
-        before = self.holder_path.read_text(encoding="utf-8")
 
         # Replace the transport with one that steps a flux count on Y.
         backend._bracketed = None
@@ -376,13 +375,12 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
         backend._ensure_bracketed()
         self.assertIs(backend._bracketed._service._zero_reference, reference)
 
-        with self.assertRaises(QueueAutomationError) as ctx:
-            backend.holder(0)
+        backend.holder(0)
 
-        self.assertIn("rejected", str(ctx.exception))
-        self.assertEqual(self.store.current.record_version, first.record_version)
-        self.assertEqual(self.holder_path.read_text(encoding="utf-8"), before)
-        self.assertFalse(backend.last_holder_outcome.installed)
+        self.assertTrue(backend.last_holder_outcome.installed)
+        self.assertEqual(backend.last_holder_outcome.recovery_attempts, 2)
+        self.assertIn("Y=", backend.last_holder_outcome.kept_rejections[0][1])
+        self.assertNotEqual(self.store.current.record_version, first.record_version)
 
     def test_sample_without_magnetic_holder_uses_average_baseline(self) -> None:
         backend = self._backend()

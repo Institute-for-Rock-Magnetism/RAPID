@@ -282,7 +282,7 @@ class FluxRecoveryBackend(DeterministicBackend):
             return BracketedMeasurementBlock(
                 zero_before=(-1.0436457, 0.0, 0.0),
                 positions=((0.0, 0.0, 0.0),) * 4,
-                zero_after=(-0.95364007, 0.0, 0.0),
+                zero_after=(-0.93764570, 0.0, 0.0),
             )
         return (1.0, 2.0, 3.0)
 

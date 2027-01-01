@@ -249,12 +249,15 @@ class StatisticsParityTests(unittest.TestCase):
 
 
 class FluxCountRejectionParityTests(unittest.TestCase):
-    def test_each_axis_one_count_step_is_rejected(self) -> None:
+    def test_each_axis_step_over_the_vb6_limit_is_rejected(self) -> None:
         for index, (axis, step) in enumerate(ARCHIVED_STEPS.items()):
             with self.subTest(axis=axis):
                 zero_after = list(ZERO_BEFORE)
                 zero_after[index] += step
                 block = _block(zero_after=tuple(zero_after))
+                if axis != "Y":  # Steps of 0.090 and 0.066 are below VB6's 0.1.
+                    self.assertTrue(reduce_bracketed_measurement(block).validation.valid)
+                    continue
 
                 with self.assertRaises(FluxCountDiscontinuityError) as ctx:
                     reduce_bracketed_measurement(block)
@@ -325,7 +328,7 @@ class HolderReplacementParityTests(unittest.TestCase):
         )
 
         outcome = HolderMeasurementService(
-            lambda: self._holder_block(0.40, zero_after=(ARCHIVED_STEPS["X"], 0.0, 0.0)),
+            lambda: self._holder_block(0.40, zero_after=(0.0, ARCHIVED_STEPS["Y"], 0.0)),
             self.store,
         ).measure(holder_id="HOLDER-2")
 

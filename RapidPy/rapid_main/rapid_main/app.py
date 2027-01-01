@@ -2707,6 +2707,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if outcome and outcome.installed:
                 self.log_event(outcome.summary)
                 self._note_run('log', outcome.summary)
+                self.note_kept_blocks("Blank holder", outcome.kept_rejections)
                 self._measurement.show_holder_status(self._measurement_backend.holder_status())
                 try:
                     self._measurement.announce_holder(outcome)
@@ -5881,7 +5882,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return False
 
     def note_kept_blocks(self, sample: str, kept) -> None:
-        """Remember specimens whose last SQUID block was kept although its baseline jumped."""
+        """Remember specimens, or the blank holder, whose last SQUID block was kept although its baseline jumped."""
         names = [f"{sample} ({label})" for label, _reason in kept]
         self._kept_blocks = [*getattr(self, "_kept_blocks", []), *names]
 

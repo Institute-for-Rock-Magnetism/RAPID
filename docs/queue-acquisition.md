@@ -30,7 +30,8 @@ reads it again, then resets the counters and reads it once more. Each look is re
 `squid.first_zero_recheck`. The block then goes ahead; these looks never reject it.
 
 A block, of a specimen or the blank holder, is repeated when its two zeros differ by more than 0.1
-on any axis, VB6's `JumpThreshold`. After three attempts the last one is kept and named at the end of the queue.
+on any axis, VB6's `JumpThreshold`. A moment of 0.02 emu or more is never
+repeated for a jump (VB6's `StrongMom`). After three attempts the last one is kept and named at the end of the queue.
 
 A repeat that starts within 2 s of the previous block's final stop check, with no stage in
 between and the same motor connection, uses that check as its starting check.

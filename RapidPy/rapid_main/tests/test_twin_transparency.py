@@ -125,7 +125,7 @@ def motor_run(feed, *, stalls=False):
 def squid_run(feed, *, fails=False):
     observations = _stable_observations()
     observations[-1] = counts_with_step((0., 0., 0.), ARCHIVED_CALIBRATION, axis=0, steps=3)
-    observations += [_stable_observations()[0], *_stable_observations()]
+    observations += _stable_observations()
     service, transport, lift, turning, clock = _build_service(observations)
     service._twin_feed = feed
     monitor = InstrumentMonitor()

@@ -247,9 +247,15 @@ class QueueLiftTransferTests(QueueLiftFixture, unittest.TestCase):
         self.call('clear_after_release')
         self.assertEqual(self.context().phase, 'clear')
 
+    def test_sample_settling_a_little_higher_is_released(self):
+        self.load()
+        self.lift_serial().contact = -2010      # 190 counts above first contact
+        self.call('lower_for_dropoff')
+        self.assertEqual(self.context().phase, 'supported')
+
     def test_lift_held_above_the_cup_floor_keeps_grip(self):
         self.load()
-        self.lift_serial().contact = -2140      # 60 counts above first contact
+        self.lift_serial().contact = -1980      # 220 counts above first contact
         with self.assertRaisesRegex(HardwareSafetyError, 'not verified on the floor of cup 1'):
             self.call('lower_for_dropoff')
         self.assertTrue(self.vacuum.is_valve_connected())

@@ -10,8 +10,8 @@ by mixing values from different files.
 `QueueStationGeometry.from_config` requires accepted motor calibration, an explicit
 matching station mode, and XY home/map entries for XY operation. It snapshots the
 coordinate map as immutable tuples. `xy_target` rejects unregistered locations.
-`slot_from_xy_counts` checks both signed controller readbacks within 10% of accepted
-`OneStep` (about 101 counts or 1.3 mm, as XYZ Control uses); it requires exactly one match.
+`slot_from_xy_counts` checks both signed controller readbacks within 20% of accepted
+`OneStep` (about 200 counts or 2.6 mm); it requires exactly one match.
 Short moves settle 30-40 counts off on the station. Like VB6, a move that lands more than
 2% off is repeated once at half speed; both readings are recorded.
 There is no fallback to SlotMin and no chain-coordinate proof for an XY slot.
@@ -52,3 +52,8 @@ clearance, failed acknowledgements, cancellation, publication failure and no rep
 No instruments are actuated. This worker path remains to be wired into the complete
 pickup/grip/home/empty-hole/read/return/drop/release lifecycle and qualified on the
 physical station before automatic live execution.
+
+If the lift rests near the top with its switch off, the queue homes it again up to three times
+before moving the table: each try is a slow rise that ends at the switch, at most 300 counts
+(3 mm) above where the lift rested. The run still stops
+if the switch stays off.

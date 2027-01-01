@@ -256,7 +256,7 @@ class QueueBackendFailClosedTests(unittest.TestCase):
         backend.preflight()
 
         self.assertTrue(callable(getattr(backend, "recover_flux_count_discontinuity", None)))
-        self.assertGreaterEqual(int(backend.flux_discontinuity_retries), 0)
+        self.assertEqual(backend.flux_discontinuity_retries, 2)
 
     def test_external_vrm_handoff_releases_squid_and_invalidates_bracketed_client(self) -> None:
         class _ReleasableSquid(_StubSquidAdapter):

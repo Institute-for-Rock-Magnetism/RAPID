@@ -2033,7 +2033,6 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 recover=self._bracketed.recover_flux_count_discontinuity,
                 averaging_cycles=averages,
                 **self._config.squid.holder_fit_options(),
-                flux_discontinuity_retries=int(self._bracketed.flux_discontinuity_retries),
                 clock=getattr(self._acquisition_clock, "now", None),
             )
             outcome = service.measure(

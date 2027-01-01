@@ -130,7 +130,7 @@ class QueueBlankHolderMotion:
             if not move:
                 self.table._clearance(initial)
             else:
-                result = self.table.motor.updown_move(self.table.axes['updown'], 0, 2)
+                result = self.table.raise_to_top(2)
                 if result.success is not True:
                     raise HardwareSafetyError('Blank-holder return motion did not reach clearance.')
             self.table._check_cancel()

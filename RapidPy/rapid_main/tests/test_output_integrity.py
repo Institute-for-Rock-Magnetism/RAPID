@@ -264,9 +264,9 @@ class _RejectingBackend:
             zero_before=(0.0, 0.0, 0.0),
             positions=(
                 (1.0, 0.0, 0.0),
-                (1.0, 0.0, 0.0),
-                (1.0, 0.0, 0.0),
-                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (-1.0, 0.0, 0.0),
+                (0.0, -1.0, 0.0),
             ),
             zero_after=(0.09000563, 0.0, 0.0),
             audit=BlockAudit(block_id=f"block-{self.reads}", holder_record_id="holder@t0"),
@@ -299,15 +299,44 @@ class RejectedBlockLeavesNoOutputTests(unittest.TestCase):
         worker.run()
         return errors, finished
 
-    def test_retry_exhaustion_writes_no_accepted_measurement(self) -> None:
+    def test_last_of_three_rejected_blocks_is_kept_and_the_run_goes_on(self) -> None:
         backend = _RejectingBackend(recover=True)
+
+        errors, finished = self._run(backend)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(finished, [False])
+        self.assertEqual((backend.reads, backend.recover_calls), (6, 4))
+        summary = json.loads((self.tmp / "workflow_summary.json").read_text(encoding="utf-8"))
+        self.assertIn("blocks_kept_after_rejection", json.dumps(summary))
+        self.assertIn("discontinuous bracketing zeros", json.dumps(summary))
+        self.assertTrue((self.tmp / "REJ01.rmg").exists() or (self.tmp / "REJ01").exists())
+
+    def test_queue_end_message_names_the_kept_samples(self) -> None:
+        from rapid_main.app import MainWindow
+
+        window = SimpleNamespace()
+        self.assertEqual(MainWindow._kept_blocks_notice(window), "")
+        MainWindow.note_kept_blocks(window, "S7", (("NRM", "jump"),))
+        MainWindow.note_kept_blocks(window, "S8", ())
+        self.assertIn("S7 (NRM)", MainWindow._kept_blocks_notice(window))
+
+    def test_backend_failure_in_the_last_attempt_still_stops(self) -> None:
+        backend = _RejectingBackend(recover=True)
+        read = backend.read_squid
+
+        def fail_last():
+            if backend.reads == 2:
+                raise ObservationIntegrityError("replies disagree")
+            return read()
+        backend.read_squid = fail_last
 
         errors, finished = self._run(backend)
 
         self.assertEqual(finished, [True])
         self.assertTrue(any("SQUID read error" in message for message in errors), errors)
         self.assertEqual(backend.recover_calls, 2)
-        self.assertEqual(backend.reads, 3)
+        self.assertEqual(backend.reads, 2)
         self.assertFalse((self.tmp / "REJ01").exists())
         self.assertFalse((self.tmp / "REJ01.rmg").exists())
         self.assertFalse((self.tmp / "measurements.txt").exists())

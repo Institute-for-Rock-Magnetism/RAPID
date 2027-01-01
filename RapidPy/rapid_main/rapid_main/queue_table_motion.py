@@ -3,6 +3,7 @@ import copy
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+import logging
 import time
 
 from .twin.model import ChangerReading, ValueKind
@@ -12,6 +13,12 @@ import uuid
 from rapidpy_common.hardware_safety import HardwareSafetyError
 from rapidpy_common.motor_diagnostic_safety import verify_stopped_in_place
 from rapidpy_common.motor_routing import RoutedMotorSerialClient
+
+
+_LOG = logging.getLogger(__name__)
+# The furthest the lift may rise to find its top switch again. 300 counts is 3 mm.
+LIFT_SEAT_COUNTS = 300
+LIFT_SEAT_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -94,6 +101,41 @@ class _QueueTableMotion:
         if self.motor.check_internal_status(self.axes['updown'], 4) != 1:
             raise HardwareSafetyError('The live top-reference switch must verify lift clearance before table transfer.')
 
+    def seat_lift(self):
+        """Home the lift again, up to three times, if it rests near the top with its switch off.
+
+        VB6 homes the lift before a table move instead of stopping the run. This rise is
+        slow, ends at the switch and never passes 3 mm above where the lift rested. Before
+        each new try the lift goes back to that place. Returns True if the lift moved.
+        The caller still has to verify the clearance.
+        """
+        axis, motor = self.axes['updown'], self.motor
+        if motor.check_internal_status(axis, 4) == 1:
+            return False
+        position = motor.read_position(axis)
+        if abs(position) > abs(motor.config.sample_bottom) * .1:
+            return False
+        slow = int(motor.config.lift_speed_slow)
+        for attempt in range(1, LIFT_SEAT_ATTEMPTS + 1):
+            self._check_cancel()
+            if attempt > 1:
+                motor.move_motor(axis, position, slow)
+                self._check_cancel()
+            motor.move_motor(axis, position + LIFT_SEAT_COUNTS, slow, stop_enable=-1, stop_condition=1)
+            found = motor.check_internal_status(axis, 4) == 1
+            _LOG.warning('Lift top switch was off at %d counts. Homing try %d of %d: switch %s.',
+                         position, attempt, LIFT_SEAT_ATTEMPTS, 'on' if found else 'still off')
+            if found:
+                motor.zero_target_pos(axis)
+                break
+        return True
+
+    def raise_to_top(self, speed_index):
+        result = self.motor.updown_move(self.axes['updown'], 0, speed_index)
+        if result.success is True:
+            self.seat_lift()
+        return result
+
     def slot_from_samples(self, samples, *, observed=True):
         positions = {key: samples[key][-1]['position_raw'] for key in self.axis_keys if key.startswith('changer_')}
         slot = self.geometry.slot_from_positions(
@@ -126,6 +168,11 @@ class _QueueTableMotion:
             observations.append({'phase': 'before_move', 'axes': initial})
             if stop_error:
                 raise HardwareSafetyError(stop_error)
+            if self.seat_lift():
+                initial, stop_error = self._stopped()
+                observations.append({'phase': 'after_lift_seat', 'axes': initial})
+                if stop_error:
+                    raise HardwareSafetyError(stop_error)
             self._clearance(initial)
             self._verify_start(operation, initial)
             self._check_cancel()

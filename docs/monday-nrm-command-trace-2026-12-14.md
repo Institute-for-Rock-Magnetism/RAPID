@@ -145,7 +145,8 @@ charging, firing, bias application or AF ramp is requested. A run still writes f
    identity, raw components, timing and drift. [Transport](../RapidPy/rapid_main/rapid_main/squid_transport.py)
    allows one whole-block retry after return to 0°/zero, clear/reset and backoff.
    Flux recovery returns to 0°/zero if needed, repeats clear/reset and waits 2.5 s before a fresh block
-   (default two retries). Exhaustion stops acceptance. Verify scaling before other ranges,
+   (two retries). After a third rejection the last specimen block is kept as in VB6, with a warning
+   and `blocks_kept_after_rejection` in the run record. A rejected holder block is never kept. Verify scaling before other ranges,
    since the raw transport defaults to range_value 1.
 5. [Reduction](../RapidPy/rapid_main/rapid_main/magnetometer.py) combines −DVM − count × range,
    subtracts the interpolated zeros and corresponding blank vectors, rotates into holder

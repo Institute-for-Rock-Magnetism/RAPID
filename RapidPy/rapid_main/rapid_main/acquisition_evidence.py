@@ -41,6 +41,7 @@ def restore_block(payload):
     if 'holder_decision' not in payload and 'holder_moment_emu' not in payload:
         payload.update(holder_decision='vb6_raw', holder_moment_emu=(0., 0., 0.))
     payload['holder_moment_emu'] = _vector(payload['holder_moment_emu'])
+    payload.setdefault('kept_after_rejection', '')  # Added after 4.1.4.
     observations = []
     for raw in payload['observations']:
         raw = dict(raw)

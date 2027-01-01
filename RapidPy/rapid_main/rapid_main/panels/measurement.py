@@ -1408,6 +1408,9 @@ class MeasurementPanel(QtWidgets.QWidget):
         sample_name = self._current_sample
         saved_checkpoint = getattr(self._worker, 'checkpoint_saved', False)
         sidecar_error = getattr(self._worker, 'quicklook_error', '')
+        note_kept = getattr(self.window(), 'note_kept_blocks', None)
+        if callable(note_kept):
+            note_kept(sample_name, getattr(self._worker, 'kept_rejections', ()))
         if self._worker is not None:
             self._worker.deleteLater()
         self._worker = None

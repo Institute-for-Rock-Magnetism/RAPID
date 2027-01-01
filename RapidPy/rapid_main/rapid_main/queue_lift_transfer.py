@@ -18,6 +18,8 @@ from .queue_table_motion import QueueTableMoveRecord
 MIN_SPECIMEN_COUNTS = 150
 # A holding servo drifts a few counts between pickup and grip. 50 counts is 0.5 mm.
 LIFT_HOLD_COUNTS = 50
+# A returned sample may settle a little higher than it was picked up. 200 counts is 2.1 mm.
+DROPOFF_HIGH_COUNTS = 200
 
 
 def _require_specimen(height, slot, minimum=MIN_SPECIMEN_COUNTS):
@@ -176,7 +178,7 @@ class QueueLiftTransfer:
         """
         target = self._dropoff_target(state)
         contact = self.table.motor.config.sample_bottom + state.sample_height
-        highest = max(target + 150, contact + LIFT_HOLD_COUNTS)
+        highest = max(target + 150, contact + DROPOFF_HIGH_COUNTS)
         if not target - 150 <= actual <= highest:
             raise HardwareSafetyError(
                 f'The specimen is not verified on the floor of cup {state.original_slot}. The lift is at {actual:,d} '
@@ -407,7 +409,7 @@ class QueueLiftTransfer:
                 raise HardwareSafetyError('Returning specimen lift did not reach zero.')
             return state
         return self._execute(session, state, 'specimen_raise_for_return',
-            lambda: self.table.motor.updown_move(self.table.axes['updown'], 0, 2), empty, after, field_proof=field_proof)
+            lambda: self.table.raise_to_top(2), empty, after, field_proof=field_proof)
 
     def lower_for_dropoff(self, session, *, field_outputs_off_verified=False):
         field_proof = self._validate(session, field_outputs_off_verified)
@@ -439,7 +441,7 @@ class QueueLiftTransfer:
             self._require_supported(state, samples['updown'][-1]['position_raw'])
         def command():
             self._delay_after_grip(self.dropoff_delay_s)
-            return self.table.motor.updown_move(self.table.axes['updown'], 0, 1)
+            return self.table.raise_to_top(1)
         def after(result, samples):
             self._at_slot(samples, state.original_slot)
             self.table._clearance(samples)

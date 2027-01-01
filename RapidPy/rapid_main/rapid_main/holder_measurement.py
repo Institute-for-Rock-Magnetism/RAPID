@@ -25,6 +25,7 @@ from rapid_main.magnetometer import (
     BracketedMeasurementBlock,
     BracketedMeasurementResult,
     FluxCountDiscontinuityError,
+    HOLDER_FLUX_RETRIES,
     ObservationIntegrityError,
     reduce_bracketed_measurement,
 )
@@ -66,7 +67,7 @@ class HolderMeasurementService:
         *,
         recover: RecoverHook | None = None,
         averaging_cycles: int = 1,
-        flux_discontinuity_retries: int = 2,
+        flux_discontinuity_retries: int = HOLDER_FLUX_RETRIES,
         clock: Callable[[], datetime] | None = None,
         holder_model: str = "moment",
         drift_factor: float = DEFAULT_DRIFT_FACTOR,

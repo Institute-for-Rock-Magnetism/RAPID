@@ -502,7 +502,7 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         cells = [[cell.text() for cell in row] for row in panel._changes.cells]
         self.assertEqual(cells, [["-50.0 %", "10.0°", "10.0°"], ["-60.0 %", "0.0°", "20.0°"]])
         self.assertIn("NRM", panel._changes.names[1].text())
-        self.assertEqual((len(panel._zijderveld.vectors), len(panel._net.path), panel._net.earlier), (3, 2, []))
+        self.assertEqual((len(panel._zijderveld.vectors), len(panel._net.path)), (3, 2))
         if hasattr(panel, "_plot_graph"):
             self.assertEqual(len(panel._plot_curves["moment"].getData()[0]), 3)
 
@@ -522,10 +522,16 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         panel._load_saved_steps([step("AF100", 8.8e-5, 10., 0., 2)])
         self.assertEqual([item.demag_label for item in panel._sample_steps()], ["NRM", "AF100"])
 
-        # The next sample starts with its own history; this one turns gray.
+        # The next sample's plots hold its own steps only, and one step alone gets a scale that fits it.
         panel._clear_measurement_plot()
-        self.assertEqual((panel._sample_steps(), len(panel._other_steps())), ([], 1))
         panel._load_step_history(None, "S2")
+        self.assertEqual((panel._sample_steps(), panel._net.path, panel._zijderveld.vectors), ([], [], []))
+        panel._on_step_complete(StepResult(step("NRM", 4e-3, 60., 50., 4), 0., 0, 1))
+        self.assertEqual((panel._net.path, panel._net.current, len(panel._zijderveld.vectors)), ([], (60., 50.), 1))
+        if hasattr(panel, "_plot_graph"):
+            low, high = panel._plot_graph.getViewBox().childrenBounds()[1]
+            self.assertAlmostEqual(low, 0.)
+            self.assertAlmostEqual(high, 4.4e-6)
         self.assertAlmostEqual(angle_between(step("a", 1., 350., 0., 1), step("b", 1., 10., 0., 2)), 20.)
 
     def test_coordinate_choice_turns_both_plots_even_while_a_sample_is_read(self):

@@ -32,7 +32,9 @@ queue completion. See `queue-vacuum-binding.md` for the transfer preconditions.
 Every finished stage writes a separate immutable event, flushes it and links its
 SHA-256 identity before updating the live journal. The journal retains one latest
 stage and history head. The newest event is checked before beginning the next stage;
-all linked events are checked during recovery and final queue completion. A failed
+all linked events are checked during recovery and final queue completion. Between
+those, a check reads the newest event and any event this process has not yet checked
+back to the first, so a long queue does not slow down as its history grows. A failed
 journal update after event publication leaves an unreferenced event and the original
 pending stage; it cannot clear ownership. Missing, altered, misidentified or reordered
 evidence prevents verified completion. File identities are restricted to generated

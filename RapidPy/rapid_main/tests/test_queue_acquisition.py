@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from rapid_main import queue_acquisition as acquisition_module
 from rapid_main.acquisition import BlockContext
 from rapid_main.squid_transport import BracketedSquidBackend
 from rapid_main.susceptibility_acquisition import SusceptibilityAcquisitionRecord, SusceptibilityPhase
@@ -162,6 +163,31 @@ class QueueAcquisitionTests(QueueLiftFixture, unittest.TestCase):
             self.backend.recover_flux_count_discontinuity()
         self.assertEqual(self.store.pending()['stage_count'], count + 1)
         self.assertEqual(self.store.pending()['stage']['status'], 'verified')
+
+    def test_immediate_repeat_reuses_the_stop_check_that_ended_the_block(self):
+        self.read()
+        ended = self.store.pending()['stage']['record']['cleanup_observations']
+        with self.session.claim(), patch('rapid_main.queue_acquisition.verify_stopped_in_place',
+                wraps=acquisition_module.verify_stopped_in_place) as stopped:
+            self.backend.recover_flux_count_discontinuity()
+            self.assertEqual(stopped.call_count, 4)     # all four axes, once, afterwards
+        stage = self.store.pending()['stage']
+        self.assertEqual(stage['record']['initial_observations'], ended)
+
+    def test_stop_check_is_repeated_after_a_pause_another_stage_or_a_reconnection(self):
+        def table_move():
+            with self.session.claim():
+                self.table.move_to_slot(self.session, 46, reference_verified=True, field_outputs_off_verified=True)
+        def pause(): self.backend._queue_acquisition_rest['time'] -= 3
+        def reconnect(): self.backend._queue_acquisition_rest['connection'] = 'other'
+        for change in (table_move, pause, reconnect):
+            with self.subTest(change.__name__):
+                self.read()
+                change()
+                with patch('rapid_main.queue_acquisition.verify_stopped_in_place',
+                           wraps=acquisition_module.verify_stopped_in_place) as stopped:
+                    self.read()
+                self.assertEqual(stopped.call_count, 8)
 
     def test_failed_acquisition_cannot_replay_flux_recovery(self):
         with patch.object(self.squid, 'read_squid', side_effect=RuntimeError('failed')):

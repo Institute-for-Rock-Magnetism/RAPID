@@ -16,14 +16,15 @@ Missing publication leaves the original intent pending. Context never authorizes
 replaying pickup or homing after restart.
 
 Pickup requires the original slot, lift-top clearance, acknowledged pump ON/valve
-OFF and independently verified fields off. Native gentle pickup retains the legacy
-torque/motion/readback behavior. The phase checks stationary axes, original XY slot,
+OFF and independently verified fields off. Pickup keeps the legacy torque, speed and
+relabelling. VB6 then pauses 1 s for the rod to settle; the queue ends that pause once the
+lift has stayed within 2 counts for 0.2 s, and never waits longer than 1 s. The phase checks stationary axes, original XY slot,
 an unset top switch and a specimen height within accepted lift travel. A height under
 150 counts (1.6 mm) means the lift reached the cup floor: the stage fails with
 "No specimen was found in cup N" before the valve opens.
 
 Loaded home requires that recorded pickup position (within 50 counts) and acknowledged grip. It waits
-0.3 seconds cooperatively, homes the lift with the native top-switch sequence, and
+until the valve has been open for 0.3 seconds, homes the lift with the native top-switch sequence, and
 checks stopped motors and top clearance. Sample height is pickup position minus
 SampleBottom minus the live home offset, matching the VB6 calculation. It remains
 per specimen; the accepted baseline motor configuration is not changed.
@@ -39,10 +40,19 @@ higher keeps its grip and fails the stage. Fresh position, switch, stationary-ax
 original-slot checks qualify that support pose.
 
 After the coordinator obtains acknowledged valve OFF while retaining pump power,
-lift clearance requires the same original support pose. It waits the accepted
-dropoff delay cooperatively, moves to zero at the medium tier, then verifies top
+lift clearance requires the same original support pose. It waits until the
+valve has been closed for the accepted dropoff delay, moves to zero at the medium tier, then verifies top
 switch, position and stopped motors. It leaves the pump owned and the outer queue
 pending; it is not terminal queue cleanup.
+
+Both waits count from the acknowledged valve command, as in VB6, so the checks made after it
+are part of the wait. If the valve time is unknown, the full wait applies.
+
+Each phase that moves the lift ends with a stop check of all four motors. The grip check and the
+next lift phase then recheck the lift only, and reuse the other three axes from that check. This
+needs an unchanged motor connection, no table or lift phase in between and a check under
+3 s old; otherwise all four are read again. The record gives the age as
+`other_axes_checked_s_ago`.
 
 Each failure independently stops all four motors, preserves failed acknowledgements
 and leaves the original stage pending. No lift error path changes vacuum outputs.

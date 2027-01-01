@@ -1806,7 +1806,7 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
         if self._bracketed is not None and self._bracketed_geometry_signature == signature:
             return
         self._bracketed = None
-        from .acquisition import BracketedAcquisitionService
+        from .acquisition import BracketedAcquisitionService, ZeroReference
         from .squid_transport import (
             BracketedSquidBackend,
             MotorTurningController,
@@ -1848,6 +1848,8 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 else None
             )
             monitor = getattr(self, "_instrument_monitor", None)
+            if getattr(self, '_zero_reference', None) is None:
+                self._zero_reference = ZeroReference()     # kept from specimen to specimen
             service = BracketedAcquisitionService(
                 transport,
                 MotorVerticalController(self._client, self._axes["updown"]),
@@ -1861,6 +1863,7 @@ class QueueHardwareBackend(MeasurementAutomationBackend):
                 cancel_check=self._halt_check,
                 motion_capture=motion_capture,
                 observation_sink=monitor.observation if monitor is not None else None,
+                zero_reference=self._zero_reference,
             )
         except Exception as exc:
             self._acquisition_error = str(exc)

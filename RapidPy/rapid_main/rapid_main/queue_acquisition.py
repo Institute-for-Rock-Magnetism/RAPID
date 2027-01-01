@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import copy
 import json
 import math
+import time
 import uuid
 
 from rapidpy_common.hardware_safety import HardwareSafetyError
@@ -82,6 +83,24 @@ def _evidence(kind, backend, result, operation):
     return record.to_dict()
 
 
+REST_MAX_AGE_S = 2.
+
+
+def _stopped_since_last_block(backend, geometry):
+    """Reuse the stop check that ended the previous SQUID block, for an immediate repeat.
+
+    The previous journal stage must be that block's, so no motion, vacuum or field stage
+    came between, and an operator pause after it is too long to qualify.
+    """
+    stage = geometry.session.store._queue(geometry.session.token)['stage']
+    rest = getattr(backend, '_queue_acquisition_rest', None)
+    if (rest is None or not stage or stage['status'] != 'verified' or stage['token'] != rest['stage']
+            or getattr(backend._client, '_connection_id', None) != rest['connection']
+            or not 0 <= time.monotonic() - rest['time'] <= REST_MAX_AGE_S):
+        return None
+    return copy.deepcopy(rest['samples'])
+
+
 def run_queue_acquisition(backend, kind, acquire, *, rod_plan=None):
     """Begin before instrument I/O; settlement never releases the specimen grip."""
     geometry = backend._queue_specimen_geometry
@@ -126,6 +145,8 @@ def run_queue_acquisition(backend, kind, acquire, *, rod_plan=None):
     profile = backend._acquisition_safety_profile()
     axes = copy.deepcopy(backend._axes)
     previous_susc_count = len(getattr(backend, '_susceptibility_records', ()))
+    rest = _stopped_since_last_block(backend, geometry) if kind in {'squid', 'flux_recovery'} and rod_plan is None else None
+    backend._queue_acquisition_rest = None
     token = child.begin('acquisition', operation, profile,
                         sample_id=backend._sample_name, run_id=backend._run_id)
     previous = backend._geometry_stage_token
@@ -136,7 +157,8 @@ def run_queue_acquisition(backend, kind, acquire, *, rod_plan=None):
             # The queue can pause after loading. Recheck the empty hole even
             # for an ordinary XY specimen before allowing a descent.
             initial_errors = []
-            for key, axis in axes.items():
+            initial.extend(rest or ())
+            for key, axis in axes.items() if rest is None else ():
                 samples, failure = verify_stopped_in_place(backend._client, axis)
                 initial.append(dict(axis=key, samples=samples, error=failure))
                 if failure:
@@ -169,6 +191,7 @@ def run_queue_acquisition(backend, kind, acquire, *, rod_plan=None):
                     instruments.validate()
                 except Exception as exc:
                     error = '; '.join(filter(None, (error, str(exc))))
+            rested_at = time.monotonic()
             # Every axis is attempted independently, including after failed instrument I/O.
             for key, axis in axes.items():
                 samples, failure = verify_stopped_in_place(backend._client, axis)
@@ -193,6 +216,9 @@ def run_queue_acquisition(backend, kind, acquire, *, rod_plan=None):
         if not record.safe_state_confirmed:
             raise HardwareSafetyError('Queue acquisition remains pending: ' +
                                       '; '.join(filter(None, (error, record.cleanup_error))))
+        if kind in {'squid', 'flux_recovery'} and rod_plan is None:
+            backend._queue_acquisition_rest = dict(stage=token, time=rested_at, samples=copy.deepcopy(cleanup),
+                connection=getattr(backend._client, '_connection_id', None))
         return result
     finally:
         backend._geometry_stage_token = previous

@@ -369,6 +369,12 @@ class QueueBackendHolderCommandTests(unittest.TestCase):
             FakeRawSquidClient(_observations(zero_after_step_axis=1) * 8)
         )
         backend._ensure_bracketed()
+        # The next specimen gets a new service but keeps the last accepted first zero.
+        reference = backend._bracketed._service._zero_reference
+        self.assertIsNotNone(reference)
+        backend._bracketed = None
+        backend._ensure_bracketed()
+        self.assertIs(backend._bracketed._service._zero_reference, reference)
 
         with self.assertRaises(QueueAutomationError) as ctx:
             backend.holder(0)

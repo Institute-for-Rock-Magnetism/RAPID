@@ -32,8 +32,10 @@ class QueueTransferCoordinator:
 
     def _outputs(self, valve, field_proof):
         pose = self.lift.verify_vacuum_pose(self.session, field_outputs_off_verified=field_proof)
-        return self.vacuum.queue_set_outputs(self.session, pump_enabled=True, valve_connected=valve,
+        record = self.vacuum.queue_set_outputs(self.session, pump_enabled=True, valve_connected=valve,
             transfer_pose=pose, field_outputs_off_verified=field_proof)
+        self.lift.grip_changed()
+        return record
 
     def load(self, original_slot, sample_id, *, file_id=''):
         """Load once, reference measured height and park above the empty hole."""

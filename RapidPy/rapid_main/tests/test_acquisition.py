@@ -10,6 +10,7 @@ from rapid_main.acquisition import (
     MotionVerificationError,
     RecoveryFailedError,
     TransportReadError,
+    ZeroReference,
 )
 from rapid_main.magnetometer import (
     FluxCountDiscontinuityError,
@@ -340,6 +341,66 @@ class BracketedAcquisitionFaultTests(unittest.TestCase):
             service.recover_transport_failure("read timeout", backoff_s=0.25)
 
 
+class FirstZeroTests(unittest.TestCase):
+    """First zeros from the 31 Dec 2026 run: Y read 0.106 off and the block was rejected."""
+    USUAL = (0.460, -0.611, 0.136)
+    OFF = (0.460, -0.717, 0.136)
+    AFTER = (0.457, -0.598, 0.135)
+
+    def run_block(self, first_zeros, *, reference=USUAL, after=AFTER):
+        middle = [counts_for(vector, ARCHIVED_CALIBRATION) for vector in
+                  ((1., 2., 3.), (2., -1., 3.), (-1., -2., 3.), (-2., 1., 3.))]
+        zero = lambda vector: counts_for(vector, ARCHIVED_CALIBRATION)
+        service, transport, vertical, _turning, _clock = _build_service(
+            [*map(zero, first_zeros), *middle, zero(after)])
+        service._zero_reference = ZeroReference()
+        if reference is not None:
+            service._zero_reference.accept(("1", ARCHIVED_CALIBRATION), reference, reference)
+        acquisition = service.acquire()
+        looks = [event for event in acquisition.commands if event.kind == "squid.first_zero_recheck"]
+        return service, transport, vertical, acquisition.block, looks
+
+    def test_usual_first_zero_adds_nothing(self):
+        _service, transport, _vertical, _block, looks = self.run_block([self.USUAL])
+        self.assertEqual((looks, transport.reset_count), ([], 1))
+
+    def test_first_specimen_has_nothing_to_compare_with(self):
+        _service, _transport, _vertical, block, looks = self.run_block([self.OFF], reference=None)
+        self.assertEqual(looks, [])
+        with self.assertRaises(FluxCountDiscontinuityError):
+            reduce_bracketed_measurement(block)
+
+    def test_zero_that_settles_is_read_again_without_a_reset(self):
+        _service, transport, _vertical, block, looks = self.run_block([self.OFF, self.USUAL])
+        self.assertEqual((len(looks), transport.reset_count), (1, 1))
+        self.assertIn("Y=0.106", looks[0].detail)
+        self.assertAlmostEqual(block.zero_before[1], self.USUAL[1])
+        reduce_bracketed_measurement(block)
+
+    def test_second_look_resets_before_the_specimen_is_lowered(self):
+        _service, transport, vertical, block, looks = self.run_block([self.OFF, self.OFF, self.USUAL])
+        self.assertEqual((len(looks), transport.reset_count), (2, 2))
+        self.assertEqual(vertical.moves, [(ZERO_POSITION, 2), (MEASUREMENT_POSITION, 0), (ZERO_POSITION, 0)])
+        reduce_bracketed_measurement(block)
+
+    def test_zero_that_stays_off_goes_ahead_and_is_still_rejected(self):
+        service, _transport, _vertical, block, looks = self.run_block([self.OFF] * 3)
+        self.assertEqual(len(looks), 2)
+        with self.assertRaises(FluxCountDiscontinuityError):
+            reduce_bracketed_measurement(block)
+        self.assertEqual(service._zero_reference._vector, self.USUAL)
+
+    def test_baseline_that_really_moved_becomes_the_new_reference(self):
+        service, _transport, _vertical, block, _looks = self.run_block([self.OFF] * 3, after=self.OFF)
+        reduce_bracketed_measurement(block)
+        self.assertAlmostEqual(service._zero_reference._vector[1], self.OFF[1])
+
+    def test_another_range_is_not_compared(self):
+        reference = ZeroReference()
+        reference.accept(("1", ARCHIVED_CALIBRATION), self.USUAL, self.USUAL)
+        self.assertEqual(reference.unusual(("T", ARCHIVED_CALIBRATION), self.OFF), "")
+
+
 class FluxCountDiscontinuityTests(unittest.TestCase):
     def _acquire_with_step(self, axis: int):
         observations = _stable_observations()
@@ -382,14 +443,40 @@ class FluxCountDiscontinuityTests(unittest.TestCase):
         kinds = [event.kind for event in record.commands]
         self.assertEqual(kinds[0], "turning.rotate")
         self.assertEqual(kinds[1], "vertical.move")
-        self.assertEqual(kinds[2], "squid.clear_reset")
-        self.assertEqual(kinds[-1], "squid.latch")
+        self.assertEqual(kinds[2:], ["squid.clear_reset", "delay"])
         self.assertEqual(vertical.moves, [(ZERO_POSITION, 2)])
         self.assertEqual(turning.angles, [0.0])
         self.assertEqual(transport.reset_count, 1)
         self.assertEqual(record.attempt, 2)
         self.assertTrue(record.started_iso)
         self.assertTrue(record.completed_iso)
+
+    def test_rejected_block_is_repeated_after_the_vb6_reset_waits(self) -> None:
+        service, transport, vertical, turning, clock = _build_service()
+        service.acquire()
+        moves, turns, resets = len(vertical.moves), len(turning.angles), transport.reset_count
+        start = clock.monotonic()
+
+        service.recover_flux_count_discontinuity()
+        self.assertAlmostEqual(clock.monotonic(), start + 2.5, delta=.1)
+        self.assertEqual((len(vertical.moves), len(turning.angles)), (moves, turns))
+        repeat = service.acquire()
+
+        kinds = [event.kind for event in repeat.commands]
+        self.assertEqual(kinds[:5], ["motion.verify_zero", "squid.set_range", "squid.clear_reset", "delay", "squid.latch"])
+        self.assertIn("2.500s", repeat.commands[3].detail)
+        self.assertEqual(transport.reset_count, resets + 2)
+        self.assertEqual(vertical.moves[moves:], [(MEASUREMENT_POSITION, 0), (ZERO_POSITION, 0)])
+
+    def test_repeat_moves_back_to_zero_when_the_lift_has_left_it(self) -> None:
+        service, _transport, vertical, _turning, _clock = _build_service()
+        service.acquire()
+        vertical.move_to(0)
+
+        repeat = service.acquire()
+
+        kinds = [event.kind for event in repeat.commands]
+        self.assertEqual(kinds[:3], ["motion.verify_zero", "turning.rotate", "vertical.move"])
 
     def test_recovery_failure_is_reported_not_swallowed(self) -> None:
         service, _transport, _vertical, _turning, _clock = _build_service(

@@ -19,7 +19,19 @@ recovery records accompany the block. Susceptibility requires a new typed record
 the original measured height and target, successful acquisition phases, finite
 matching result and verified safe return. Failed bridge records are retained as
 failure evidence. A flux-count recovery hook also begins a separate acquisition
-stage before motion/reset and cannot replay an unfinished acquisition.
+stage before motion/reset and cannot replay an unfinished acquisition. It clears and resets
+the counters and waits 2.5 s, as VB6 does. The repeated block then resets them again and waits
+another 2.5 s before its first zero. A repeat skips the opening turn and lift moves when readback shows
+the specimen within 50 counts and 1 degree of zero.
+
+The first zero of each block is compared with that of the last block whose two zeros agreed.
+If any axis differs by more than the zero-pair limit (0.02), the queue waits the read delay and
+reads it again, then resets the counters and reads it once more. Each look is recorded as
+`squid.first_zero_recheck`. The block then goes ahead, and the zero-pair limit still decides
+whether it is accepted.
+
+A repeat that starts within 2 s of the previous block's final stop check, with no stage in
+between and the same motor connection, uses that check as its starting check.
 
 All four original axes receive independent Stop and register 1/7 checks after
 acquisition, including failed instrument I/O. Failed Stop acknowledgement remains

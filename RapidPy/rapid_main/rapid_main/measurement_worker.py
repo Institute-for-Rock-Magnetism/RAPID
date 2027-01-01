@@ -76,8 +76,10 @@ from rapid_main.magnetometer import (
     BracketedMeasurementBlock,
     BracketedMeasurementResult,
     FluxCountDiscontinuityError,
+    MIN_MOMENT_FOR_CSD_REPEAT_EMU,
     MagnetometerReading,
     ObservationIntegrityError,
+    csd_over_limit,
 )
 from rapid_main.specimen_reduction import reduce_specimen, specimen_action, specimen_path
 from rapid_main.squid_notes import accepted_jump, jump_text, repeat_text
@@ -86,6 +88,7 @@ from rapid_main.susceptibility import write_susceptibility_summary_json
 from rapid_main.susceptibility_acquisition import write_susceptibility_acquisition
 from rapid_main.af_treatment import write_af_treatment_record
 from rapid_main.rockmag import write_rockmag_run_artifact
+from rapidpy_common.config import DEFAULT_CSD_LIMIT_DEG
 from rapidpy_common.io.sample_files import SampleFiles
 from rapidpy_common.paths import absolute_io_path
 from rapid_main.thermal import (ExternalThermalTreatment, bind_external_thermal_treatment, preheated_label,
@@ -198,6 +201,7 @@ class MeasurementWorker(QtCore.QThread):
         instrument: str = '',
         instrument_monitor=None,
         twin_feed=None,
+        csd_limit_deg: float = DEFAULT_CSD_LIMIT_DEG,
     ) -> None:
         super().__init__(parent)
         self._specimen_provenance = deepcopy(dict(specimen_provenance)) if specimen_provenance is not None else None
@@ -289,6 +293,9 @@ class MeasurementWorker(QtCore.QThread):
         self._recovery_count = 0
         self.kept_rejections: list[tuple[str, str]] = []
         self.large_jumps: list[tuple[str, str]] = []  # strong blocks accepted with a large zero jump
+        self.csd_limit_deg = float(csd_limit_deg)
+        self.high_csd: list[tuple[str, float]] = []  # Saved steps over the limit.
+        self._csd_repeats: list[dict[str, object]] = []
         self._published_paths: dict[str, str] = {}
         self._publish_dir = (
             self._output_dir
@@ -790,6 +797,7 @@ class MeasurementWorker(QtCore.QThread):
                         }
                     )
                 if self._last_collection_stats is not None:
+                    self._note_high_csd(label)
                     self._collection_statistics.append({"step_index": idx, "label": label,
                                                        **self._last_collection_stats.payload()})
             except Exception as exc:
@@ -1152,6 +1160,7 @@ class MeasurementWorker(QtCore.QThread):
             retry_limit = max(0, int(retry_value))
         except (TypeError, ValueError):
             retry_limit = 2
+        recovered = False
         for attempt in range(retry_limit + 1):
             if self._halt_flag:
                 self._raise_halted("read_squid")
@@ -1181,8 +1190,10 @@ class MeasurementWorker(QtCore.QThread):
                     f"(attempt {latest['attempt']}): {latest['detail']}"
                 )
             try:
+                if self._repeat_for_csd(squid_reading, label, attempt + 1, retry_limit + 1):
+                    continue
                 vector = self._coerce_squid_reading(squid_reading, label)
-                if attempt:
+                if recovered:
                     squid_event(self, SquidEventKind.RECOVERY_PASSED, detail="Reacquired SQUID block validated")
                 if isinstance(squid_reading, BracketedMeasurementBlock):
                     self._note_accepted_jump(label)
@@ -1220,6 +1231,7 @@ class MeasurementWorker(QtCore.QThread):
                     phase="recover_flux_count_discontinuity",
                 )
                 self._recovery_count += 1
+                recovered = True
         raise RuntimeError("unreachable SQUID retry state")
 
     def _note_accepted_jump(self, label: str) -> None:
@@ -1231,6 +1243,39 @@ class MeasurementWorker(QtCore.QThread):
         self.squid_note.emit(f"{label}: accepted without a repeat, {text}" + (". Check this sample." if large else ""))
         if large:
             self.large_jumps.append((label, text))
+
+    def _repeat_for_csd(self, reading: object, label: str, attempt: int, tries: int) -> bool:
+        """As VB6, measure a block again when its CSD is over the limit and its moment is not very weak.
+
+        The next block starts with its own counter reset at zero, so nothing has to be recovered first.
+        """
+        if (not isinstance(reading, BracketedMeasurementBlock)
+                or not callable(getattr(self._backend, "recover_flux_count_discontinuity", None))):
+            return False  # as for a jump, only a backend that can start a block over repeats it
+        result = reduce_specimen(reading)
+        if (not csd_over_limit(result.fischer_sd_deg, self.csd_limit_deg)
+                or result.moment_magnitude_emu <= MIN_MOMENT_FOR_CSD_REPEAT_EMU):
+            return False
+        reason = f"CSD {result.fischer_sd_deg:.1f} over the limit of {self.csd_limit_deg:g}"
+        if attempt >= tries:
+            if attempt > 1:
+                self.squid_note.emit(f"{label}: kept SQUID try {attempt} of {tries} although it failed, {reason}. "
+                                     "Check this sample.")
+            return False
+        self.squid_note.emit(f"{label}: SQUID block repeated (try {attempt + 1} of {tries}), {reason}")
+        self._csd_repeats.append(dict(label=label, attempt=attempt, csd_deg=result.fischer_sd_deg,
+                                      moment_emu=result.moment_magnitude_emu))
+        self._emit_warning(f"{self._meta.name} {label}: CSD {result.fischer_sd_deg:.1f}° is over the "
+                           f"{self.csd_limit_deg:g}° limit. Measuring again (try {attempt + 1} of {tries}).")
+        return True
+
+    def _note_high_csd(self, label: str) -> None:
+        """Mark a saved step over the limit. It never stops the run."""
+        csd = self._last_collection_stats.fischer_sd_deg
+        if csd_over_limit(csd, self.csd_limit_deg):
+            self.high_csd.append((label, csd))
+            self._emit_warning(f"{self._meta.name} {label}: saved with CSD {csd:.1f}°, over the "
+                               f"{self.csd_limit_deg:g}° limit.")
 
     def _read_susceptibility(self, label: str) -> tuple[float, dict[str, object]]:
         """Read one bridge value and return it with its acquisition identity."""
@@ -1446,6 +1491,9 @@ class MeasurementWorker(QtCore.QThread):
             "flux_recoveries": self._recovery_count,
             "blocks_kept_after_rejection": [
                 dict(label=label, reason=reason) for label, reason in self.kept_rejections],
+            "csd_limit_deg": self.csd_limit_deg,
+            "csd_repeats": deepcopy(self._csd_repeats),
+            "steps_over_csd_limit": [dict(label=label, csd_deg=csd) for label, csd in self.high_csd],
             "transport_recoveries": len(transport_recoveries),
             "transport_recovery_records": transport_recoveries,
             "block_collection_statistics": deepcopy(self._collection_statistics),
@@ -1584,6 +1632,9 @@ class MeasurementWorker(QtCore.QThread):
             "flux_recoveries": self._recovery_count,
             "blocks_kept_after_rejection": [
                 dict(label=label, reason=reason) for label, reason in self.kept_rejections],
+            "csd_limit_deg": self.csd_limit_deg,
+            "csd_repeats": deepcopy(self._csd_repeats),
+            "steps_over_csd_limit": [dict(label=label, csd_deg=csd) for label, csd in self.high_csd],
             "transport_recoveries": len(transport_recoveries),
             "transport_recovery_records": transport_recoveries,
             "skipped_duplicate_labels": list(self._skipped_labels),

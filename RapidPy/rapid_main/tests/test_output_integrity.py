@@ -17,6 +17,7 @@ from rapid_main.io.measurement_bundle import (
     MeasurementBundleWriter,
 )
 from rapid_main.magnetometer import (
+    reduce_bracketed_measurement,
     BlockAudit,
     BracketedMeasurementBlock,
     ObservationIntegrityError,
@@ -407,6 +408,94 @@ class RejectedBlockLeavesNoOutputTests(unittest.TestCase):
         index = json.loads((self.tmp / "artifact_index.json").read_text(encoding="utf-8"))
         self.assertTrue(index["aborted"])
         self.assertEqual(index["published_paths"], {})
+
+
+class _ScatterBackend(_RejectingBackend):
+    """Steady zeros. The four positions of each block agree, or scatter widely."""
+
+    def __init__(self, scattered, *, size=1.0) -> None:
+        super().__init__(recover=True)
+        self.scattered, self.size = list(scattered), size
+
+    def read_squid(self) -> BracketedMeasurementBlock:
+        wide = self.scattered[min(self.reads, len(self.scattered) - 1)]
+        self.reads += 1
+        x = self.size
+        off = x if wide else 0.0  # fixed in the instrument, so it turns against the specimen
+        return BracketedMeasurementBlock(
+            zero_before=(0.0, 0.0, 0.0), zero_after=(0.0, 0.0, 0.0),
+            positions=((x, off, x), (0.0, x + off, x), (-x, off, x), (0.0, -x + off, x)),
+            audit=BlockAudit(block_id=f"block-{self.reads}", holder_record_id="holder@t0"),
+        )
+
+
+class CsdLimitTests(unittest.TestCase):
+    def _run(self, backend, **options):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        worker = MeasurementWorker(meta=_meta("CSD01"), labels=["NRM"], output_dir=Path(folder.name),
+                                   backend=backend, operator="opr", **options)
+        errors, finished, warnings = [], [], []
+        self.notes = []
+        worker.squid_note.connect(self.notes.append)
+        worker.error_occurred.connect(errors.append)
+        worker.run_finished.connect(finished.append)
+        worker.preflight_warning.connect(warnings.append)
+        worker.run()
+        self.assertEqual((errors, finished), ([], [False]))
+        summary = json.loads((Path(folder.name) / "workflow_summary.json").read_text(encoding="utf-8"))
+        return worker, "\n".join(warnings), json.dumps(summary)
+
+    def test_last_of_three_scattered_blocks_is_kept_and_marked(self) -> None:
+        backend = _ScatterBackend([True])
+        worker, warnings, summary = self._run(backend)
+
+        self.assertEqual((backend.reads, backend.recover_calls), (3, 0))
+        self.assertEqual([label for label, _csd in worker.high_csd], ["NRM"])
+        self.assertGreater(worker.high_csd[0][1], 8.0)
+        self.assertEqual([note.split(", CSD")[0] for note in self.notes], [
+            "NRM: SQUID block repeated (try 2 of 3)", "NRM: SQUID block repeated (try 3 of 3)",
+            "NRM: kept SQUID try 3 of 3 although it failed"])
+        self.assertIn("over the limit of 8", self.notes[-1])
+        self.assertIn("over the 8° limit", warnings)
+        self.assertEqual(worker.kept_rejections, [])
+        self.assertIn('"steps_over_csd_limit": [{', summary)
+
+    def test_a_good_second_block_is_saved_without_a_mark(self) -> None:
+        backend = _ScatterBackend([True, False])
+        worker, _warnings, summary = self._run(backend)
+        self.assertEqual((backend.reads, worker.high_csd), (2, []))
+        self.assertIn('"csd_repeats": [{', summary)
+
+    def test_the_limit_is_the_users(self) -> None:
+        backend = _ScatterBackend([True])
+        worker, _warnings, _summary = self._run(backend, csd_limit_deg=179.0)
+        self.assertEqual((backend.reads, worker.high_csd), (1, []))
+
+    def test_a_very_weak_sample_is_marked_but_not_repeated(self) -> None:
+        backend = _ScatterBackend([True], size=1e-4)
+        block = backend.read_squid()
+        backend.reads = 0
+        self.assertLess(reduce_bracketed_measurement(block).moment_magnitude_emu, 2e-8)
+        worker, _warnings, _summary = self._run(backend)
+        self.assertEqual((backend.reads, len(worker.high_csd)), (1, 1))
+
+    def test_a_strong_sample_is_repeated_as_in_vb6(self) -> None:
+        backend = _ScatterBackend([True, False], size=1e4)
+        self._run(backend)
+        self.assertEqual(backend.reads, 2)
+
+    def test_queue_end_message_names_samples_over_the_limit(self) -> None:
+        from rapid_main.app import MainWindow
+
+        window = SimpleNamespace()
+        self.assertEqual(MainWindow._high_csd_notice(window), "")
+        MainWindow.note_high_csd(window, "S7", (("NRM", 12.34),))
+        MainWindow.note_high_csd(window, "S8", ())
+        self.assertEqual(MainWindow._high_csd_notice(window), " Check, CSD over the limit: S7 (NRM) 12.3°.")
+        for index in range(20):
+            MainWindow.note_high_csd(window, f"W{index}", (("NRM", 30.0),))
+        self.assertIn("and 11 more", MainWindow._high_csd_notice(window))
 
 
 class SpecimenMetadataTests(unittest.TestCase):

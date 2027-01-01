@@ -207,6 +207,19 @@ class SettingsPanel(QtWidgets.QWidget):
         self._squid_settle.setSuffix(" s")
         fl.addRow("Settle time:", self._squid_settle)
 
+        self._csd_limit = QtWidgets.QDoubleSpinBox()
+        self._csd_limit.setRange(0.1, 180.0)
+        self._csd_limit.setDecimals(1)
+        self._csd_limit.setSingleStep(0.5)
+        self._csd_limit.setValue(8.0)
+        self._csd_limit.setSuffix("°")
+        self._csd_limit.setAccessibleName("CSD limit in degrees")
+        self._csd_limit.setToolTip(
+            "A sample whose four positions scatter more than this is measured again, up to three tries in all. "
+            "The last try is then kept and marked, and the queue goes on. 8° is VB6's default. "
+            "A lower limit means more repeats. A change applies from the next sample.")
+        fl.addRow("CSD limit:", self._csd_limit)
+
         return w
 
     # ── IRM / ARM tab ─────────────────────────────────────────────────────────
@@ -751,6 +764,7 @@ class SettingsPanel(QtWidgets.QWidget):
         self._holder_drift_factor.setValue(sq.holder_drift_factor)
         self._holder_sigma_factor.setValue(sq.holder_sigma_factor)
         self._squid_settle.setValue(sq.settle_time)
+        self._csd_limit.setValue(cfg.measurement_checks.csd_limit_deg)
 
         ia = cfg.irm_arm
         self._irm_max_field.setValue(ia.irm_max_field)
@@ -908,6 +922,7 @@ class SettingsPanel(QtWidgets.QWidget):
         sq.holder_drift_factor = self._holder_drift_factor.value()
         sq.holder_sigma_factor = self._holder_sigma_factor.value()
         sq.settle_time     = self._squid_settle.value()
+        cfg.measurement_checks.csd_limit_deg = self._csd_limit.value()
 
         ia = cfg.irm_arm
         ia.irm_max_field = self._irm_max_field.value()

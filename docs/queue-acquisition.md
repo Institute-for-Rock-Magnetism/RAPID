@@ -33,6 +33,15 @@ A block, of a specimen or the blank holder, is repeated when its two zeros diffe
 on any axis, VB6's `JumpThreshold`. A moment of 0.02 emu or more is never
 repeated for a jump (VB6's `StrongMom`). After three attempts the last one is kept and named at the end of the queue.
 
+As in VB6, a specimen block is also repeated when its CSD is over the **CSD limit** and its moment is above
+2e-8 emu (VB6's `RemeasureCSDThreshold` and `MomMinForRedo`). Strong specimens are included. Both reasons
+share the same three attempts. The last one is kept and the queue goes on. The limit is 8° unless it is
+changed in **Settings → SQUID**, and a change applies from the next specimen. Importing a VB6 INI replaces
+it with that file's `RemeasureCSDThreshold`. Otherwise the value saved in RAPID is used. Any result over the limit
+is red in Live Measure and named at the end of the queue, and **Select Reruns by Saved Error Angle** starts
+from the same limit. The blank holder is not repeated for its CSD: its moment is near zero, so its
+direction means little.
+
 The run log shows each repeat with its reason, each block kept after failing, and each jump above 0.1 in a
 strong sample that was accepted. A strong sample whose jump is 0.5% of its moment or more is also named at
 the end of the queue. These notes never cause a repeat.

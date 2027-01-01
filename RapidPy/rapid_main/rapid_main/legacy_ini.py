@@ -18,7 +18,7 @@ from pathlib import Path
 from rapidpy_common.af_relay_settings import RELAY_MASK_KEYS, station_relay_masks
 from rapidpy_common.relay_wiring import load_relay_wiring
 
-from .config import AppConfig
+from .config import AppConfig, valid_csd_limit
 
 
 @dataclass
@@ -361,6 +361,16 @@ def import_vb6_ini(config: AppConfig, path: str | Path) -> LegacyIniImportReport
             warnings=warnings,
         )
         mark_mapped(mag_section, "ReadDelay", "squid.settle_time")
+
+    raw = _value(parser, "Magnetometry", "RemeasureCSDThreshold")
+    if raw is not None:
+        limit = _parse_float(raw, default=None, section_key="Magnetometry", field="RemeasureCSDThreshold", warnings=[])
+        if valid_csd_limit(limit):
+            config.measurement_checks.csd_limit_deg = limit
+            mark_mapped("Magnetometry", "RemeasureCSDThreshold", "measurement_checks.csd_limit_deg")
+        else:
+            warnings.append(f"Magnetometry.RemeasureCSDThreshold: '{raw}' is not an angle from 0 to 180 degrees, "
+                            f"so the CSD limit stays {config.measurement_checks.csd_limit_deg:g}°")
 
     # AF controls
     af_section = "AF"

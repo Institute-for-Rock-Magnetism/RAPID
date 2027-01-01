@@ -17,6 +17,24 @@ from rapidpy_common.relay_wiring import load_relay_wiring
 
 
 class TestLegacyIniImport(unittest.TestCase):
+    def test_vb6_csd_limit_replaces_the_saved_one_only_when_valid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "station.ini"
+            cfg = AppConfig()
+            self.assertEqual(cfg.measurement_checks.csd_limit_deg, 8.0)
+            path.write_text("[Magnetometry]\nRemeasureCSDThreshold= 5\n")
+            report = import_vb6_ini(cfg, path)
+            self.assertEqual(cfg.measurement_checks.csd_limit_deg, 5.0)
+            self.assertIn("Magnetometry.RemeasureCSDThreshold -> measurement_checks.csd_limit_deg", report.mapped_fields)
+            for bad in ("0", "-1", "abc", "nan", "200"):
+                path.write_text(f"[Magnetometry]\nRemeasureCSDThreshold= {bad}\n")
+                report = import_vb6_ini(cfg, path)
+                self.assertEqual(cfg.measurement_checks.csd_limit_deg, 5.0)
+                self.assertTrue(any("stays 5°" in warning for warning in report.warnings), report.warnings)
+            path.write_text("[COMPorts]\nCOMPortSquids= 1\n")
+            import_vb6_ini(cfg, path)
+            self.assertEqual(cfg.measurement_checks.csd_limit_deg, 5.0)
+
     def test_legacy_relay_masks_seed_only_the_shared_unconfirmed_wiring(self):
         from settings_editor.settings_editor.app import (
             document_from_json_payload, document_to_json_payload, load_ini_document, save_ini_document,

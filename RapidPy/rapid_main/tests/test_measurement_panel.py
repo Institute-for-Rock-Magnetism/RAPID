@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -613,6 +614,16 @@ class TestMeasurementPanelHolderStats(unittest.TestCase):
         panel._on_step_complete(StepResult(step, 0., 0, 1, collection_stats=collection))
         self.assertEqual(panel._avg_csd.text(), f'{collection.fischer_sd_deg:.2f} deg')
         self.assertIn('8 positions', panel._avg_csd.toolTip())
+        cell = panel._results.item(panel._results.rowCount() - 1, 5)
+        self.assertEqual((panel._tiles['_avg_csd'].property('quality'), cell.toolTip()), ('poor', 'Over the 8° CSD limit'))
+        # VB6's formula for positions that agree exactly.
+        panel._on_step_complete(StepResult(step, 0., 0, 1, collection_stats=replace(collection, fischer_sd_deg=2.5e6)))
+        cell = panel._results.item(panel._results.rowCount() - 1, 5)
+        self.assertEqual((panel._tiles['_avg_csd'].property('quality'), cell.toolTip()), ('', ''))
+        panel._on_step_complete(StepResult(step, 0., 0, 1, collection_stats=replace(collection, fischer_sd_deg=7.9)))
+        cell = panel._results.item(panel._results.rowCount() - 1, 5)
+        self.assertEqual((panel._tiles['_avg_csd'].property('quality'), cell.toolTip()), ('', ''))
+        panel._on_step_complete(StepResult(step, 0., 0, 1, collection_stats=collection))
         self.assertEqual(panel._sig_holder.text(), f'{collection.sig_holder:.1e}')
         self.assertEqual(panel._sig_induced.text(), f'{collection.sig_induced:.2f}')
         self.assertEqual(panel._sig_drift.text(), f'{collection.sig_drift:.1e}')  # no drift at all

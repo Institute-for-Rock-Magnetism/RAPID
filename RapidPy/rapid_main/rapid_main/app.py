@@ -1905,6 +1905,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._queue_resume_pos = 0
             self._kept_blocks = []
             self._large_jumps = []
+            self._high_csd = {}
         else:
             self._queue_resume_pos = self._queue_pos
 
@@ -2180,7 +2181,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if self._queue_meas_pending_start:
                 self._run_measure_command()
                 return
-            self._finalize_queue_run("complete", reason="Queue run complete." + self._kept_blocks_notice())
+            self._finalize_queue_run("complete", reason="Queue run complete." + self._kept_blocks_notice() + self._high_csd_notice())
             return
 
         if self._queue_meas_pending_start:
@@ -5752,7 +5753,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_status("Finish active automation before selecting saved-data reruns.")
             return
         threshold, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Select Reruns", "Saved error angle threshold (degrees)", 8.0, 0.0, 999.9, 1)
+            self, "Select Reruns", "Saved error angle threshold (degrees)",
+            self.config.measurement_checks.csd_limit_deg, 0.0, 999.9, 1)
         if not ok or self._has_active_automation():
             return
         try:
@@ -5898,6 +5900,17 @@ class MainWindow(QtWidgets.QMainWindow):
         text = f" Measure again, the SQUID baseline jumped in all attempts: {', '.join(names)}." if names else ""
         jumps = list(dict.fromkeys(getattr(self, "_large_jumps", [])))
         return text + (f" Check, accepted with a large SQUID jump: {'; '.join(jumps)}." if jumps else "")
+
+    def note_high_csd(self, sample: str, steps) -> None:
+        """Remember specimens saved with a CSD over the limit, for the end-of-queue message."""
+        self._high_csd = {**getattr(self, "_high_csd", {}), **{f"{sample} ({label})": csd for label, csd in steps}}
+
+    def _high_csd_notice(self) -> str:
+        found = [f"{name} {csd:.1f}°" for name, csd in getattr(self, "_high_csd", {}).items()]
+        if not found:
+            return ""
+        more = f" and {len(found) - 10} more" if len(found) > 10 else ""
+        return f" Check, CSD over the limit: {', '.join(found[:10])}{more}."
 
     def _notify_queue_terminal(self, state: str | None, reason: str | None) -> None:
         detail = reason or ""

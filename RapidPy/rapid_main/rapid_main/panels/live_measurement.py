@@ -486,6 +486,14 @@ class ResultsTable(QtWidgets.QTableWidget):
             self.setItem(row, column, item)
         self.scrollToBottom()
 
+    def mark_csd(self, reason: str) -> None:
+        """Color the newest row's CSD as over the limit."""
+        item = self.item(self.rowCount() - 1, self.HEADERS.index('CSD'))
+        back, ink = _QUALITY['poor']
+        item.setBackground(QtGui.QColor(back))
+        item.setForeground(QtGui.QColor(ink))
+        item.setToolTip(reason)
+
 
 class HolderCard(QtWidgets.QFrame):
     """The empty-rod measurement that is subtracted from the specimens."""

@@ -96,6 +96,25 @@ class ConfigBackupTests(unittest.TestCase):
                 self.assertIn("MeasPos changed from the SQUID height survey value of -96549", summary.call_args.args[2])
                 self.assertEqual(AppConfig.load().motion.meas_pos_source, {})
 
+    def test_csd_limit_is_saved_and_older_settings_get_the_default(self):
+        config = AppConfig()
+        panel = SettingsPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.load_from_config(config)
+        self.assertEqual(panel._csd_limit.value(), 8.0)
+        panel._csd_limit.setValue(5.5)
+        panel.save_to_config(config)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            config.save(path)
+            self.assertEqual(AppConfig.load(path).measurement_checks.csd_limit_deg, 5.5)
+            backup = write_config_backup(config, Path(tmp) / "backup.json")
+            self.assertEqual(read_config_backup(backup).measurement_checks.csd_limit_deg, 5.5)
+            payload = json.loads(backup.read_text(encoding="utf-8"))
+            del payload["config"]["measurement_checks"]
+            backup.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(read_config_backup(backup).measurement_checks.csd_limit_deg, 8.0)
+
     def test_holder_combo_round_trips_without_resetting_thresholds(self):
         config = AppConfig()
         config.squid.holder_drift_factor = 1.25

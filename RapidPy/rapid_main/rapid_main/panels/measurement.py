@@ -20,7 +20,9 @@ from rapid_main.geometry import Angular3D, angular3d_to_viewer_cartesian3d
 from rapid_main.hardware_contracts import MeasurementBackend, NoCommBackend, config_fingerprint
 from rapid_main.io.measurement_bundle import SIMULATED_SUBDIR, validate_measurement_output
 from rapid_main.specimen_paths import contained_path, specimen_run_directory
+from rapidpy_common.config import DEFAULT_CSD_LIMIT_DEG
 from rapidpy_common.io.sample_files import PENDING_DIRECTORY, SampleFiles
+from rapid_main.magnetometer import csd_over_limit
 from rapid_main.measurement_worker import MeasurementWorker, StepResult
 from rapid_main.measurement_checkpoint import discard_checkpoint, pending_checkpoint
 from rapid_main.manual_run_recovery import acknowledge_interruption, reconcile_manual_run
@@ -546,7 +548,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         if result is not None:
             self._set_ratio("_sig_drift", result.sig_drift)
             self._set_ratio("_sig_induced", result.sig_induced)
-            self._avg_csd.setText(f"{result.fischer_sd_deg:.2f} deg")
+            self._show_csd(result.fischer_sd_deg, limited=not block.is_holder)
         if block.is_holder:
             self._holder_card.show_axes(mean)
             self._sig_holder.setText("—")
@@ -569,6 +571,18 @@ class MeasurementPanel(QtWidgets.QWidget):
             control.setEnabled(available)
             control.setToolTip(f'{control.text()} coordinates, for both plots, the result and the table' if available
                                else 'Requires a specimen orientation header.')
+
+    def _csd_limit(self) -> float:
+        """The limit of the sample being measured, or the saved one between samples."""
+        limit = getattr(self._worker, "csd_limit_deg", None)
+        if limit is None:
+            config = getattr(self.window(), "config", None)
+            limit = getattr(getattr(config, "measurement_checks", None), "csd_limit_deg", DEFAULT_CSD_LIMIT_DEG)
+        return limit
+
+    def _show_csd(self, csd: float, *, limited: bool = True) -> None:
+        self._avg_csd.setText(f"{csd:.2f} deg")
+        self._tiles["_avg_csd"].set_quality("poor" if limited and csd_over_limit(csd, self._csd_limit()) else "")
 
     def _set_ratio(self, attr: str, ratio: float) -> None:
         getattr(self, attr).setText(f"{ratio:.2f}" if ratio < 1e4 else f"{ratio:.1e}")
@@ -993,6 +1007,7 @@ class MeasurementPanel(QtWidgets.QWidget):
                 instrument=instrument,
                 instrument_monitor=getattr(mw, "_instrument_monitor", None),
                 twin_feed=getattr(mw, "measurement_twin_feed", lambda: None)(),
+                csd_limit_deg=self._csd_limit(),
                 parent=self,
             )
         except (OSError, ValueError) as exc:
@@ -1131,12 +1146,17 @@ class MeasurementPanel(QtWidgets.QWidget):
         self._result_title.setText(f"RESULT, {step.demag_label}")
         self._results.add(self._current_sample, step.demag_label, f"{float(step.moment):.3e}", f"{dec:.1f}", f"{inc:.1f}",
                           self._avg_csd.text().removesuffix(" deg"))
+        collected = getattr(result, "collection_stats", None)
+        limit = self._csd_limit()
+        over = collected is not None and csd_over_limit(collected.fischer_sd_deg, limit)
+        if over:
+            self._results.mark_csd(f"Over the {limit:g}° CSD limit")
         self._run_record.log(f"{self._current_sample} {step.demag_label}: {float(step.moment):.3e} emu, Dec {dec:.1f}, "
-                             f"Inc {inc:.1f}, CSD {self._avg_csd.text()}")
+                             f"Inc {inc:.1f}, CSD {self._avg_csd.text()}"
+                             + (f", over the {limit:g} deg limit" if over else ""))
         self._run_steps.append(step)
         self._changes.show_changes(step_changes(self._sample_steps()), len(self._saved_steps))
         self._live_shown = False
-        collected = getattr(result, "collection_stats", None)
         self._net.set_directions(path=self._directions(self._sample_steps()[:-1]), current=(dec, inc),
                                  spread=None if collected is None else collected.fischer_sd_deg)
 
@@ -1242,6 +1262,7 @@ class MeasurementPanel(QtWidgets.QWidget):
         dec, inc = self._selected_direction(step)
         self._avg_dec.setText(f"{dec:.1f} deg")
         self._avg_inc.setText(f"{inc:.1f} deg")
+        self._tiles["_avg_csd"].set_quality("")
         self._avg_csd.setText(
             "N/A" if stats.directional_spread_deg is None else f"{stats.directional_spread_deg:.2f} deg"
         )
@@ -1263,9 +1284,10 @@ class MeasurementPanel(QtWidgets.QWidget):
 
         self._update_holder_stats(collection_stats or block_result, holder_status)
         if collection_stats is not None:
-            self._avg_csd.setText(f"{collection_stats.fischer_sd_deg:.2f} deg")
             self._avg_csd.setToolTip(f"Fischer circular SD across {collection_stats.position_count} positions "
-                                   f"in {collection_stats.block_count} accepted blocks.")
+                                   f"in {collection_stats.block_count} accepted blocks. "
+                                   f"Red when over the {self._csd_limit():g}° limit in Settings, SQUID.")
+            self._show_csd(collection_stats.fischer_sd_deg)
             self._set_ratio("_sig_drift", collection_stats.sig_drift)
             self._sig_holder.setToolTip("Collection mean moment / mean block holder magnitude.")
             self._sig_induced.setToolTip("Collection mean moment / mean rotational asymmetry magnitude.")
@@ -1418,6 +1440,9 @@ class MeasurementPanel(QtWidgets.QWidget):
         note_jumps = getattr(self.window(), 'note_large_jumps', None)
         if callable(note_jumps):
             note_jumps(sample_name, getattr(self._worker, 'large_jumps', ()))
+        note_csd = getattr(self.window(), 'note_high_csd', None)
+        if callable(note_csd):
+            note_csd(sample_name, getattr(self._worker, 'high_csd', ()))
         if self._worker is not None:
             self._worker.deleteLater()
         self._worker = None

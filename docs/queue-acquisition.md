@@ -19,7 +19,13 @@ recovery records accompany the block. Susceptibility requires a new typed record
 the original measured height and target, successful acquisition phases, finite
 matching result and verified safe return. Failed bridge records are retained as
 failure evidence. A flux-count recovery hook also begins a separate acquisition
-stage before motion/reset and cannot replay an unfinished acquisition.
+stage before motion/reset and cannot replay an unfinished acquisition. It clears and resets
+the counters and waits 2.5 s, as VB6 does. The repeated block then resets them again and waits
+another 2.5 s before its first zero. A repeat skips the opening turn and lift moves when readback shows
+the specimen within 50 counts and 1 degree of zero.
+
+A repeat that starts within 2 s of the previous block's final stop check, with no stage in
+between and the same motor connection, uses that check as its starting check.
 
 All four original axes receive independent Stop and register 1/7 checks after
 acquisition, including failed instrument I/O. Failed Stop acknowledgement remains

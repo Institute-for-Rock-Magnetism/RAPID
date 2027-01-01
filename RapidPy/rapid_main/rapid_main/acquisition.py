@@ -69,6 +69,10 @@ ZERO_HOLDER: Position4 = (
 POSITION_ANGLES_DEG: tuple[float, float, float, float] = (0.0, 90.0, 180.0, 270.0)
 BLOCK_CLOSING_ANGLE_DEG = 360.0
 
+#: A repeated block skips its opening moves when the specimen is this close to zero.
+AT_ZERO_COUNTS = 50
+AT_ZERO_DEG = 1.0
+
 #: VB6 ``Const Measure_ARCDelay = 2.5`` seconds after an ARC SQUID box command.
 DEFAULT_ARC_DELAY_S = 2.5
 
@@ -205,7 +209,6 @@ class AcquisitionConfig:
     max_observation_age_s: float = DEFAULT_MAX_OBSERVATION_AGE_S
     zero_speed_index: int = 2
     measure_speed_index: int = 0
-    recovery_settle_cycles: int = 2
 
     def __post_init__(self) -> None:
         if self.zero_position == self.measurement_position:
@@ -360,6 +363,7 @@ class BracketedAcquisitionService:
         self._observation_sink = observation_sink
         self._twin_feed = twin_feed
         self._capturing = False
+        self._ended_at_zero = False
 
     def set_cancel_check(self, check):
         self._cancel_check = check
@@ -422,8 +426,9 @@ class BracketedAcquisitionService:
         range_label = cfg.holder_range_label if ctx.is_holder_block else cfg.range_label
 
         # 1) Reference orientation, then lift to the verified zero position.
-        self._turn_to(POSITION_ANGLES_DEG[0], log)
-        self._lift_to(cfg.zero_position, cfg.zero_speed_index, log, "zero")
+        if not self._at_zero(log):
+            self._turn_to(POSITION_ANGLES_DEG[0], log)
+            self._lift_to(cfg.zero_position, cfg.zero_speed_index, log, "zero")
 
         # 2) 1x read mode for holder blocks, matching VB6 ChangeRange "A","1".
         with log.record("squid.set_range", f"axis=A range={range_label}"):
@@ -452,6 +457,7 @@ class BracketedAcquisitionService:
         )
 
         # 5) Lower to the measurement position and re-assert the 0-degree turn.
+        self._ended_at_zero = False
         self._lift_to(cfg.measurement_position, cfg.measure_speed_index, log, "measurement", capture="descent")
         self._turn_to(POSITION_ANGLES_DEG[0], log)
         self._delay(cfg.arc_delay_s, log, "pre-measurement settle")
@@ -478,6 +484,7 @@ class BracketedAcquisitionService:
         with log.record("turning.set_reference", "angle=0"):
             self._check_cancel()
             self._turning.set_reference_angle(0.0)
+        self._ended_at_zero = True
 
         # 8) Zero-after.
         zero_after = self._observe(
@@ -552,6 +559,9 @@ class BracketedAcquisitionService:
         The rejected block is *discarded by the caller*; this routine only
         restores the instrument so the complete block can be repeated.  It
         never produces a measurement value.
+
+        VB6 waits one ``Measure_ARCDelay`` after this reset. The repeated block
+        then resets again and waits the same time before its first zero.
         """
 
         cfg = self._config
@@ -573,14 +583,12 @@ class BracketedAcquisitionService:
 
     def _recover_flux(self, validation, attempt, cfg, log, started_iso):
         try:
-            self._turn_to(POSITION_ANGLES_DEG[0], log)
-            self._lift_to(cfg.zero_position, cfg.zero_speed_index, log, "zero")
+            if not self._at_zero(log):
+                self._turn_to(POSITION_ANGLES_DEG[0], log)
+                self._lift_to(cfg.zero_position, cfg.zero_speed_index, log, "zero")
             with log.record("squid.clear_reset", "axis=A commands=CLP,RC (recovery)"):
                 self._transport.clear_and_reset_counters("A")
-            for cycle in range(max(1, int(cfg.recovery_settle_cycles))):
-                self._delay(cfg.arc_delay_s, log, f"recovery settle {cycle + 1}")
-            with log.record("squid.latch", "axis=A (recovery re-latch)"):
-                self._transport.latch("A", settle=True)
+            self._delay(cfg.arc_delay_s, log, "recovery settle")
         except AcquisitionError:
             raise
         except Exception as exc:  # transport/motion adapters raise their own types
@@ -645,6 +653,23 @@ class BracketedAcquisitionService:
         return log.snapshot()
 
     # -- internals ---------------------------------------------------------
+
+    def _at_zero(self, log: _CommandLog) -> bool:
+        """True when the last block left the specimen at zero and it is still there.
+
+        The first block of a specimen always moves. A repeat starts where the
+        block before it ended, so sending both moves again only costs time.
+        """
+        if not self._ended_at_zero:
+            return False
+        self._ended_at_zero = False
+        self._check_cancel()
+        with log.record("motion.verify_zero", f"target={self._config.zero_position}") as event:
+            lift, angle = self._vertical.position(), self._turning.angle()
+            event.set_reply(f"actual={lift} actual_deg={angle}")
+        self._ended_at_zero = (abs(lift - self._config.zero_position) <= AT_ZERO_COUNTS
+                               and abs((angle + 180) % 360 - 180) <= AT_ZERO_DEG)
+        return self._ended_at_zero
 
     def _delay(self, seconds: float, log: _CommandLog, detail: str) -> None:
         if seconds <= 0:

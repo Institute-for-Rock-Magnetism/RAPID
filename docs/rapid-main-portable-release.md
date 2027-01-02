@@ -709,16 +709,24 @@ In addition to these VB6-style files, RAPID keeps a detailed record of every sam
 
 - A sample measured without a `.sam` file goes in `detailed_records/manual` in the data folder.
 - Data Sync covers the data folder only. Keep the project's folder inside it to sync its records.
-- Each sample has a folder there. Its files start with `detailed_`, such as
+- While samples are measured, each has a folder there. Its files start with `detailed_`, such as
   `detailed_measurements.txt` (MagIC), `detailed_provenance.json` and `detailed_CUP-001`, a copy
-  of the sample's results.
-- Later runs are added there too. If the record was edited, or the sample's orientation changed,
-  it moves to `.rapidpy-history` and a new record starts.
+  of the sample's results. An interrupted run is recovered from these folders.
+- When a queue finishes, RAPID packs them into one small file for that run, such as
+  `detailed_002_TT100_2027-01-05.tar.xz`, checks it and removes the folders. Nothing is left out:
+  the file holds the raw readings, settings and checks of every sample. Practice runs, samples
+  without a `.sam` file, unfinished samples and samples still waiting for a backup keep their folders.
+- To look at one, use **Open File** in Data Viewer. Windows 11 and 7-Zip can extract it, for example
+  for the paginated measurement report.
+- When a sample is measured again, RAPID takes what it needs from the sample's latest file. If the
+  record was edited, or the sample's orientation changed, a new record starts.
 - Older versions kept these records directly in the data folder, such as
   `fulltray-ff2e35c0ad1c`, without `detailed_` in the file names. They still open, and a sample
   set that has such a folder keeps using it. With RAPID closed,
   `python tools/move_detailed_records.py <older folder> <project folder>` copies such a folder into
   the project's own folder and checks every file. Add `--remove-old` to then delete the older one.
+- `python tools/pack_detailed_records.py <project folder>` packs a project's folders without
+  waiting for its next run. Close RAPID first.
 
 **Measure susceptibility** adds a
 separate susceptibility step and starts off. VB6 ticked it by default.

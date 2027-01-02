@@ -37,7 +37,8 @@ from .companion import CompanionBridge, load_station_address, save_station_addre
 from .config import AppConfig
 from .data_model import SampleIndexRegistration, SampleIndexRegistrations
 from .specimen_metadata import restore_specimen_metadata, validate_specimen_provenance
-from .specimen_paths import contained_path, specimen_run_directory
+from .record_packing import RecordPacking
+from .specimen_paths import RECORDS_DIRECTORY, contained_path, specimen_run_directory
 from .io.measurement_bundle import SIMULATED_SUBDIR
 from .queue_pair import LegacyUpSource, QueuePair
 from .hardware_contracts import (
@@ -575,7 +576,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._shutdown_retry_pending = False
         self._shutdown_requested_dialogs = set()
         self._data_sync = DataSync(
-            lambda: self.config.general.data_dir, self._instrument_busy, self)
+            lambda: self.config.general.data_dir,
+            lambda: self._instrument_busy() or self._record_packing.pending, self)
+        self._record_packing = RecordPacking(
+            lambda: self._instrument_busy() or self._data_sync.running or self._measurement.backups_running,
+            lambda: self._measurement.unfinished_backup_sources(), self)
+        self._record_packing.finished.connect(self._records_packed)
         self._data_sync.finished.connect(self._data_sync_finished)
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setSingleShot(True)
@@ -1921,6 +1927,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._save_queue_state()
         self._note_run('finish', state, reason or '')
         if state == 'complete':
+            self._pack_queue_records()
             announce = getattr(self._measurement, 'announce_done', None)
             if callable(announce):
                 announce()
@@ -1931,6 +1938,21 @@ class MainWindow(QtWidgets.QMainWindow):
         if reason is not None:
             self.set_status(reason)
         self._notify_queue_terminal(state, reason)
+
+    def _pack_queue_records(self) -> None:
+        """Keep a finished run's detailed records in one small file beside each .sam file."""
+        if getattr(self._measurement_backend, 'simulated', False):
+            return
+        for source in self._queue_source_indexes.values():
+            index = Path(source['source_file'])
+            if index.suffix.lower() == '.sam':
+                self._record_packing.add(index.parent.resolve() / RECORDS_DIRECTORY)
+
+    def _records_packed(self, ok: bool, message: str) -> None:
+        if message:
+            self.log_event(message)
+        if not ok:
+            self.set_status(message)
 
     def cancel_queue_run(self, reason: str = "Queue cancelled.") -> None:
         """Cancel active queue automation while leaving controls in a safe state."""
@@ -5944,7 +5966,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_status(f"Data sync: {message}")
 
     def _launch_data_sync(self) -> None:
-        dialog = DataSyncDialog(self, self._data_sync, busy=self._instrument_busy)
+        dialog = DataSyncDialog(self, self._data_sync,
+                                busy=lambda: self._instrument_busy() or self._record_packing.pending)
         dialog.exec()
         dialog.deleteLater()
 

@@ -1194,6 +1194,13 @@ class MeasurementPanel(QtWidgets.QWidget):
     def _directions(self, steps) -> list[tuple[float, float]]:
         return [self._selected_direction(step) for step in steps]
 
+    @property
+    def backups_running(self) -> bool:
+        return self._backups.running
+
+    def unfinished_backup_sources(self) -> list[Path]:
+        return self._backups.unfinished_sources()
+
     def _load_step_history(self, folder: Path | None, name: str) -> None:
         """Read the sample's earlier steps before this run adds to them. They are only displayed."""
         try:

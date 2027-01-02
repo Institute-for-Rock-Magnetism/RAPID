@@ -240,10 +240,12 @@ class PracticeQueueTests(unittest.TestCase):
                 QtCore.QThread.msleep(5)
             self.assertEqual({row["status"] for row in queue.row_snapshot()}, {"Done"}, window._sb_status.text())
 
+        packing = self.enterContext(patch.object(window, "_pack_queue_records"))
         try:
             files.start()
             files.add_button.click()
             run()
+            self.assertEqual(packing.call_count, 1)
             queue._clear_table()
             files.type_buttons["TT"].click()
             files.level.setValue(250)

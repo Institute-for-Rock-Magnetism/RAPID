@@ -9,6 +9,7 @@ from PySide6 import QtCore
 
 from .data_model import SampleIndexRegistrations
 from .io.measurement_bundle import validate_measurement_output
+from rapidpy_common.io.record_archive import wait_until_idle
 from rapidpy_common.io.sample_files import SampleFiles
 from .io.sample_index import read_sample_index_registrations
 from .queue_compiler import QueueCommand, QueueOptions, QueueSample, compile_queue, resolve_queue_samples
@@ -31,6 +32,7 @@ def prepare_queue(samples, options, *, labels, routine_labels, output, simulated
         if cancelled():
             raise InterruptedError('Queue preparation canceled.')
 
+    wait_until_idle()  # the last run's detailed records may still be being packed
     check_cancelled()
     samples = resolve_queue_samples(samples, labels)
     resolved_paths = {}

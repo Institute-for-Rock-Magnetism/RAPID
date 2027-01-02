@@ -1195,8 +1195,9 @@ class MeasurementPanel(QtWidgets.QWidget):
         return [self._selected_direction(step) for step in steps]
 
     @property
-    def backups_running(self) -> bool:
-        return self._backups.running
+    def record_folder(self) -> Path | None:
+        """Where the latest run kept its detailed record."""
+        return self._current_output_dir
 
     def unfinished_backup_sources(self) -> list[Path]:
         return self._backups.unfinished_sources()

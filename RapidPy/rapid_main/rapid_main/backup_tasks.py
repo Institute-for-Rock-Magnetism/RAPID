@@ -50,10 +50,6 @@ class MeasurementBackups(QtCore.QObject):
         self.refresh_pending()
         self._enqueue([job])
 
-    @property
-    def running(self) -> bool:
-        return self._active is not None or bool(self._pending)
-
     def unfinished_sources(self) -> list[Path]:
         return [Path(job.source) for job in self._jobs.pending()[0]]
 

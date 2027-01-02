@@ -89,6 +89,7 @@ from rapid_main.susceptibility_acquisition import write_susceptibility_acquisiti
 from rapid_main.af_treatment import write_af_treatment_record
 from rapid_main.rockmag import write_rockmag_run_artifact
 from rapidpy_common.config import DEFAULT_CSD_LIMIT_DEG
+from rapidpy_common.io.record_archive import record_in_use
 from rapidpy_common.io.sample_files import SampleFiles
 from rapidpy_common.paths import absolute_io_path
 from rapid_main.thermal import (ExternalThermalTreatment, bind_external_thermal_treatment, preheated_label,
@@ -398,7 +399,8 @@ class MeasurementWorker(QtCore.QThread):
             self._emit_error(f'Failed to record worker failure: {artifact_error}', phase=WorkflowPhase.SAVING)
 
     def _run_owned(self) -> None:
-        with ExitStack() as cleanup:
+        # Earlier samples are packed meanwhile. This one's folder stays until its run ends.
+        with record_in_use(self._pair_directory), ExitStack() as cleanup:
             self._run_sequence(cleanup)
 
     def _run_sequence(self, cleanup) -> None:

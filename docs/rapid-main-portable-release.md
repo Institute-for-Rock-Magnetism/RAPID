@@ -709,15 +709,21 @@ In addition to these VB6-style files, RAPID keeps a detailed record of every sam
 
 - A sample measured without a `.sam` file goes in `detailed_records/manual` in the data folder.
 - Data Sync covers the data folder only. Keep the project's folder inside it to sync its records.
-- While samples are measured, each has a folder there. Its files start with `detailed_`, such as
-  `detailed_measurements.txt` (MagIC), `detailed_provenance.json` and `detailed_CUP-001`, a copy
-  of the sample's results. An interrupted run is recovered from these folders.
-- When a queue finishes, RAPID packs them into one small file for that run, such as
-  `detailed_002_TT100_2027-01-05.tar.xz`, checks it and removes the folders. Nothing is left out:
-  the file holds the raw readings, settings and checks of every sample. Practice runs, samples
-  without a `.sam` file, unfinished samples and samples still waiting for a backup keep their folders.
-- To look at one, use **Open File** in Data Viewer. Windows 11 and 7-Zip can extract it, for example
-  for the paginated measurement report.
+- While a sample is measured, it has a folder there, where every reading is saved as it is taken. Its
+  files start with `detailed_`, such as `detailed_measurements.txt` (MagIC), `detailed_provenance.json`
+  and `detailed_CUP-001`, a copy of the sample's results.
+- As soon as the sample is finished, RAPID adds the folder to one small file for that run, such as
+  `detailed_002_TT100_2027-01-05.tar.xz`, checks it and removes the folder. This runs in the background
+  and doesn't hold up the instrument. Nothing is left out: the file holds the raw readings, settings
+  and checks of every sample.
+- After a crash or a power cut, the samples finished before it are in that file. RAPID packs the rest
+  the next time it starts, with the readings of the sample that was interrupted. Only a sample that
+  still needs you keeps its folder: one with an interrupted or saved manual run. During a queue, a sample
+  measured Up keeps its folder until it is measured Down. A sample that waits for its backup is packed after the backup. Practice runs are not packed.
+- To look at one, use **Open File** in Data Viewer. To get the original files back, for example for the
+  paginated measurement report, run `python tools/unpack_detailed_records.py <file>`.
+- Keep a project's packed files together. To stay small, each holds only what is new since the one
+  before. Every tenth one starts again in full.
 - When a sample is measured again, RAPID takes what it needs from the sample's latest file. If the
   record was edited, or the sample's orientation changed, a new record starts.
 - Older versions kept these records directly in the data folder, such as
@@ -726,7 +732,7 @@ In addition to these VB6-style files, RAPID keeps a detailed record of every sam
   `python tools/move_detailed_records.py <older folder> <project folder>` copies such a folder into
   the project's own folder and checks every file. Add `--remove-old` to then delete the older one.
 - `python tools/pack_detailed_records.py <project folder>` packs a project's folders without
-  waiting for its next run. Close RAPID first.
+  starting RAPID. Close RAPID first.
 
 **Measure susceptibility** adds a
 separate susceptibility step and starts off. VB6 ticked it by default.

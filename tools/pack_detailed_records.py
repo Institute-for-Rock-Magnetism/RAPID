@@ -1,4 +1,4 @@
-"""Pack a project's finished detailed records into one small file, as RAPID does after a queue run.
+"""Pack a project's finished detailed records into one small file, as RAPID does during a queue run.
 
     python tools/pack_detailed_records.py <RAPID_data>/fulltray
 
@@ -22,12 +22,13 @@ def main() -> int:
         print(f'There is no {records}.', file=sys.stderr)
         return 1
     try:
-        archive, removed = pack_records(records)
+        written, removed = pack_records(records)
     except (OSError, ValueError) as exc:
         print(f'Stopped, and no record was lost: {exc}', file=sys.stderr)
         return 1
-    print(f'{removed} sample folders packed' + (f' in {archive}, {archive.stat().st_size / 1e6:.2f} MB.' if archive
-          else '. No new file was needed.'))
+    print(f'{removed} sample folders packed.')
+    for archive in written:
+        print(f'{archive}, {archive.stat().st_size / 1e6:.2f} MB')
     left = [path.name for path in records.iterdir() if path.is_dir() and not path.name.startswith('.')]
     if left:
         print(f"Still in their folders: {', '.join(sorted(left))}")

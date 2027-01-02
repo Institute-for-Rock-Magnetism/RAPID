@@ -38,7 +38,7 @@ from .config import AppConfig
 from .data_model import SampleIndexRegistration, SampleIndexRegistrations
 from .specimen_metadata import restore_specimen_metadata, validate_specimen_provenance
 from .record_packing import RecordPacking
-from .specimen_paths import RECORDS_DIRECTORY, contained_path, specimen_run_directory
+from .specimen_paths import contained_path, specimen_run_directory
 from .io.measurement_bundle import SIMULATED_SUBDIR
 from .queue_pair import LegacyUpSource, QueuePair
 from .hardware_contracts import (
@@ -579,9 +579,13 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda: self.config.general.data_dir,
             lambda: self._instrument_busy() or self._record_packing.pending, self)
         self._record_packing = RecordPacking(
-            lambda: self._instrument_busy() or self._data_sync.running or self._measurement.backups_running,
-            lambda: self._measurement.unfinished_backup_sources(), self)
+            lambda: self._data_sync.running,
+            lambda: self._measurement.unfinished_backup_sources(),
+            lambda: self._queue_active, self)
         self._record_packing.finished.connect(self._records_packed)
+        QtCore.QCoreApplication.instance().aboutToQuit.connect(lambda: self._record_packing.wait(10))
+        if self.config.general.data_dir:
+            self._record_packing.tidy(self.config.general.data_dir)
         self._data_sync.finished.connect(self._data_sync_finished)
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setSingleShot(True)
@@ -1926,8 +1930,8 @@ class MainWindow(QtWidgets.QMainWindow):
             reason = (reason or 'Queue stopped') + '; original native queue ownership remains held for recovery.'
         self._save_queue_state()
         self._note_run('finish', state, reason or '')
+        self.pack_record(getattr(self._measurement, 'record_folder', None))
         if state == 'complete':
-            self._pack_queue_records()
             announce = getattr(self._measurement, 'announce_done', None)
             if callable(announce):
                 announce()
@@ -1939,14 +1943,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_status(reason)
         self._notify_queue_terminal(state, reason)
 
-    def _pack_queue_records(self) -> None:
-        """Keep a finished run's detailed records in one small file beside each .sam file."""
-        if getattr(self._measurement_backend, 'simulated', False):
-            return
-        for source in self._queue_source_indexes.values():
-            index = Path(source['source_file'])
-            if index.suffix.lower() == '.sam':
-                self._record_packing.add(index.parent.resolve() / RECORDS_DIRECTORY)
+    def pack_record(self, folder: Path | None) -> None:
+        """Add a finished sample to its run's packed detailed records."""
+        if folder is not None:
+            self._record_packing.add(folder)
 
     def _records_packed(self, ok: bool, message: str) -> None:
         if message:
@@ -2803,6 +2803,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_queue_sample_finished(self, aborted: bool, sample: str) -> None:
         if not self._queue_active:
+            self.pack_record(getattr(self._measurement, 'record_folder', None))
             self._notify_manual_sample_finished(aborted, sample)
             return
         command = self._queue_current_command
@@ -2810,6 +2811,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._set_queue_sample_status(command.sample_name, 'Error')
             self._finalize_queue_run('error', reason='Measurement completion does not match the original queued specimen.')
             return
+        self.pack_record(getattr(self._measurement, 'record_folder', None))
         if self._queue_pending_finalize is not None and self._queue_command_thread is None:
             pending, self._queue_pending_finalize = self._queue_pending_finalize, None
             self._set_queue_sample_status(sample, 'Error')

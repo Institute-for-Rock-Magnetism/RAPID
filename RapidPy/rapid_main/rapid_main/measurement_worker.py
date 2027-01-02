@@ -58,7 +58,7 @@ from rapid_main.block_statistics import BlockCollectionStatistics, block_collect
 from rapid_main.communication_log import CommunicationEvent, CommunicationLogger
 from rapid_main.data_model import MeasurementStep, SpecimenMeta
 from rapid_main.specimen_metadata import validate_specimen_provenance
-from rapid_main.specimen_paths import contained_path
+from rapid_main.specimen_paths import contained_path, record_path
 from rapid_main.measurement_checkpoint import (clear_checkpoint, pending_checkpoint, restore_checkpoint,
                                                save_checkpoint, validate_stop_proof)
 from rapid_main.manual_run_recovery import (clear_manual_run, has_interrupted_run, reconcile_manual_run,
@@ -89,6 +89,7 @@ from rapid_main.susceptibility_acquisition import write_susceptibility_acquisiti
 from rapid_main.af_treatment import write_af_treatment_record
 from rapid_main.rockmag import write_rockmag_run_artifact
 from rapidpy_common.config import DEFAULT_CSD_LIMIT_DEG
+from rapidpy_common.io.record_archive import record_in_use
 from rapidpy_common.io.sample_files import SampleFiles
 from rapidpy_common.paths import absolute_io_path
 from rapid_main.thermal import (ExternalThermalTreatment, bind_external_thermal_treatment, preheated_label,
@@ -398,7 +399,8 @@ class MeasurementWorker(QtCore.QThread):
             self._emit_error(f'Failed to record worker failure: {artifact_error}', phase=WorkflowPhase.SAVING)
 
     def _run_owned(self) -> None:
-        with ExitStack() as cleanup:
+        # Earlier samples are packed meanwhile. This one's folder stays until its run ends.
+        with record_in_use(self._pair_directory), ExitStack() as cleanup:
             self._run_sequence(cleanup)
 
     def _run_sequence(self, cleanup) -> None:
@@ -862,7 +864,7 @@ class MeasurementWorker(QtCore.QThread):
             if not self._error_messages:
                 evidence = dict(self._saved_evidence)
                 retained = [path for _, path in (*self._af_artifacts, *self._pulse_artifacts, *self._susceptibility_artifacts)]
-                retained.append(self._artifact_path('communication.tsv'))
+                retained.append(self._record_path('communication.tsv'))
                 stop_proof = None
                 if checkpoint_stop is not None:
                     proof = self._artifact_path('checkpoint-return.json')
@@ -890,9 +892,9 @@ class MeasurementWorker(QtCore.QThread):
                         side.verify_legacy_archive(self._pair_directory)
                 added = external is not None or (bundle is not None and bundle.continues_series
                                                  and not susceptibility_records)
-                if not added or not self._artifact_path('susceptibility.json').exists():
+                if not added or not self._record_path('susceptibility.json').exists():
                     write_susceptibility_summary_json(
-                        bundle.staged_susceptibility if bundle is not None else self._artifact_path('susceptibility.json'),
+                        bundle.staged_susceptibility if bundle is not None else self._record_path('susceptibility.json'),
                         susceptibility_records,
                         sample=self._meta.name,
                         operator=self._operator,
@@ -1660,7 +1662,7 @@ class MeasurementWorker(QtCore.QThread):
         }
         try:
             self._publish_dir.mkdir(parents=True, exist_ok=True)
-            (self._artifact_path("workflow_summary.json")).write_text(
+            (self._record_path("workflow_summary.json")).write_text(
                 json.dumps(payload, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
@@ -1689,7 +1691,7 @@ class MeasurementWorker(QtCore.QThread):
                     self._comm_logger.transcript.extend(fresh)
                     self._published_event_ids.update(id(event) for event in fresh)
                     self._communication_event_counts[id(source)] = len(events)
-            self._comm_logger.write_text(self._artifact_path("communication.tsv"))
+            self._comm_logger.write_text(self._record_path("communication.tsv"))
         except Exception as exc:
             self.error_occurred.emit(f"Failed to write communication transcript: {exc}")
 
@@ -1709,7 +1711,7 @@ class MeasurementWorker(QtCore.QThread):
         if (aborted and self._publish_dir == self._pair_directory
                 and (self._external_thermal is not None
                      or self._protect_checkpoint
-                     or self._artifact_path('provenance.json').exists()
+                     or self._record_path('provenance.json').exists()
                      or self._artifact_path('.rapidpy-publication').exists())):
             # A failed attempt cannot replace the index and diagnostics of the
             # previously accepted bundle at the shared legacy filenames.
@@ -1727,7 +1729,7 @@ class MeasurementWorker(QtCore.QThread):
         if not aborted and not self._error_messages and self._quicklook_steps:
             try:
                 write_measurement_quicklook(
-                    self._artifact_path("quicklook.json"), self._quicklook_steps, simulated=self._simulated,
+                    self._record_path("quicklook.json"), self._quicklook_steps, simulated=self._simulated,
                 )
                 self._quicklook_written = True
             except Exception as exc:
@@ -1752,7 +1754,7 @@ class MeasurementWorker(QtCore.QThread):
             return
         try:
             write_rockmag_run_artifact(
-                self._artifact_path("rockmag_run.json"),
+                self._record_path("rockmag_run.json"),
                 self._routine_context,
                 run_id=self._run_id,
                 sample=self._meta.name,
@@ -1784,7 +1786,7 @@ class MeasurementWorker(QtCore.QThread):
             return
         try:
             write_thermal_run_artifact(
-                self._artifact_path("thermal_run.json"),
+                self._record_path("thermal_run.json"),
                 self._thermal_context,
                 run_id=self._run_id,
                 sample=self._meta.name,
@@ -1816,7 +1818,7 @@ class MeasurementWorker(QtCore.QThread):
     def _write_artifact_index(self, *, aborted: bool) -> None:
         try:
             self._publish_dir.mkdir(parents=True, exist_ok=True)
-            _write_json_atomic(self._artifact_path('artifact_index.json'), self._artifact_index_payload(aborted=aborted))
+            _write_json_atomic(self._record_path('artifact_index.json'), self._artifact_index_payload(aborted=aborted))
         except Exception as exc:
             if self._quicklook_written and not aborted:
                 self.quicklook_error = f"Artifact index update failed: {exc}"
@@ -1838,8 +1840,8 @@ class MeasurementWorker(QtCore.QThread):
             include: bool = True,
         ) -> dict[str, object]:
             source = absolute_io_path(sources.get(path, path))
-            if diagnostics_pending and path.name in {'workflow_summary.json', 'communication.tsv',
-                    'quicklook.json', 'rockmag_run.json', 'thermal_run.json'}:
+            if diagnostics_pending and name in {'workflow_summary', 'communication_transcript',
+                    'quicklook_summary', 'rockmag_run', 'thermal_run'}:
                 required = include = False
             exists = include and source.exists()
             size = source.stat().st_size if exists else 0
@@ -1895,63 +1897,63 @@ class MeasurementWorker(QtCore.QThread):
             "artifacts": [
                 entry(
                     "measurement_provenance",
-                    self._artifact_path('provenance.json'),
+                    self._record_path('provenance.json'),
                     required=bundle_required,
                     producer='MeasurementBundleWriter',
                     description='Scientific metadata and original queue source provenance.',
                 ),
                 entry(
                     "vb6_specimen_file",
-                    self._artifact_path(self._meta.name),
+                    self._record_path(self._meta.name),
                     required=bundle_required,
                     producer="MeasurementBundleWriter",
                     description="Legacy specimen output compatible with VB6/CIT review paths.",
                 ),
                 entry(
                     "rmg_file",
-                    self._artifact_path(f"{self._meta.name}.rmg"),
+                    self._record_path(f"{self._meta.name}.rmg"),
                     required=bundle_required,
                     producer="MeasurementBundleWriter",
                     description="RMG sidecar with per-step treatment and susceptibility values.",
                 ),
                 entry(
                     "magic_measurements",
-                    self._artifact_path("measurements.txt"),
+                    self._record_path("measurements.txt"),
                     required=bundle_required,
                     producer="MeasurementBundleWriter",
                     description="MagIC measurements table emitted in lockstep with specimen output.",
                 ),
                 entry(
                     "magic_specimens",
-                    self._artifact_path("specimens.txt"),
+                    self._record_path("specimens.txt"),
                     required=bundle_required,
                     producer="MeasurementBundleWriter",
                     description="MagIC specimen metadata table for the run bundle.",
                 ),
                 entry(
                     "susceptibility_summary",
-                    self._artifact_path("susceptibility.json"),
+                    self._record_path("susceptibility.json"),
                     required=not aborted,
                     producer="MeasurementWorker",
                     description="Per-step susceptibility readings and summary statistics.",
                 ),
                 entry(
                     "workflow_summary",
-                    self._artifact_path("workflow_summary.json"),
+                    self._record_path("workflow_summary.json"),
                     required=True,
                     producer="MeasurementWorker",
                     description="Phase/status trace for completion, abort, or preflight failure evidence.",
                 ),
                 entry(
                     "communication_transcript",
-                    self._artifact_path("communication.tsv"),
+                    self._record_path("communication.tsv"),
                     required=False,
                     producer="CommunicationLogger",
                     description="Transport-neutral transcript emitted when bundle execution begins.",
                 ),
                 entry(
                     "quicklook_summary",
-                    self._artifact_path("quicklook.json"),
+                    self._record_path("quicklook.json"),
                     required=False,
                     producer="MeasurementWorker",
                     description="Quicklook plot data from the successfully completed measurement.",
@@ -1970,7 +1972,7 @@ class MeasurementWorker(QtCore.QThread):
             payload["artifacts"].append(
                 entry(
                     "rockmag_run",
-                    self._artifact_path("rockmag_run.json"),
+                    self._record_path("rockmag_run.json"),
                     required=True,
                     producer="MeasurementWorker",
                     description=(
@@ -2021,7 +2023,7 @@ class MeasurementWorker(QtCore.QThread):
             payload["artifacts"].append(
                 entry(
                     "thermal_run",
-                    self._artifact_path("thermal_run.json"),
+                    self._record_path("thermal_run.json"),
                     required=True,
                     producer="MeasurementWorker",
                     description=(
@@ -2034,6 +2036,9 @@ class MeasurementWorker(QtCore.QThread):
 
     def _artifact_path(self, name: str) -> Path:
         return contained_path(self._publish_dir, name, output=True)
+
+    def _record_path(self, name: str) -> Path:
+        return record_path(self._publish_dir, name)
 
     def _relative_artifact_path(self, path: Path) -> str:
         try:

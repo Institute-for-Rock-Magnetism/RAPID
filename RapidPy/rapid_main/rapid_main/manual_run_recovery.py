@@ -11,7 +11,7 @@ from rapid_main.io.bundle_publication import _digest, _sync_directory
 from rapid_main.io.measurement_bundle import STAGING_PREFIX, _publication_for, _write_json_atomic, validate_measurement_output
 from rapid_main.measurement_checkpoint import clear_accepted_checkpoint, has_finished_checkpoint
 from rapid_main.measurement_progress import MeasurementProgress
-from rapid_main.specimen_paths import contained_path
+from rapid_main.specimen_paths import contained_path, record_path
 from rapidpy_common.hardware_safety import _replace_snapshot
 from rapidpy_common.paths import absolute_io_path
 
@@ -144,7 +144,7 @@ def acknowledge_interruption(attempt: InterruptedRun, *, operator: str, notes: s
 
 def _accepted_publication(attempt):
     directory, specimen = attempt.directory, attempt.progress.identity['specimen']
-    index_path = contained_path(absolute_io_path(directory), 'artifact_index.json', output=True)
+    index_path = record_path(absolute_io_path(directory), 'artifact_index.json')
     try:
         index = json.loads(index_path.read_bytes())
     except (FileNotFoundError, ValueError):
@@ -155,7 +155,7 @@ def _accepted_publication(attempt):
             or reference.get('identity_sha256') != attempt.progress.identity_sha256):
         return False
     paths = (*astuple(validate_measurement_output(directory, specimen)),
-             contained_path(directory, 'provenance.json', output=True))
+             record_path(directory, 'provenance.json'))
     entries = index.get('artifacts')
     if not isinstance(entries, list):
         return False

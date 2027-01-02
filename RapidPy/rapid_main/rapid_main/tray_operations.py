@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 from .io.specimen_reader import read_specimen
-from .specimen_paths import contained_path, specimen_run_directory
+from .specimen_paths import contained_path, record_name, specimen_run_directory
 
 
 def shift_assignments(samples, geometry, first_slot, last_slot, offset):
@@ -40,7 +40,7 @@ def scan_saved_error_angles(samples, threshold, *, data_dir=None):
             paths = []
             if data_dir is not None:
                 run = specimen_run_directory(data_dir, sample.sample_name, index)
-                paths.append(contained_path(run, sample.sample_name))
+                paths.append(contained_path(run, record_name(run, sample.sample_name)))
             if index is not None:
                 paths.append(contained_path(index.parent, sample.sample_name))
             paths = [candidate for candidate in paths if candidate.is_file()]

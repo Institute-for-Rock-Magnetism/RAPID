@@ -276,8 +276,8 @@ class TestMeasurementPanelHelpers(unittest.TestCase):
         completed = []
         with tempfile.TemporaryDirectory() as td:
             window.config.general.data_dir = td
-            bundle = Path(td) / 'SAMPLE_A' / 'SIMULATED'
-            quicklook = bundle / 'quicklook.json'
+            bundle = Path(td) / 'detailed_records/manual/SAMPLE_A/SIMULATED'
+            quicklook = bundle / 'detailed_quicklook.json'
             panel.sample_run_finished.connect(
                 lambda aborted, sample: completed.append(
                     (aborted, sample, quicklook.exists())
@@ -292,7 +292,7 @@ class TestMeasurementPanelHelpers(unittest.TestCase):
                 QtCore.QThread.msleep(5)
             self.assertEqual(completed, [(False, 'SAMPLE_A', True)])
             payload = json.loads(quicklook.read_text(encoding='utf-8'))
-            index = json.loads((bundle / 'artifact_index.json').read_text(encoding='utf-8'))
+            index = json.loads((bundle / 'detailed_artifact_index.json').read_text(encoding='utf-8'))
             entry, = [artifact for artifact in index['artifacts'] if artifact['name'] == 'quicklook_summary']
             self.assertEqual(entry['size_bytes'], quicklook.stat().st_size)
             self.assertEqual(entry['sha256'], hashlib.sha256(quicklook.read_bytes()).hexdigest())

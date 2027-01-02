@@ -22,7 +22,7 @@ from typing import Iterable
 
 from rapid_main.data_model import SampleIndexRegistration, SampleIndexRegistrations, SpecimenMeta
 from rapid_main.io.specimen_reader import read_specimen
-from rapid_main.specimen_paths import contained_path, relative_specimen_path
+from rapid_main.specimen_paths import contained_path, record_path, relative_specimen_path, specimen_run_directory
 from rapidpy_common.io.vb6_format import sample_header
 
 
@@ -115,6 +115,7 @@ def candidate_specimen_paths(
     if sample_dir:
         candidates.append(contained_path(sample_dir, name))
     if data_dir:
+        candidates.append(record_path(specimen_run_directory(data_dir, name), name))
         candidates.append(contained_path(data_dir, (relative_specimen_path(name) / relative_specimen_path(name)).as_posix()))
         candidates.append(contained_path(data_dir, name))
     return candidates

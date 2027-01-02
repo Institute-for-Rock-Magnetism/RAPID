@@ -10,6 +10,7 @@ from rapid_main.config import AppConfig
 from rapid_main.io.backup_jobs import BackupJob, BackupJobs
 from rapid_main.io.bundle_backup import INDEX_FILE
 from rapid_main.io.bundle_publication import _digest
+from rapid_main.specimen_paths import record_path
 
 
 def _backup_command() -> tuple[str, ...]:
@@ -38,7 +39,7 @@ class MeasurementBackups(QtCore.QObject):
 
     def submit(self, sample: str, source: Path, destination: str) -> None:
         try:
-            index_digest = _digest(source / INDEX_FILE)
+            index_digest = _digest(record_path(source, INDEX_FILE))
             if index_digest is None:
                 raise ValueError("The published artifact index is missing.")
             job = BackupJob(sample, str(source.absolute()), destination, index_digest)
@@ -48,6 +49,9 @@ class MeasurementBackups(QtCore.QObject):
             return
         self.refresh_pending()
         self._enqueue([job])
+
+    def unfinished_sources(self) -> list[Path]:
+        return [Path(job.source) for job in self._jobs.pending()[0]]
 
     def _read_pending(self) -> list[BackupJob]:
         try:

@@ -80,13 +80,14 @@ def _ready_signal():
 
 
 def _verified_outputs(data, names):
+    from rapid_main.specimen_paths import record_name, record_path, specimen_run_directory
     count = steps = 0
     for name in names:
-        directory = data / name / 'SIMULATED'
+        directory = specimen_run_directory(data, name) / 'SIMULATED'
         try:
-            provenance = json.loads((directory / 'provenance.json').read_bytes())
-            index = json.loads((directory / 'artifact_index.json').read_bytes())
-            measurements = (directory / 'measurements.txt').read_bytes()
+            provenance = json.loads(record_path(directory, 'provenance.json').read_bytes())
+            index = json.loads(record_path(directory, 'artifact_index.json').read_bytes())
+            measurements = record_path(directory, 'measurements.txt').read_bytes()
         except (OSError, ValueError):
             continue
         if not isinstance(provenance, dict) or not isinstance(index, dict):
@@ -102,7 +103,7 @@ def _verified_outputs(data, names):
         if (provenance.get('simulated') is True and provenance.get('specimen') == name
                 and tuple(provenance.get('labels', ())) == _LABELS and index.get('aborted') is False
                 and index.get('diagnostics_pending') is not True and (directory / 'SIMULATION.txt').is_file()
-                and valid_files.get('measurements.txt') == digest and measurement_count == len(_LABELS)):
+                and valid_files.get(record_name(directory, 'measurements.txt')) == digest and measurement_count == len(_LABELS)):
             count += 1
             steps += measurement_count
     return count, steps

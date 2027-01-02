@@ -10,7 +10,7 @@ from rapid_main.io.bundle_history import (ARCHIVE_MANIFEST, HISTORY_DIRECTORY, _
                                          open_bundle_archive, publish_bundle_archive)
 from rapid_main.io.bundle_publication import _digest
 from rapid_main.io.measurement_bundle import SIMULATION_MARKER_FILE, STEP_LEDGER_FILE, validate_measurement_output
-from rapid_main.specimen_paths import contained_path
+from rapid_main.specimen_paths import contained_path, record_name, record_path
 
 
 INDEX_FILE = "artifact_index.json"
@@ -19,7 +19,7 @@ INDEX_FILE = "artifact_index.json"
 def backup_measurement(source, destination, *, expected_index_sha256=None):
     """Publish an archive only after checking its accepted artifact index."""
     source = _archive_io_path(source)
-    index_path = contained_path(source, INDEX_FILE, output=True)
+    index_path = record_path(source, INDEX_FILE)
     if expected_index_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", expected_index_sha256):
         raise ValueError("Expected artifact index SHA-256 is invalid.")
     try:
@@ -32,7 +32,7 @@ def backup_measurement(source, destination, *, expected_index_sha256=None):
     if expected_index_sha256 is not None and index_digest != expected_index_sha256:
         history = _find_prior_archive(source, expected_index_sha256)
         with open_bundle_archive(history) as archive:
-            original_index = archive.read(INDEX_FILE)
+            original_index = archive.read(record_name(source, INDEX_FILE))
             if hashlib.sha256(original_index).hexdigest() != expected_index_sha256:
                 raise ValueError("The archived artifact index does not match the queued publication.")
             return _backup_from_index(source, destination, original_index, expected_index_sha256, archive=archive)
@@ -50,7 +50,7 @@ def _find_prior_archive(source: Path, expected_index_sha256: str) -> Path:
                 files = json.loads(manifest.read_bytes()).get("files")
             except (OSError, AttributeError, ValueError):
                 continue
-            if isinstance(files, dict) and files.get(INDEX_FILE) == expected_index_sha256:
+            if isinstance(files, dict) and files.get(record_name(source, INDEX_FILE)) == expected_index_sha256:
                 return folder
     raise ValueError("The measurement publication changed before backup started. Its original archive was not found.")
 
@@ -76,13 +76,14 @@ def _backup_from_index(source: Path, destination, index_bytes: bytes, index_dige
 
     specimen = index["sample"]
     scientific = astuple(validate_measurement_output(source, specimen))
-    required = {path.relative_to(source).as_posix() for path in scientific} | {"provenance.json"}
-    files = {INDEX_FILE: index_digest}
+    required = {path.relative_to(source).as_posix() for path in scientific} | {record_name(source, "provenance.json")}
+    index_name = record_name(source, INDEX_FILE)
+    files = {index_name: index_digest}
     omitted = []
     seen = set()
     for entry in index["artifacts"]:
         name = entry.get("relative_path") if isinstance(entry, dict) else None
-        if not isinstance(name, str) or not name or name == INDEX_FILE or name in seen:
+        if not isinstance(name, str) or not name or name == index_name or name in seen:
             raise ValueError("The measurement index contains an invalid artifact path.")
         path = PurePosixPath(name)
         if path.is_absolute() or path.as_posix() != name or "\\" in name or ".." in path.parts:
@@ -95,15 +96,15 @@ def _backup_from_index(source: Path, destination, index_bytes: bytes, index_dige
         digest = member_digest(name)
         if digest is None or digest != entry.get("sha256"):
             # Older desktop builds did not refresh this optional digest after plotting.
-            if name == "quicklook.json" and entry.get("required") is False:
+            if name == record_name(source, "quicklook.json") and entry.get("required") is False:
                 omitted.append(name)
                 continue
             raise ValueError(f"The published artifact changed or is missing: {name}")
         files[name] = digest
     if not required.issubset(files):
         raise ValueError("The measurement index does not cover all scientific outputs.")
-    provenance = json.loads(archive.read("provenance.json") if archive is not None else
-                            contained_path(source, "provenance.json", output=True).read_bytes())
+    provenance = json.loads(archive.read(record_name(source, "provenance.json")) if archive is not None else
+                            record_path(source, "provenance.json").read_bytes())
     if (not isinstance(provenance, dict) or provenance.get("specimen") != specimen
             or provenance.get("simulated") is not index["simulated"]):
         raise ValueError("The measurement provenance and artifact index disagree.")

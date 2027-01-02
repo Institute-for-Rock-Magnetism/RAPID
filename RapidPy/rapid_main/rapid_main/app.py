@@ -37,6 +37,7 @@ from .companion import CompanionBridge, load_station_address, save_station_addre
 from .config import AppConfig
 from .data_model import SampleIndexRegistration, SampleIndexRegistrations
 from .specimen_metadata import restore_specimen_metadata, validate_specimen_provenance
+from .record_packing import RecordPacking
 from .specimen_paths import contained_path, specimen_run_directory
 from .io.measurement_bundle import SIMULATED_SUBDIR
 from .queue_pair import LegacyUpSource, QueuePair
@@ -575,7 +576,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._shutdown_retry_pending = False
         self._shutdown_requested_dialogs = set()
         self._data_sync = DataSync(
-            lambda: self.config.general.data_dir, self._instrument_busy, self)
+            lambda: self.config.general.data_dir,
+            lambda: self._instrument_busy() or self._record_packing.pending, self)
+        self._record_packing = RecordPacking(
+            lambda: self._data_sync.running,
+            lambda: self._measurement.unfinished_backup_sources(),
+            lambda: self._queue_active, self)
+        self._record_packing.finished.connect(self._records_packed)
+        QtCore.QCoreApplication.instance().aboutToQuit.connect(lambda: self._record_packing.wait(10))
+        if self.config.general.data_dir:
+            self._record_packing.tidy(self.config.general.data_dir)
         self._data_sync.finished.connect(self._data_sync_finished)
         self._shutdown_timer = QtCore.QTimer(self)
         self._shutdown_timer.setSingleShot(True)
@@ -1920,6 +1930,7 @@ class MainWindow(QtWidgets.QMainWindow):
             reason = (reason or 'Queue stopped') + '; original native queue ownership remains held for recovery.'
         self._save_queue_state()
         self._note_run('finish', state, reason or '')
+        self.pack_record(getattr(self._measurement, 'record_folder', None))
         if state == 'complete':
             announce = getattr(self._measurement, 'announce_done', None)
             if callable(announce):
@@ -1931,6 +1942,17 @@ class MainWindow(QtWidgets.QMainWindow):
         if reason is not None:
             self.set_status(reason)
         self._notify_queue_terminal(state, reason)
+
+    def pack_record(self, folder: Path | None) -> None:
+        """Add a finished sample to its run's packed detailed records."""
+        if folder is not None:
+            self._record_packing.add(folder)
+
+    def _records_packed(self, ok: bool, message: str) -> None:
+        if message:
+            self.log_event(message)
+        if not ok:
+            self.set_status(message)
 
     def cancel_queue_run(self, reason: str = "Queue cancelled.") -> None:
         """Cancel active queue automation while leaving controls in a safe state."""
@@ -2781,6 +2803,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_queue_sample_finished(self, aborted: bool, sample: str) -> None:
         if not self._queue_active:
+            self.pack_record(getattr(self._measurement, 'record_folder', None))
             self._notify_manual_sample_finished(aborted, sample)
             return
         command = self._queue_current_command
@@ -2788,6 +2811,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._set_queue_sample_status(command.sample_name, 'Error')
             self._finalize_queue_run('error', reason='Measurement completion does not match the original queued specimen.')
             return
+        self.pack_record(getattr(self._measurement, 'record_folder', None))
         if self._queue_pending_finalize is not None and self._queue_command_thread is None:
             pending, self._queue_pending_finalize = self._queue_pending_finalize, None
             self._set_queue_sample_status(sample, 'Error')
@@ -5620,7 +5644,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from .legacy_reports import export_measurement_reports
 
         source, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Choose Published Measurement Provenance", "", "Provenance (provenance.json)")
+            self, "Choose Published Measurement Provenance", "", "Provenance (*provenance.json)")
         if not source:
             return
         target, _ = QtWidgets.QFileDialog.getSaveFileName(
@@ -5944,7 +5968,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_status(f"Data sync: {message}")
 
     def _launch_data_sync(self) -> None:
-        dialog = DataSyncDialog(self, self._data_sync, busy=self._instrument_busy)
+        dialog = DataSyncDialog(self, self._data_sync,
+                                busy=lambda: self._instrument_busy() or self._record_packing.pending)
         dialog.exec()
         dialog.deleteLater()
 

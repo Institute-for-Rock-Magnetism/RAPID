@@ -9,7 +9,7 @@ import math
 from pathlib import Path
 
 from .data_model import MeasurementStep
-from .specimen_paths import contained_path
+from .specimen_paths import contained_path, record_name
 from rapidpy_common.io.specimen_reader import read_specimen
 
 
@@ -20,7 +20,7 @@ def read_saved_steps(folder: Path | None, name: str) -> list[MeasurementStep]:
     """
     if folder is None:
         return []
-    path = contained_path(folder, name)
+    path = contained_path(folder, record_name(folder, name))
     if not path.is_file():
         return []
     meta, steps = read_specimen(path, name)

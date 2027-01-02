@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 import time
@@ -19,6 +20,7 @@ from rapid_main.queue_pair import LegacyUpSource, QueuePair
 from rapidpy_common.io.sample_files import SampleFiles
 from rapidpy_common.io.rmg_reader import read_rmg
 from rapidpy_common.io.specimen_reader import read_specimen
+from rapidpy_common.paths import absolute_io_path
 from tests.acquisition_fakes import counts_for
 from tests.test_acquisition import ARCHIVED_CALIBRATION, _build_service
 from tests.test_legacy_up import FIXTURE as VB6_UP
@@ -103,9 +105,9 @@ class InjectedStation:
 
 class QueuePairTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.output = Path(folder.name)
+        # Paired acquisitions are nested past Windows' 260 characters.
+        self.output = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, absolute_io_path(self.output))
         self.simulated = self.output / 'SIMULATED'
 
     def measure(self, side, backend, *, meta=None, **options):
@@ -409,7 +411,7 @@ class QueuePairTests(unittest.TestCase):
                 provenance = json.loads((result / 'detailed_provenance.json').read_text())
                 self.assertEqual(backend.calls.count('SUSC'), 1)
                 self.assertEqual(provenance['block_collection_statistics'][0]['position_count'], 8)
-                self.assertTrue((Path(provenance['up_acquisition']['directory']) / '00000.UP').is_file())
+                self.assertTrue(absolute_io_path(Path(provenance['up_acquisition']['directory']) / '00000.UP').is_file())
             finally:
                 window._queue_advance_timer.stop()
                 worker = window._measurement._worker

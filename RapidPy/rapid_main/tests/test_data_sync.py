@@ -12,6 +12,7 @@ from PySide6 import QtTest, QtWidgets
 from rapid_main import data_sync
 from rapid_main.data_sync import DataSync, DataSyncError, SyncSettings, read_settings, sync, write_settings
 from rapid_main.dialogs.data_sync import DataSyncDialog
+from rapidpy_common.paths import absolute_io_path
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")
@@ -62,6 +63,24 @@ class DataSyncTests(unittest.TestCase):
         self.assertTrue((self.station / "note.txt").exists())
         self.assertEqual(self.git(self.station, "rev-parse", "HEAD"), self.git(self.hub, "rev-parse", "main"))
         self.assertNotIn(":", sync(self.station).split("at ")[1][5:], "nothing new to report")
+
+    def test_files_with_paths_over_260_characters_are_sent(self):
+        name = "/".join(("records", "a" * 100, "b" * 100, "c" * 60, "00000-captured.json"))
+        for folder in (self.station, self.other):
+            self.addCleanup(shutil.rmtree, absolute_io_path(folder / "records"), ignore_errors=True)
+        source = absolute_io_path(self.station / name)
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"{}")
+        self.assertIn("1 file saved", sync(self.station))
+        self.assertIn(name, self.git(self.hub, "ls-tree", "-r", "--name-only", "main").splitlines())
+        sync(self.other)
+        self.assertEqual(absolute_io_path(self.other / name).read_bytes(), b"{}")
+        # Git outside Windows never skips long paths, so check the setting itself too.
+        self.assertEqual(self.git(self.station, "config", "core.longpaths"), "true")
+        large = source.with_name("large.json")
+        large.write_bytes(b"12345")
+        with patch.object(data_sync, "_LARGEST_FILE", 4):
+            self.assertIn("large.json", sync(self.station).split("left out: ")[1])
 
     def test_a_conflict_sends_nothing_and_leaves_both_versions_alone(self):
         sync(self.other)

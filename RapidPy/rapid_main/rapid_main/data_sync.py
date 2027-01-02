@@ -18,6 +18,8 @@ import time
 
 from PySide6 import QtCore
 
+from rapidpy_common.paths import absolute_io_path
+
 DEFAULT_MINUTES = 30
 _NETWORK_SECONDS = 180
 _LARGEST_FILE = 95 * 1024 * 1024  # GitHub refuses a push that holds a file over 100 MB
@@ -41,7 +43,8 @@ def _git(folder, *args, timeout=None, accept=(0,)) -> subprocess.CompletedProces
         raise DataSyncError("Git isn't installed on this PC.")
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_EDITOR="true", LC_ALL="C")
-    command = [program, "-c", "core.quotepath=off", "-C", str(folder), *args]
+    # Without core.longpaths, git on Windows skips files with paths over 260 characters and only warns.
+    command = [program, "-c", "core.quotepath=off", "-c", "core.longpaths=true", "-C", str(folder), *args]
     kernel = ctypes.windll.kernel32 if sys.platform == "win32" and getattr(sys, "frozen", False) else None
     try:
         with _LAUNCH:
@@ -113,7 +116,7 @@ def sync(folder) -> str:
 
     listed = _git(folder, "ls-files", "-z", "--others", "--modified", "--exclude-standard").stdout
     large = [name for name in listed.split("\0")
-             if name and (folder / name).is_file() and (folder / name).stat().st_size > _LARGEST_FILE]
+             if name and (path := absolute_io_path(folder / name)).is_file() and path.stat().st_size > _LARGEST_FILE]
     _git(folder, "add", "--all", "--", ".", *(f":(exclude,literal,top){name}" for name in large))
     saved = [name for name in _git(folder, "diff", "--cached", "--name-only", "-z").stdout.split("\0") if name]
     if saved:

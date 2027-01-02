@@ -308,11 +308,12 @@ class RecordArchiveTests(unittest.TestCase):
                 restore_record(self.records / 'CUP-002', 'CUP-002')  # not measured
                 self.measure('TT100', 'CUP-003')
                 damage(first)
+                damaged = first.exists()  # a deleted archive's name may be used again
                 report = PackReport()
                 written, removed = pack_records(self.records, report=report)
                 self.assertEqual((removed, report.left), (3, {}))
-                self.assertEqual(list(report.unreadable), [first.name] * first.exists())
-                self.assertNotIn(first, written)
+                self.assertEqual(list(report.unreadable), [first.name] * damaged)
+                self.assertFalse(damaged and first in written)
                 kept = {}
                 for path in written:  # nothing in them needs the lost archive
                     kept |= {name: json.loads(files['.rapidpy-steps.json'])['labels'] for name, files in read_records(path)}
@@ -333,6 +334,7 @@ class RecordArchiveTests(unittest.TestCase):
         QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.measure('NRM')
         packing = RecordPacking(lambda: False, list, lambda: False)
+        self.addCleanup(packing.wait, 30)  # its thread must not be the last to let go of it
         packing.add(self.records / 'CUP-002')
 
         def tick():
@@ -385,6 +387,7 @@ class RecordArchiveTests(unittest.TestCase):
         self.measure('NRM')
         syncing, backups, reports = [True], [self.records / 'CUP-002'], []
         packing = RecordPacking(lambda: syncing[0], lambda: backups, lambda: True)
+        self.addCleanup(packing.wait, 30)  # its thread must not be the last to let go of it
         packing.finished.connect(lambda ok, message: reports.append((ok, message)))
 
         def report():

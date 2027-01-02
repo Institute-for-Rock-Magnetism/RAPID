@@ -720,6 +720,8 @@ In addition to these VB6-style files, RAPID keeps a detailed record of every sam
   the next time it starts, with the readings of the sample that was interrupted. Only a sample that
   still needs you keeps its folder: one with an interrupted or saved manual run. During a queue, a sample
   measured Up keeps its folder until it is measured Down. A sample that waits for its backup is packed after the backup. Practice runs are not packed.
+- If a file is open in another program, that sample keeps its folder and RAPID tries again by itself.
+  If a packed file is missing or damaged, new records go in another file, complete.
 - To look at one, use **Open File** in Data Viewer. To get the original files back, for example for the
   paginated measurement report, run `python tools/unpack_detailed_records.py <file>`.
 - Keep a project's packed files together. To stay small, each holds only what is new since the one

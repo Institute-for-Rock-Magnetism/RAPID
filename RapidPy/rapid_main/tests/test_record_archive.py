@@ -1,4 +1,5 @@
 """Finished detailed records are packed into one file per run, and continue from there."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -16,9 +17,10 @@ from rapid_main.data_model import SpecimenMeta
 from rapid_main.hardware_contracts import NoCommBackend
 from rapid_main.manual_run_recovery import reconcile_manual_run
 from rapid_main.measurement_worker import MeasurementWorker
+from rapid_main import record_packing
 from rapid_main.record_packing import RecordPacking
 from rapidpy_common.io import record_archive
-from rapidpy_common.io.record_archive import archives, pack_records, read_records, record_in_use, restore_record, unpack_records
+from rapidpy_common.io.record_archive import PackReport, archives, pack_records, read_records, record_in_use, restore_record, unpack_records
 from tests.test_measurement_worker import ReturnAwareBackend
 
 SAMPLES = ('CUP-001', 'CUP-002')
@@ -100,9 +102,10 @@ class RecordArchiveTests(unittest.TestCase):
 
     def test_nothing_is_removed_when_the_archive_cannot_be_written_or_checked(self):
         self.measure('NRM')
-        with patch.object(record_archive, '_Archive', side_effect=ValueError('damaged')), \
-                self.assertRaises(ValueError):
-            pack_records(self.records)
+        with patch.object(record_archive, '_Archive', side_effect=ValueError('damaged')):
+            report = PackReport()
+            self.assertEqual(pack_records(self.records, report=report), ([], 0))
+            self.assertEqual(list(report.left), list(SAMPLES))
         self.assertEqual(self.visible(), list(SAMPLES))
         # Stopped after the archive was written, before any folder was removed.
         with patch.object(record_archive, '_remove', side_effect=OSError('busy')):
@@ -250,6 +253,100 @@ class RecordArchiveTests(unittest.TestCase):
                 self.assertLessEqual(readings, kept)
                 for number, sample in enumerate(SAMPLES):
                     self.assertIn(labels[sample], [['NRM', 'TT100']] + [['NRM']] * (number >= done))
+
+    def held_open(self, *names):
+        """As on Windows: a folder with an open file in it, or an open archive, can't be moved or replaced."""
+        replace = record_archive._replace_snapshot
+
+        def refuse(source, target):
+            if Path(source).name in names or Path(target).name in names:
+                raise PermissionError(13, 'open in another program', str(source))
+            replace(source, target)
+        return patch.object(record_archive, '_replace_snapshot', refuse)
+
+    def test_an_open_file_keeps_only_its_own_sample_and_only_until_it_is_closed(self):
+        self.measure('NRM')
+        (self.records / 'CUP-001' / 'SIMULATED').mkdir()
+        (self.records / 'CUP-001' / 'SIMULATED' / 'practice.txt').write_text('practice')
+        report = PackReport()
+        with self.held_open('CUP-001'):
+            (packed,), removed = pack_records(self.records, report=report)
+        self.assertEqual((removed, list(report.left), self.visible()), (1, ['CUP-001'], ['CUP-001', packed.name]))
+        self.measure('NRM', 'CUP-003')
+        self.assertEqual(pack_records(self.records), ([packed], 2))
+        self.assertEqual(len(record_archive._open(packed).records), 3)
+        self.assertEqual([path.name for path in (self.records / 'CUP-001').rglob('*')], ['SIMULATED', 'practice.txt'])
+
+        self.measure('NRM', 'CUP-004')
+        report = PackReport()
+        with self.held_open(packed.name):
+            self.assertEqual(pack_records(self.records, report=report), ([], 0))
+        self.assertEqual(list(report.left), ['CUP-004'])
+        self.assertEqual(pack_records(self.records), ([packed], 1))
+
+    def test_one_bad_record_does_not_hold_up_the_others(self):
+        self.measure('NRM')
+        encode = record_archive.encode_record
+
+        def fail(files, *args):
+            if 'detailed_CUP-001' in files:
+                raise ValueError('bad record')
+            return encode(files, *args)
+        report = PackReport()
+        with patch.object(record_archive, 'encode_record', fail):
+            (packed,), removed = pack_records(self.records, report=report)
+        self.assertEqual((removed, report.left, self.visible()), (1, {'CUP-001': 'bad record'}, ['CUP-001', packed.name]))
+
+    def test_a_missing_or_damaged_archive_does_not_stop_packing(self):
+        for damage in (Path.unlink, lambda path: path.write_bytes(path.read_bytes()[:-40])):
+            with self.subTest(damage=damage):
+                shutil.rmtree(self.records, ignore_errors=True)
+                self.measure('NRM')
+                (first,), _ = pack_records(self.records)
+                restore_record(self.records / 'CUP-001', 'CUP-001')
+                self.measure('TT100', 'CUP-001')
+                restore_record(self.records / 'CUP-002', 'CUP-002')  # not measured
+                self.measure('TT100', 'CUP-003')
+                damage(first)
+                report = PackReport()
+                written, removed = pack_records(self.records, report=report)
+                self.assertEqual((removed, report.left), (3, {}))
+                self.assertEqual(list(report.unreadable), [first.name] * first.exists())
+                self.assertNotIn(first, written)
+                kept = {}
+                for path in written:  # nothing in them needs the lost archive
+                    kept |= {name: json.loads(files['.rapidpy-steps.json'])['labels'] for name, files in read_records(path)}
+                self.assertEqual(kept, {'CUP-001': ['NRM', 'TT100'], 'CUP-002': ['NRM'], 'CUP-003': ['TT100']})
+                self.measure('TT200', 'CUP-001')
+                self.assertEqual(self.labels(), ['NRM', 'TT100', 'TT200'])
+
+    def test_a_folder_is_kept_when_its_packed_copy_needs_a_missing_archive(self):
+        for label in ('NRM', 'TT100'):
+            self.measure(label, 'CUP-001')
+            with patch.object(record_archive, '_remove', side_effect=OSError('busy')) if label == 'TT100' else nullcontext():
+                (packed,), _ = pack_records(self.records)
+        archives(self.records)[1].unlink()
+        (again,), removed = pack_records(self.records)
+        self.assertEqual((removed, self.labels_packed(again)), (1, ['NRM', 'TT100']))
+
+    def test_rapid_tries_again_by_itself(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        self.measure('NRM')
+        packing = RecordPacking(lambda: False, list, lambda: False)
+        packing.add(self.records / 'CUP-002')
+
+        def tick():
+            packing.tick()
+            packing.wait(30)
+        with patch.object(record_packing, '_RETRY_SECONDS', .01), self.held_open('CUP-002'):
+            tick()
+        self.assertFalse(packing.pending)  # Data Sync goes on meanwhile
+        self.assertIn('CUP-002', self.visible())
+        time.sleep(.02)
+        tick()
+        self.assertNotIn('CUP-002', self.visible())
+        packing.tick()
+        self.assertFalse(packing._timer.isActive())
 
     def test_bytes_that_look_like_tokens_or_times_come_back_as_they_were(self):
         self.measure('NRM', 'CUP-001')

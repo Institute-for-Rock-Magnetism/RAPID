@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import threading
+import time
 
 from PySide6 import QtCore
 
 from rapid_main.manual_run_recovery import reconcile_manual_run
-from rapidpy_common.io.record_archive import pack_records, records_directory
+from rapidpy_common.io.record_archive import PackReport, pack_records, records_directory
 from rapidpy_common.specimen_paths import MANUAL_DIRECTORY, RECORDS_DIRECTORY
 
 
@@ -16,6 +17,8 @@ def project_records(data_dir: str | Path) -> list[Path]:
     root = Path(data_dir)
     found = [path for pattern in ('', '*/', '*/*/') for path in root.glob(pattern + RECORDS_DIRECTORY)]
     return sorted(path for path in (*found, *(path / MANUAL_DIRECTORY for path in found)) if path.is_dir())
+
+_RETRY_SECONDS = 30  # doubled each time, up to ten minutes
 
 
 class RecordPacking(QtCore.QObject):
@@ -30,6 +33,8 @@ class RecordPacking(QtCore.QObject):
         self._busy, self._unfinished_backups, self._queue_active = busy, unfinished_backups, queue_active
         self._waiting: dict[Path, None] = {}
         self._held: set[Path] = set()  # sample folders that wait for their backup
+        self._retries: dict[Path, tuple[float, int]] = {}  # when to try again, and how often it was tried
+        self._told: set[str] = set()
         self._tidy: Path | None = None
         self._thread: threading.Thread | None = None
         self._timer = QtCore.QTimer(self)
@@ -63,7 +68,7 @@ class RecordPacking(QtCore.QObject):
     def tick(self) -> None:
         if self._running() or self._busy():
             return
-        if not (self._waiting or self._held or self._tidy):
+        if not (self._waiting or self._held or self._tidy or self._retries):
             self._timer.stop()
             return
         try:
@@ -72,6 +77,9 @@ class RecordPacking(QtCore.QObject):
             self._waiting, self._held, self._tidy = {}, set(), None
             self.finished.emit(False, f"The detailed records weren't packed, and stay in their folders. {exc}")
             return
+        for records, (due, _) in self._retries.items():
+            if time.monotonic() >= due:
+                self._waiting[records] = None
         for folder in self._held - skip:  # its backup is done
             self._waiting[records_directory(folder)] = None
         self._held = {folder for folder in skip if records_directory(folder) is not None}
@@ -86,13 +94,29 @@ class RecordPacking(QtCore.QObject):
         if tidy is not None:
             waiting = list(dict.fromkeys((*waiting, *project_records(tidy))))
         for records in waiting:
+            report, messages = PackReport(), []
             try:
-                written, removed = pack_records(records, skip=skip, settle=reconcile_manual_run, queue_active=queue_active)
-                names = ", ".join(path.name for path in written)
-                result = True, f"Detailed records of {removed} sample{'' if removed == 1 else 's'} packed in {names}" if written else ""
+                written, removed = pack_records(records, skip=skip, settle=reconcile_manual_run,
+                                                queue_active=queue_active, report=report)
+                if written:
+                    names = ", ".join(path.name for path in written)
+                    messages.append((True, f"Detailed records of {removed} sample{'' if removed == 1 else 's'} packed in {names}"))
             except Exception as exc:  # the records stay in their folders
-                result = False, f"The detailed records in {records} weren't packed, and stay in their folders. {exc}"
+                report.left["all samples"] = str(exc)
+            for name, reason in report.unreadable.items():
+                if str(records / name) not in self._told:
+                    self._told.add(str(records / name))
+                    messages.append((False, f"{records / name} can't be read, so new records go in another file. {reason}"))
+            if report.left:
+                tried = self._retries.get(records, (0., 0))[1] + 1
+                self._retries[records] = time.monotonic() + min(_RETRY_SECONDS * 2 ** (tried - 1), 600), tried
+                if tried in (1, 4):  # a file is often open for a moment only
+                    messages.append((tried == 1, f"Detailed records in {records} still in folders: {', '.join(report.left)}. "
+                                                 f"RAPID will try again. {next(iter(report.left.values()))}"))
+            else:
+                self._retries.pop(records, None)
             try:
-                self.finished.emit(*result)
+                for message in messages:
+                    self.finished.emit(*message)
             except RuntimeError:
                 return  # the window closed first

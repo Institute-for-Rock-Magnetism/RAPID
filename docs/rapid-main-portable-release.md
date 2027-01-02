@@ -704,12 +704,11 @@ file, in VB6's formats:
   `Hargraves Magnetometer`. If it is empty, RAPID writes the operator's name.
 - Practice runs never touch the files beside the `.sam` file.
 
-In addition to these VB6-style files, RAPID keeps a detailed record of every sample in
-`detailed_records` in the data folder:
+In addition to these VB6-style files, RAPID keeps a detailed record of every sample in a
+`detailed_records` folder beside the `.sam` file, so each project stays in one folder:
 
-- Each `.sam` file has its own folder, such as `detailed_records/fulltray-ff2e35c0`. The code
-  at the end comes from the `.sam` file's location, so two files with the same name stay apart.
-  A sample measured without a `.sam` file goes in `detailed_records/manual`.
+- A sample measured without a `.sam` file goes in `detailed_records/manual` in the data folder.
+- Data Sync covers the data folder only. Keep the project's folder inside it to sync its records.
 - Each sample has a folder there. Its files start with `detailed_`, such as
   `detailed_measurements.txt` (MagIC), `detailed_provenance.json` and `detailed_CUP-001`, a copy
   of the sample's results.
@@ -717,7 +716,9 @@ In addition to these VB6-style files, RAPID keeps a detailed record of every sam
   it moves to `.rapidpy-history` and a new record starts.
 - Older versions kept these records directly in the data folder, such as
   `fulltray-ff2e35c0ad1c`, without `detailed_` in the file names. They still open, and a sample
-  set that has such a folder keeps using it.
+  set that has such a folder keeps using it. With RAPID closed,
+  `python tools/move_detailed_records.py <older folder> <project folder>` copies such a folder into
+  the project's own folder and checks every file. Add `--remove-old` to then delete the older one.
 
 **Measure susceptibility** adds a
 separate susceptibility step and starts off. VB6 ticked it by default.

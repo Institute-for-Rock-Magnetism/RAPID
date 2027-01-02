@@ -10,7 +10,7 @@ from rapid_main.io.bundle_history import open_bundle_archive, publish_bundle_arc
 from rapid_main.io.bundle_publication import _digest, _sync_directory
 from rapid_main.io.measurement_bundle import _publication_for, _write_json_atomic
 from rapid_main.measurement_progress import MeasurementProgress
-from rapid_main.specimen_paths import contained_path
+from rapid_main.specimen_paths import contained_path, record_path
 from rapidpy_common.motor_diagnostic_safety import POSITION_JITTER
 from rapidpy_common.paths import absolute_io_path
 
@@ -77,7 +77,8 @@ def clear_checkpoint(directory, expected):
 
 
 def _publication_digests(bundle):
-    paths = (*astuple(bundle.paths), bundle.publish_dir / 'artifact_index.json', bundle.publish_dir / 'provenance.json')
+    paths = (*astuple(bundle.paths), record_path(bundle.publish_dir, 'artifact_index.json'),
+             record_path(bundle.publish_dir, 'provenance.json'))
     return {path.relative_to(bundle.publish_dir).as_posix(): _digest(absolute_io_path(path)) for path in paths}
 
 

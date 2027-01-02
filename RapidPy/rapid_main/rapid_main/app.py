@@ -5620,7 +5620,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from .legacy_reports import export_measurement_reports
 
         source, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Choose Published Measurement Provenance", "", "Provenance (provenance.json)")
+            self, "Choose Published Measurement Provenance", "", "Provenance (*provenance.json)")
         if not source:
             return
         target, _ = QtWidgets.QFileDialog.getSaveFileName(

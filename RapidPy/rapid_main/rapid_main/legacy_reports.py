@@ -92,7 +92,7 @@ def export_measurement_reports(provenance_path, report_path):
     from .acquisition_evidence import restore_block
     from .io.specimen_reader import read_specimen
     from .measurement_progress import MeasurementProgress
-    from .specimen_paths import contained_path
+    from .specimen_paths import RECORD_PREFIX, contained_path
 
     provenance_path, report_path = Path(provenance_path), Path(report_path)
     provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
@@ -105,6 +105,8 @@ def export_measurement_reports(provenance_path, report_path):
         raise ValueError("The report requires accepted live acquisition evidence for the selected specimen.")
     captures = progress.accepted_steps()
     source = contained_path(provenance_path.parent, specimen)
+    if provenance_path.name.startswith(RECORD_PREFIX):
+        source = source.with_name(RECORD_PREFIX + source.name)
     meta, steps = read_specimen(source, validate_format=True)
     current = steps[-len(captures):]
     if [step.demag_label for step in current] != [capture["label"] for capture in captures]:

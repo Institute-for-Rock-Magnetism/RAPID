@@ -22,6 +22,7 @@ from rapid_main.queue_compiler import QueueOptions, QueueSample, compile_queue
 from rapid_main.queue_field_outputs import require_nrm_plan
 from rapid_main.queue_preparation import prepare_queue
 from rapid_main.thermal import preheated_label
+from rapidpy_common.specimen_paths import record_path
 from rapidpy_common.hardware_safety import HardwareSafetyError
 from rapidpy_common.paths import absolute_io_path
 from tests.offline_window import offline_main_window
@@ -34,7 +35,7 @@ HEATING = dict(label="TT250", simulated=False, file="KL07.sam", operator="Operat
 
 
 def labels_in(folder):
-    return json.loads((folder / "provenance.json").read_text(encoding="utf-8"))["labels"]
+    return json.loads(record_path(folder, "provenance.json").read_text(encoding="utf-8"))["labels"]
 
 
 class LiveBackend(ReturnAwareBackend):
@@ -248,11 +249,11 @@ class PracticeQueueTests(unittest.TestCase):
             files.level.setValue(250)
             files.add_button.click()
             run()
-            published = [path.parent for path in samples.rglob("SIMULATED/provenance.json")]
+            published = [path.parent for path in samples.rglob("SIMULATED/detailed_provenance.json")]
             self.assertEqual(len(published), 2)
             for folder in published:
                 self.assertEqual(labels_in(folder), ["NRM", "TT250"])
-                index = json.loads((folder / "artifact_index.json").read_text(encoding="utf-8"))
+                index = json.loads((folder / "detailed_artifact_index.json").read_text(encoding="utf-8"))
                 seals = [item["relative_path"] for item in index["artifacts"]
                          if item["name"] == "acquisition_progress:accepted.json"]
                 self.assertEqual(len(seals), 1)

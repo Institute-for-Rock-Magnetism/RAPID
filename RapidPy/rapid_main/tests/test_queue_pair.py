@@ -405,8 +405,8 @@ class QueuePairTests(unittest.TestCase):
                     threading.Event().wait(.005)
                 self.assertFalse(window._queue_active)
                 self.assertEqual(errors, [])
-                result = self.output / 'A' / 'SIMULATED'
-                provenance = json.loads((result / 'provenance.json').read_text())
+                result = self.output / 'detailed_records/manual/A/SIMULATED'
+                provenance = json.loads((result / 'detailed_provenance.json').read_text())
                 self.assertEqual(backend.calls.count('SUSC'), 1)
                 self.assertEqual(provenance['block_collection_statistics'][0]['position_count'], 8)
                 self.assertTrue((Path(provenance['up_acquisition']['directory']) / '00000.UP').is_file())
@@ -451,8 +451,8 @@ class QueuePairTests(unittest.TestCase):
                 self.assertFalse(window._queue_active)
                 self.assertEqual(errors, [])
                 self.assertEqual(backend.calls.count('SQUID'), 1)
-                result = self.output / 'A' / 'SIMULATED'
-                provenance = json.loads((result / 'provenance.json').read_text())
+                result = self.output / 'detailed_records/manual/A/SIMULATED'
+                provenance = json.loads((result / 'detailed_provenance.json').read_text())
                 self.assertEqual(provenance['up_acquisition']['operator'], 'Legacy Operator')
                 self.assertEqual(provenance['block_collection_statistics'][0]['position_count'], 8)
             finally:

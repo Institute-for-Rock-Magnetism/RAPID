@@ -295,7 +295,7 @@ class TrayNRMTest(unittest.TestCase):
         config.vacuum.mcc_outputs = {'pump': [0, 1, 5], 'valve': [0, 1, 6]}
         approve_outputs(config.vacuum)
         config.save()
-        data = Path(config.general.data_dir)
+        data = Path(config.general.data_dir) / 'detailed_records' / 'manual'
         window = MainWindow()
         queue = window._sample_queue
         self.assertFalse(queue.vacuum_note.isHidden())
@@ -339,8 +339,8 @@ class TrayNRMTest(unittest.TestCase):
                 wait_for(idle)
             self.assertEqual(finished, [(name, False) for name in names[:3]] + [(names[3], True)])
             stopped = data / names[3] / 'SIMULATED'
-            self.assertFalse((stopped / 'measurements.txt').exists())
-            self.assertTrue(json.loads((stopped / 'workflow_summary.json').read_bytes())['aborted'])
+            self.assertFalse((stopped / 'detailed_measurements.txt').exists())
+            self.assertTrue(json.loads((stopped / 'detailed_workflow_summary.json').read_bytes())['aborted'])
             self.assertEqual(queue.rerun_failed_samples(), 1)
             queue._run_btn.click()
             wait_for(idle)
@@ -361,7 +361,7 @@ class TrayNRMTest(unittest.TestCase):
 
     def verify_bundle(self, folder, name):
         provenance, summary, index = [
-            json.loads((folder / filename).read_bytes())
+            json.loads((folder / f'detailed_{filename}').read_bytes())
             for filename in ('provenance.json', 'workflow_summary.json', 'artifact_index.json')]
         self.assertEqual(provenance['specimen'], name)
         self.assertEqual(provenance['labels'], ['NRM'])
@@ -375,7 +375,7 @@ class TrayNRMTest(unittest.TestCase):
             self.assertFalse(record['aborted'])
         self.assertFalse(index.get('diagnostics_pending'))
         self.assertTrue((folder / 'SIMULATION.txt').is_file())
-        self.assertEqual(len((folder / 'measurements.txt').read_bytes().splitlines()[2:]), 1)
+        self.assertEqual(len((folder / 'detailed_measurements.txt').read_bytes().splitlines()[2:]), 1)
         verified = set()
         for entry in index['artifacts']:
             if entry['required'] or entry['exists']:
@@ -384,5 +384,6 @@ class TrayNRMTest(unittest.TestCase):
                 self.assertTrue(content)
                 self.assertEqual(hashlib.sha256(content).hexdigest(), entry['sha256'])
                 verified.add(entry['relative_path'])
-        self.assertLessEqual({name, f'{name}.rmg', 'measurements.txt', 'specimens.txt',
-                              'provenance.json', 'workflow_summary.json', 'communication.tsv'}, verified)
+        self.assertLessEqual({f'detailed_{file}' for file in (
+            name, f'{name}.rmg', 'measurements.txt', 'specimens.txt',
+            'provenance.json', 'workflow_summary.json', 'communication.tsv')}, verified)

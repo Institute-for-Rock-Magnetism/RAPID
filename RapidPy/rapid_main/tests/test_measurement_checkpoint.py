@@ -225,7 +225,7 @@ class MeasurementCheckpointTests(unittest.TestCase):
                 gate.set()
             wait_until_settled(panel)
             self.assertEqual(first.treatments, ['NRM'])
-            self.assertIsNotNone(pending_checkpoint(self.root / 'A' / 'SIMULATED'))
+            self.assertIsNotNone(pending_checkpoint(self.root / 'detailed_records/manual/A/SIMULATED'))
             window.close()
             second = RecordingBackend()
             reopened, active = make_window(second)

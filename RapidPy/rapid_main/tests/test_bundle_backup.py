@@ -131,7 +131,7 @@ class BundleBackupTests(unittest.TestCase):
         wait_for(lambda: bool(runs) and any(text.startswith('Backup saved') for text, _ in statuses))
         archive, = (self.destination / 'RapidPy backups' / 'SIMULATED').iterdir()
         with open_bundle_archive(archive) as payload:
-            self.assertIn('quicklook.json', payload.namelist())
+            self.assertIn('detailed_quicklook.json', payload.namelist())
         self.assertEqual(runs, [(False, 'A')])
 
         window.config.general.backup_dir = str(self.root / 'missing')
@@ -140,7 +140,7 @@ class BundleBackupTests(unittest.TestCase):
         self.assertEqual(runs[-1], (False, 'B'))
         self.assertTrue(statuses[-1][1])
         self.assertIn('The primary measurement is saved', panel._backup_status.text())
-        self.assertTrue((self.root / 'source' / 'B' / 'SIMULATED' / 'measurements.txt').is_file())
+        self.assertTrue((self.root / 'source/detailed_records/manual/B/SIMULATED/detailed_measurements.txt').is_file())
 
         reopened_window = QtWidgets.QMainWindow()
         self.addCleanup(reopened_window.deleteLater)
